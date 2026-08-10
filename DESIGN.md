@@ -517,10 +517,15 @@ product.
 
 ## Open questions
 
-- Project name
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
-- License (Junction is MIT; not yet assumed here)
+- Whether to keep the option of dual licensing open. AGPL is a poor fit for the
+  primary ICP in [§2](#2-target-user): many commercial providers have blanket
+  bans on it, and legal review will ask whether using the engine over a network
+  obliges them to release their own platform (it does not, but the question
+  costs deals). The usual resolution is AGPL plus a commercial licence, which
+  is only possible while copyright stays consolidated — so accepting outside
+  contributions without a CLA closes this door permanently.
 - How tenants are addressed on the wire (connection-level, per-request, or
   per-database) — constrained by [§11](#11-control-plane): whatever the form,
   it must not expose tenant-to-node mapping to clients
