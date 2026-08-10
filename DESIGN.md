@@ -1,7 +1,16 @@
 # Design
 
 > **Status:** early design. Nothing is implemented yet.
-> **Name:** `commerce-db` is a placeholder.
+>
+> **Intent:** this is a learning project about database internals, published in
+> the hope it is useful to someone else working through the same ideas. It is
+> not a product and there is no commercial plan behind it.
+>
+> That matters for how the rest reads. This document argues in market terms —
+> target user, positioning, adoption — because that framing is an effective
+> tool for *refusing scope*, which is the hardest discipline in a project like
+> this. Treat those sections as design constraints deliberately adopted, not as
+> a business plan.
 
 ## 1. What this is
 
@@ -509,6 +518,21 @@ The intended trajectory, consistent with [§4](#4-scope-and-non-goals):
    stops carrying catalog.
 3. There is no step 3. Orders, billing, and auth remain where they are.
 
+### Why this section is reasoning, not a plan
+
+Given the intent stated at the top, nobody is executing this. It stays in the
+document because it constrains the design usefully: being a derived store first
+forces the engine to tolerate being fed from outside, which keeps the ingest
+path honest and stops the data model from assuming it is the origin of
+everything.
+
+It also contains the largest undesigned problem here, worth naming so it is not
+mistaken for solved: there is no such thing as "the e-commerce Postgres
+schema". Every merchant's is different, so CDC ingest needs a per-tenant
+mapping layer that is plausibly as much work as the engine. For a commercial
+product that would be the critical path. For a project about database
+internals, it is tedious integration work, and parking it is the right call.
+
 ## 14. Benchmark honesty
 
 A benchmark harness is needed early, and it must publish the cases where this
@@ -519,13 +543,9 @@ product.
 
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
-- Whether to keep the option of dual licensing open. AGPL is a poor fit for the
-  primary ICP in [§2](#2-target-user): many commercial providers have blanket
-  bans on it, and legal review will ask whether using the engine over a network
-  obliges them to release their own platform (it does not, but the question
-  costs deals). The usual resolution is AGPL plus a commercial licence, which
-  is only possible while copyright stays consolidated — so accepting outside
-  contributions without a CLA closes this door permanently.
+- What the CDC ingest layer actually looks like — see the note in
+  [§13](#13-adoption-strategy). Least interesting part of the project and the
+  least designed; parked deliberately.
 - How tenants are addressed on the wire (connection-level, per-request, or
   per-database) — constrained by [§11](#11-control-plane): whatever the form,
   it must not expose tenant-to-node mapping to clients
