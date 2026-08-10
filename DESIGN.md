@@ -1,0 +1,531 @@
+# Design
+
+> **Status:** early design. Nothing is implemented yet.
+> **Name:** `commerce-db` is a placeholder.
+
+## 1. What this is
+
+A specialized, open-source database engine for e-commerce workloads, written in
+Rust, deployed as a standalone server, multi-tenant by design.
+
+It is not a general-purpose multi-model database. The domain specialization is
+not a marketing angle — it is the mechanism that makes the core feature
+(dependency-aware cache invalidation) possible at all.
+
+## 2. Target user
+
+The primary ICP is **e-commerce technology providers**: platform vendors,
+storefront products, and agencies that operate many stores on shared
+infrastructure.
+
+Not the in-house team of a single e-commerce. That team benefits and is a
+welcome user, but it does not drive design decisions.
+
+Rationale: few adopters, high contract value, technically sophisticated enough
+to evaluate a new engine on its merits, and each one brings dozens or hundreds
+of stores behind it. For open-source infrastructure this is a better wedge than
+many individual teams.
+
+The consequence is structural and appears throughout this document:
+**multi-tenancy is a day-1 dimension of the storage layout**, not a later
+feature. See [§9](#9-multi-tenancy).
+
+## 3. The problem
+
+E-commerce teams do not have a database problem. They have an *integration*
+problem. The typical production stack is:
+
+- Postgres as the system of record
+- Redis in front of it for read latency
+- A search engine (Elasticsearch/Meilisearch/Algolia) for catalog facets
+- Something ad-hoc for "bought together" / related products
+- A CDN layer for global read latency
+- Hand-written cache invalidation gluing all of it together
+
+The last item is where the bugs live. When a price changes, what goes stale?
+
+- the product page
+- every category listing containing it
+- every "bought together" block that references it
+- price-range facet counts
+- carts that already contain it
+
+Redis cannot know this. It does not hold the relationships. So teams write
+manual invalidation, set conservative TTLs, and ship wrong-price bugs.
+
+For a provider running this stack across many stores, the problem multiplies:
+the same fragile invalidation logic has to be correct for every tenant, and a
+cache bug is a cross-customer incident.
+
+## 4. Scope and non-goals
+
+### In scope, permanently
+
+The engine intends to become the **source of truth for commerce data**:
+catalog, variants, attributes, categories, relationships, facet state, and
+cart.
+
+### Out of scope, permanently
+
+Orders, billing, payments, and auth stay in the relational database the
+customer already runs. This is not a transitional arrangement or a maturity
+gap — it is the shape of the product.
+
+Stated plainly, because refusing scope is what separates this from the
+multi-model graveyard (ArangoDB, OrientDB, FaunaDB):
+
+- **Not** a replacement for Postgres. It runs alongside it, permanently.
+- **Not** a general-purpose database.
+- **No** ad-hoc queries. Every read goes through a registered shape
+  ([§7](#7-query-interface)). Analytics and reporting are served by exporting
+  to the customer's warehouse.
+- **No** transactional writes at the edge. Multi-master inventory decrement is
+  a distributed-systems research problem, not a roadmap item.
+- **Not** competing with SurrealDB on generic multi-model. If the only
+  differentiator were "document + graph in one engine", this project should not
+  exist.
+
+Being the primary store for commerce data is an honest claim under this scope.
+Being "the platform's database" is not, and we will not make it.
+
+## 5. Positioning
+
+Ranked by how defensible each claim is.
+
+### 5.1 Correct invalidation by construction (primary)
+
+An engine that owns both the data and the relationship graph can compute the
+**invalidation closure** of a write and propagate it. This is the feature. It
+is not available to any cache sitting in front of a general-purpose database,
+because the cache does not know the relationships.
+
+What makes it tractable here is the closed query surface in
+[§7](#7-query-interface). Generically, this is incremental view maintenance
+over arbitrary predicates — a research problem. Over a finite set of known
+query shapes, it is a hand-written dependency function per shape.
+
+### 5.2 Productivity / time to a correct integration (secondary)
+
+The metric is not queries per second. It is how long it takes a team to get
+catalog + facets + relations + caching correct — and how much glue code they
+own afterwards.
+
+For the provider ICP the same argument scales: one correct implementation
+instead of per-customer cache tuning.
+
+### 5.3 Performance (consequence, never a promise)
+
+We will not beat a well-tuned Postgres + Redis stack on raw numbers, and
+claiming otherwise dies at the first third-party benchmark.
+
+The honest and still-valuable claim: we beat the *median* stack teams actually
+run in production — the one with hand-rolled invalidation and defensive TTLs.
+
+### 5.4 Rejected framings
+
+- **"All-in-one"** — the exact promise of ArangoDB, OrientDB, and FaunaDB. The
+  market has heard it and did not buy.
+- **"Faster than Postgres"** — unwinnable as a headline, and it invites the one
+  comparison we lose.
+
+## 6. Data model
+
+Domain primitives the engine understands natively, rather than generic
+document/graph types the user must assemble.
+
+Every primitive below is tenant-scoped.
+
+### Product
+
+Semi-flexible document:
+
+- fixed fields: `id`, `sku`, `status`
+- `attributes`: typed map (color, size, material) — natively indexed, because
+  faceting is a first-class query, not an afterthought
+- `variants[]`: each references the parent and overrides attributes, price, and
+  stock
+
+### Category
+
+Hierarchical node with a materialized path (ltree-style), **not** generic graph
+traversal. Breadcrumbs and facet rollups are the hot path and a materialized
+path serves them faster than a general traversal.
+
+### Edge
+
+Generic structure, but with types the engine understands semantically:
+
+| Type         | Semantics known to the engine                     |
+|--------------|---------------------------------------------------|
+| `VARIANT_OF` | structural; participates in invalidation closure  |
+| `IN_CATEGORY`| structural; drives facet rollups                  |
+| `RELATED_TO` | editorial; invalidates referencing blocks         |
+| `BOUGHT_WITH`| weighted counter; increment-only, write-heavy     |
+
+Knowing that `BOUGHT_WITH` is an incrementing counter lets the engine optimize
+it as such. A generic graph database cannot make that assumption.
+
+Edges never cross tenants.
+
+### A note on `BOUGHT_WITH` volume
+
+It is the clearest illustration of typed edge semantics, and it is used as the
+example throughout this document for that reason. It is **not** a high-volume
+write path, and no storage decision should rest on it.
+
+The arithmetic: an order with 5 items yields 10 pairs. A store at 10k
+orders/day produces roughly one increment per second. A provider with a
+thousand such stores lands around 1,200 writes/second — real work, but not
+enough to force any engine decision.
+
+Real recommendation systems also tend to compute co-occurrence in a nightly
+batch, in which case this is not an online write path at all. Real-time
+co-occurrence demos well and does not measurably improve recommendation
+quality, so batch loading is the likely default.
+
+### Per-field consistency levels
+
+Product description and images may be arbitrarily stale. Price and stock have
+financial and legal consequences when wrong.
+
+The schema declares this per field, and the engine honors it across the entire
+replication mesh. No general-purpose database exposes this.
+
+## 7. Query interface
+
+### The reasoning
+
+Maintaining a cached read correctly under arbitrary writes is incremental view
+maintenance. Over a general query language this is genuinely hard — it was
+Noria's thesis (now ReadySet) and it is Materialize's entire product. Either
+you evaluate arbitrary predicates against each write, or you approximate
+coarsely and invalidate far too much, which is the conservative-TTL behaviour
+this project exists to replace.
+
+A finite, known set of query *shapes* removes the problem instead of solving
+it. Each shape carries a hand-written dependency function: exact, cheap, no
+research required.
+
+So the restricted query surface is not the price paid for specialization. It is
+what makes the headline feature possible.
+
+The precedent is good company: Firestore restricted its query language
+specifically to support real-time listeners; DynamoDB requires access patterns
+to be known up front; Noria required the query set ahead of time to build its
+dataflow graph. Same trade-off, all three adopted at scale.
+
+### Closed at request time, open at deploy time
+
+Requests name a **registered shape** plus parameters. There is no path to send
+an arbitrary query.
+
+Providers register their own shapes ahead of time. Registration compiles the
+shape, builds the indexes it needs, and derives its dependency function.
+
+Built-in shapes cover the obvious commerce paths so that day-1 usage requires
+no registration: `get_product`, `list_category_page`, `facet_counts`,
+`related_block`, `get_cart`.
+
+### The registration DSL
+
+SQL-flavoured, because the audience reads SQL and a structured-config-only
+surface reads as "not a real database" to the technical public this targets.
+
+```sql
+DEFINE SHAPE list_category_page (category_id, page, filters) AS
+  SELECT product.id, product.title, product.price, product.media[0]
+  FROM product
+  WHERE product IN CATEGORY $category_id
+    AND product MATCHES $filters
+  ORDER BY product.rank
+  PAGE $page SIZE 24;
+
+DEFINE SHAPE related_block (product_id, limit) AS
+  TRAVERSE BOUGHT_WITH FROM $product_id
+  ORDER BY edge.weight DESC
+  LIMIT $limit;
+```
+
+Domain verbs (`IN CATEGORY`, `TRAVERSE`, `MATCHES`) rather than joins, because
+the engine must recognize the access pattern to derive dependencies from it.
+
+### Managing the SQL-familiarity risk
+
+The cost of SQL flavour is that it implies full SQL support, and every
+unsupported construct then reads as a bug rather than a design boundary. Two
+mitigations, both load-bearing:
+
+1. **`DEFINE SHAPE` framing.** The statement is visibly a declaration, not a
+   query. Nothing in the surface suggests an interactive SQL session exists.
+2. **Rejection messages are a documented feature.** When a shape cannot be
+   maintained incrementally, the error names the offending construct, explains
+   why its dependency set is unbounded, and points at the supported
+   alternative.
+
+The second is the real mitigation and deserves genuine engineering effort. It
+is also a capability no relational database offers: SQL accepts any query and
+lets you discover the performance problem in production. Here the engine tells
+you at deploy time that an access pattern cannot be cached correctly.
+
+### What gets rejected
+
+Shapes whose dependency set cannot be bounded: unbounded traversal, arbitrary
+joins across unrelated entities, correlated subqueries, aggregation without a
+bounding scope.
+
+### Shapes are validated per tenant schema
+
+A shape referencing `vintage` is valid for a wine store and rejected for a shoe
+store. Providers register shapes per store type, validated against the tenant's
+attribute schema ([§9](#9-multi-tenancy)).
+
+### Wire protocol
+
+gRPC with typed request/response. The ICP integrates from generated code, not
+from a human at a REPL, so a typed surface is more productive than a textual
+one at request time.
+
+**Streaming is designed into the protocol from the start, implemented in v2.**
+Because the engine already computes the invalidation closure, it can push
+invalidations rather than wait to be asked — which is what a provider needs to
+drive their own CDN and cache tier. The implementation is deferred; the
+protocol shape is not, because retrofitting streaming later is painful.
+
+## 8. Consistency architecture
+
+E-commerce data has an asymmetry that largely dictates the design:
+
+### Catalog plane
+
+Products, variants, attributes, categories, relationship edges, facet counts.
+
+Read constantly, written rarely, tolerates seconds of staleness.
+→ globally replicated, read-local, eventually consistent.
+
+### Transaction plane
+
+Inventory and reservations. (Orders themselves live in the customer's
+relational database — see [§4](#4-scope-and-non-goals).)
+
+Written under contention; staleness causes oversell.
+→ single region or Raft, writes go to the leader, no exceptions.
+
+### Cart (the interesting middle)
+
+A cart is naturally sticky to one user. It lives at the edge with session
+affinity and lazy sync, and is **promoted** to a strong transaction at
+checkout.
+
+This promotion is a domain primitive no general-purpose engine provides.
+
+## 9. Multi-tenancy
+
+Driven by the provider ICP in [§2](#2-target-user). Tenancy in the storage
+layout is like the consistency boundary: implementation can be staged, but
+retrofitting it is painful enough to count as irreversible.
+
+### Isolation is structural
+
+Tenant is a key prefix in the storage layout, not a predicate applied at query
+time. A query cannot accidentally cross tenants, because cross-tenant keys are
+not reachable — isolation does not depend on every code path remembering to
+filter.
+
+### Per-tenant attribute schemas
+
+One store sells shoes (`size`, `color`, `width`); another sells wine
+(`vintage`, `region`, `varietal`). The typed attribute map is therefore
+**defined per tenant**, and secondary indexes are built per tenant schema.
+
+This is a real constraint on the design and worth getting right early: a single
+global attribute schema would make the engine unusable for the primary ICP.
+
+### Invalidation closure is tenant-bounded
+
+A useful property rather than a limitation: the closure computation never
+escapes a tenant, so blast radius is capped by construction. A pathological
+catalog cannot produce cross-customer invalidation storms.
+
+### Noisy neighbor is a cache problem here
+
+Catalog sizes skew hard — one tenant with 50 SKUs, another with 5M. If the
+edge working set (see [§10](#10-edge-architecture)) is a global LRU, a large
+tenant's traffic evicts a small tenant's entire hot set and destroys its
+latency.
+
+Eviction must therefore be **budgeted per tenant**, not globally ranked.
+
+### Quotas
+
+Per-tenant limits on write rate and stored bytes. Needed less for fairness than
+for the provider's own capacity planning and pricing.
+
+## 10. Edge architecture
+
+### Working-set replication
+
+Turso/libSQL replicate the whole database to each location. For commerce that
+breaks down at marketplace scale (100M SKUs will not fit in a PoP) and wastes
+capacity everywhere else, since the long tail of a catalog is barely read.
+
+The model here: each edge location holds the **hot subset** and falls back to
+the region on miss.
+
+### Tenant-aware placement
+
+A store's traffic is usually geographically concentrated — a Brazilian
+storefront serves Brazil, a Portuguese one serves Iberia. Replicating every
+tenant's working set uniformly to every PoP is mostly waste.
+
+Placement is therefore per tenant: a tenant's hot set goes to the locations its
+customers are actually in. Generic edge databases replicate uniformly and
+cannot make this decision, because they do not know where a dataset's readers
+are.
+
+For the provider ICP this is also a direct cost argument, not only a latency
+one.
+
+**Placement is a reconciliation loop, not a deploy-time decision.** Desired
+state is declarative (this tenant should be resident in these locations);
+observed state is where the working set actually is and where reads actually
+originate; a control-plane loop closes the gap continuously. See
+[§11](#11-control-plane).
+
+This matters for implementation: it rules out computing placement imperatively
+at provisioning time, which would leave placement stale the moment a tenant's
+traffic shifts.
+
+### Edge-ready, not edge-deployed
+
+v1 designs the replication log, the consistency boundaries, and the tenant key
+layout — those are the irreversible decisions. v1 does **not** build the global
+mesh. That part is deferrable, and it is where six months disappear before the
+first user exists.
+
+## 11. Control plane
+
+Much of what this document already describes is control plane work without
+using the name: shape registration and compilation ([§7](#7-query-interface)),
+per-tenant attribute schemas and quotas ([§9](#9-multi-tenancy)), edge
+placement ([§10](#10-edge-architecture)), index builds, tenant provisioning,
+version rollout, backup orchestration.
+
+None of it is on the request path. That is the definition.
+
+This section fixes the **boundary and its rules**. It does not design the
+control plane itself, which is premature. As with the edge, what is expensive
+to retrofit is the split, not the implementation.
+
+### Static stability is the binding constraint
+
+If the control plane is unavailable, every node — and every edge location —
+keeps serving reads and writes from the configuration, compiled shapes, and
+working set it already holds. No new tenants, no shape registration, no
+placement changes. No outage.
+
+The design rule that follows applies from the first line of code:
+
+> The data plane pulls configuration and persists it locally. It never resolves
+> configuration synchronously on the request path.
+
+An engine that fetches a tenant's attribute schema or a shape definition from a
+central service per request has a hard availability dependency that is painful
+to remove later.
+
+### Configuration propagation must be versioned
+
+Config reaches nodes asynchronously, which creates a failure mode worth naming:
+a provider registers a shape, and for some window some nodes know it and others
+do not. Requests then fail non-deterministically depending on which node
+answers.
+
+Each node therefore reports the configuration version it is running, and
+clients can require a minimum version. Rollout is observable rather than
+hoped-for.
+
+### Not self-hosted, deliberately
+
+The pattern in the literature is to run the control plane on your own product —
+it removes the bootstrapping problem and makes the team feel customer pain
+first.
+
+We should not. A control plane wants strong consistency, transactional
+metadata, low volume, and ad-hoc queries for operations. By
+[§4](#4-scope-and-non-goals) we offer none of those: no ad-hoc queries, and an
+eventually consistent catalog plane.
+
+**The control plane runs on Postgres.** Our own non-goals disqualify our own
+engine, and accepting that is the test of whether the scope discipline is real.
+Forcing self-hosting here would be exactly the all-in-one mistake
+([§5.4](#54-rejected-framings)).
+
+### Blast radius, deferred — with one decision taken now
+
+Tenant prefixing isolates *data*, not *failures*. Cell-based isolation, where
+groups of tenants fail independently, is a different mechanism and is premature
+to build.
+
+One cheap decision must be taken now, because it is expensive later: **tenants
+are addressed through indirection, never by a client-visible mapping to a
+node.** If a client can learn that tenant X lives on node Y, moving tenants
+into cells later breaks clients.
+
+## 12. Storage engine
+
+- **LSM-tree as the working assumption, to be validated before implementation.**
+  The catalog read path is overwhelmingly read-dominated, which is B-tree
+  territory. The case for LSM rests on the two genuinely write-heavy paths:
+  - **Bulk catalog ingest.** Providers re-sync catalogs from merchant ERPs,
+    often nightly and often as full dumps rather than deltas. Onboarding a 5M
+    SKU store, or re-syncing a thousand stores overnight, is a large write
+    burst against an otherwise read-mostly system.
+  - **Cart mutations.** Every add, every quantity change, across sessions that
+    are abandoned roughly 70% of the time. Far higher write volume than orders.
+
+  `BOUGHT_WITH` is *not* part of this argument. See [§6](#6-data-model).
+- Keys are tenant-prefixed at the lowest level, so isolation, quotas, and
+  per-tenant eviction all read from the same structure.
+- Likely built on an existing Rust LSM crate initially. Writing an LSM from
+  scratch teaches a great deal and delays a navigable product; that trade can
+  be revisited once the domain layer is proven.
+- Native secondary indexes over `attributes`, per tenant schema — faceted
+  filtering (color + size + price range) must not degrade into a full scan.
+
+## 13. Adoption strategy
+
+Enter as a **derived store**, fed by CDC from the relational database the
+customer already runs. Adoption risk approaches zero: if it fails, turn it off
+and the business continues.
+
+This is how Elasticsearch got everywhere, and only later earned more critical
+roles.
+
+The intended trajectory, consistent with [§4](#4-scope-and-non-goals):
+
+1. **Derived.** CDC flows Postgres → here. We are a read accelerator; the
+   customer can drop us at any time.
+2. **Authoritative for commerce data.** Catalog, relations, facets, and cart
+   are written here first. CDC either inverts or the relational side simply
+   stops carrying catalog.
+3. There is no step 3. Orders, billing, and auth remain where they are.
+
+## 14. Benchmark honesty
+
+A benchmark harness is needed early, and it must publish the cases where this
+engine loses. With an open-source technical audience, that credibility *is* the
+product.
+
+## Open questions
+
+- Project name
+- Whether facet counts are precomputed and replicated as materialized state
+  (likely yes — and this ties directly back to invalidation)
+- License (Junction is MIT; not yet assumed here)
+- How tenants are addressed on the wire (connection-level, per-request, or
+  per-database) — constrained by [§11](#11-control-plane): whatever the form,
+  it must not expose tenant-to-node mapping to clients
+- What the control plane's reconciliation loop actually observes to drive edge
+  placement (read origin telemetry? explicit provider declaration?)
+- The exact built-in shape catalog, and how shape definitions are versioned and
+  migrated when a provider changes one
+- Whether shape registration is online or requires a reindex window
