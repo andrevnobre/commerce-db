@@ -288,6 +288,39 @@ A shape referencing `vintage` is valid for a wine store and rejected for a shoe
 store. Providers register shapes per store type, validated against the tenant's
 attribute schema ([§9](#9-multi-tenancy)).
 
+### Introspection
+
+The engine exposes the shape catalogue available to a tenant: names,
+parameters, types. Needed for typed client generation and for anything
+exploring the surface without prior knowledge of it.
+
+### A property worth noticing: this surface suits generated callers
+
+Not a feature, and nothing here is built for it — but the consequence is real
+enough to record.
+
+A caller that does not already know the schema cannot go far wrong here. It can
+only invoke registered shapes with typed parameters; there is no free-form
+expression surface in which to produce something syntactically valid and
+semantically wrong. That failure mode — plausible query, wrong answer, no
+error — is the standard hazard of generating SQL against an unfamiliar schema,
+and this design removes the room for it rather than mitigating it.
+
+The registration path has the same property in stronger form. A generator
+proposing a new shape meets a validator that either accepts it or explains why
+its dependency set is unbounded ([§7](#7-query-interface), rejection
+messages). That is a correction loop rather than a guess.
+
+Two things follow, and both are boundaries rather than plans:
+
+1. **No bespoke language for machine callers.** The instinct inverts the
+   incentive: a novel DSL is, by construction, one nothing has seen before,
+   which makes it worse to generate than SQL. Structured, typed invocation
+   against a published catalogue is the shape that already works. We have that.
+2. **No agent-specific features.** Introspection, explanatory errors, and
+   idempotent writes are ordinary API rigour, and they are on the list because
+   they are correct, not because of who or what is calling.
+
 ### Wire protocol
 
 gRPC with typed request/response. The ICP integrates from generated code, not
