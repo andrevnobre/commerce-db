@@ -90,6 +90,10 @@ multi-model graveyard (ArangoDB, OrientDB, FaunaDB):
   to the customer's warehouse.
 - **No** transactional writes at the edge. Multi-master inventory decrement is
   a distributed-systems research problem, not a roadmap item.
+- **No** full-text search. Attribute filtering and faceting are in scope;
+  tokenization, stemming, and relevance ranking are a separate project and are
+  served by the search engine the customer already runs
+  ([§13](#13-structures-above-the-substrate)).
 - **Not** competing with SurrealDB on generic multi-model. If the only
   differentiator were "document + graph in one engine", this project should not
   exist.
@@ -533,7 +537,88 @@ into cells later breaks clients.
 - Native secondary indexes over `attributes`, per tenant schema — faceted
   filtering (color + size + price range) must not degrade into a full scan.
 
-## 13. Behaviour under load
+## 13. Structures above the substrate
+
+[§12](#12-storage-engine) describes a *substrate*: an ordered key-value store
+that makes bytes durable and keeps them sorted. It is not the engine. Nearly
+every structure this workload needs is built **on top of** such a substrate
+rather than instead of it — a graph database also stores its graph in files.
+
+The useful question is therefore not which single structure to adopt. It is
+which access patterns can be expressed as **key layout** — cheap, because
+durability, replication and compaction then come free — and which need a **real
+algorithm in memory**, which we have to build and maintain ourselves.
+
+| Access pattern | Structure | Where the work happens |
+|---|---|---|
+| Product by id | key lookup | substrate |
+| Category listing by rank | ordered range scan | substrate |
+| One-hop edge traversal | range scan on an edge-prefixed key | substrate |
+| Breadcrumbs, category rollups | materialized path ([§6](#6-data-model)) | substrate |
+| Multi-attribute filtering, facet counts | inverted index over compressed bitmaps | memory; bitmaps persisted as values |
+| Registered shape results | dependency graph plus materialized views | memory |
+| Inventory | counters behind a replicated log | consensus, not storage |
+| Cart | open — plausibly memory-first with lazy persistence | undecided |
+
+### Relationships do not need a graph engine
+
+Every edge type in [§6](#6-data-model) is a **one-hop** lookup: this product's
+variants, what was bought with this product, what this category contains. One
+hop over an ordered key-value store is a range scan on an edge-prefixed key,
+which is what a graph engine does for that case too, with more machinery around
+it.
+
+Deep traversal is what justifies a graph engine — shortest paths,
+arbitrary-depth reachability, ranking computed over the graph — and commerce
+read paths have essentially none of it. [§6](#6-data-model) already refuses the
+one place it would otherwise creep in, by giving categories a materialized path
+instead of generic traversal.
+
+If a requirement for genuinely deep traversal appears later, that is a signal to
+re-examine scope, not to bolt a traversal engine onto this one.
+
+### Faceting is where the substrate runs out
+
+`color=red AND size=42 AND price BETWEEN 20 AND 50`, with counts per facet
+value, is not a contiguous range under any single ordering. Keys can be sorted
+by one attribute, never by three.
+
+The structure that answers it is an inverted index: for each attribute value,
+the set of product ids carrying it, held as a compressed bitmap (roaring bitmaps
+being the standard). The query is an intersection of those sets; the facet
+counts are the cardinalities of the intersections. That is bit manipulation over
+compressed sets — an algorithm, not a scan.
+
+The bitmaps are stored as values in the substrate, keyed per tenant, per
+attribute, per value; the intersection runs above it. That division is the
+pattern for the whole lower half of the table above: **the substrate stores and
+replicates, the structure computes.**
+
+This is currently the least specified part of the claim in
+[§6](#6-data-model) that attributes are natively indexed.
+
+### The headline feature is the furthest thing from storage
+
+Worth stating plainly, because [§12](#12-storage-engine) is the section that
+draws attention: the invalidation closure
+([§5.1](#51-correct-invalidation-by-construction-primary)) is not a storage
+feature. It is a dependency graph over registered shapes plus the materialized
+results of those shapes, and it is in-memory by nature. The storage engine is
+where its inputs live, and contributes nothing else to it.
+
+### Why this is not the multi-model trap
+
+Postgres ships B-tree, hash, GiST, GIN, SP-GiST and BRIN over one substrate, and
+nobody calls it multi-model. What killed ArangoDB and OrientDB was not carrying
+several structures; it was promising *arbitrary* queries across all of them,
+which demands a planner that has to be excellent at everything and ends up
+adequate at each.
+
+The closed query surface ([§7](#7-query-interface)) removes that failure mode.
+A finite set of known shapes means each shape gets a structure chosen by hand at
+registration time, with nothing choosing at runtime.
+
+## 14. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
 from e-commerce asks about. The question hides three workloads that merely
@@ -618,7 +703,7 @@ small tenant's working set; those tenants did nothing, and their latency
 collapses because a neighbour had a good day. Under a global LRU this is
 unavoidable. Under per-tenant budgets it does not happen.
 
-## 14. Adoption strategy
+## 15. Adoption strategy
 
 Enter as a **derived store**, fed by CDC from the relational database the
 customer already runs. Adoption risk approaches zero: if it fails, turn it off
@@ -651,7 +736,7 @@ mapping layer that is plausibly as much work as the engine. For a commercial
 product that would be the critical path. For a project about database
 internals, it is tedious integration work, and parking it is the right call.
 
-## 15. Benchmark honesty
+## 16. Benchmark honesty
 
 A benchmark harness is needed early, and it must publish the cases where this
 engine loses. With an open-source technical audience, that credibility *is* the
@@ -662,7 +747,7 @@ product.
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
 - What the CDC ingest layer actually looks like — see the note in
-  [§14](#14-adoption-strategy). Least interesting part of the project and the
+  [§15](#15-adoption-strategy). Least interesting part of the project and the
   least designed; parked deliberately.
 - How tenants are addressed on the wire (connection-level, per-request, or
   per-database) — constrained by [§11](#11-control-plane): whatever the form,
@@ -672,7 +757,10 @@ product.
 - The exact built-in shape catalog, and how shape definitions are versioned and
   migrated when a provider changes one
 - Whether shape registration is online or requires a reindex window
+- Where cart state actually lives — memory-first with lazy persistence is the
+  likely answer given its write profile, but nothing has decided it
+  ([§13](#13-structures-above-the-substrate))
 - How inventory decrements avoid serialising on a single key under peak
   contention — escrow partitioning is the known approach, but the escrow size
   policy, the rebalancing loop, and the behaviour when stock runs genuinely low
-  are all undesigned. See [§13](#13-behaviour-under-load).
+  are all undesigned. See [§14](#14-behaviour-under-load).
