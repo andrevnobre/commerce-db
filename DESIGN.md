@@ -533,7 +533,92 @@ into cells later breaks clients.
 - Native secondary indexes over `attributes`, per tenant schema — faceted
   filtering (color + size + price range) must not degrade into a full scan.
 
-## 13. Adoption strategy
+## 13. Behaviour under load
+
+Peak events — Black Friday being the canonical one — are the first thing anyone
+from e-commerce asks about. The question hides three workloads that merely
+happen to coincide, and they have different answers. Only one of them is ours.
+
+### Catalog read fan-out: not our problem
+
+Thousands of sessions reading the same product page is the most benign shape in
+databases: reads, of the same data, without contention. It scales close to
+linearly with replicas, and [§8](#8-consistency-architecture) already grants the
+catalog plane the staleness tolerance that makes replica-local reads legal.
+
+The storage side is favourable too. Peak traffic *concentrates* the working set
+rather than widening it — everyone is looking at the same promoted items — so
+the hot blocks stay resident in the block cache and most reads never reach disk.
+
+We are not special here. Postgres with read replicas and a cache in front
+handles this, and per [§5.3](#53-performance-consequence-never-a-promise) we do
+not claim otherwise.
+
+### Invalidation under load: the actual argument
+
+What breaks stores at peak is rarely steady-state read volume. It is what
+happens when a price changes mid-peak.
+
+A TTL is a bet that being wrong for N seconds is acceptable. At peak that bet
+degrades from both directions at once: prices and stock change far more often,
+and expiry under maximum load produces a thundering herd — a large set of
+requests that were being served from cache miss at the same instant and arrive
+at the origin together. The database that comfortably served the traffic falls
+over, not because of the traffic, but because of the invalidation strategy.
+
+Because the engine owns both the data and the relationship graph, it computes
+the invalidation closure of a write and propagates it
+([§5.1](#51-correct-invalidation-by-construction-primary)). Cached state is not
+expired; it is invalidated exactly when it stops being correct. Two properties
+follow, and both matter more under load than at rest:
+
+- Nothing expires in bulk, so there is no herd. Invalidations arrive at the rate
+  data changes, not at the rate clocks fire.
+- The closure is tenant-bounded ([§9](#9-multi-tenancy)), so no single catalog
+  can produce an invalidation storm reaching another customer of the provider.
+
+The claim is therefore not higher peak throughput. It is that the system does
+not change behaviour when traffic rises, because the mechanism that produces the
+discontinuity is absent.
+
+### Inventory contention: the hard part, and not designed yet
+
+Ten thousand sessions buying the same item is a qualitatively different problem:
+write contention on a single key under a hard correctness constraint, since
+overselling costs real money.
+
+It does not scale with replicas. Deciding whether the last unit may be sold
+requires knowing the current count, which is inherently serial. Hence
+[§8](#8-consistency-architecture) puts inventory behind Raft with writes on the
+leader, without exceptions.
+
+That is honest and incomplete. The known technique is to partition the stock
+rather than weaken the consistency: hand each node an escrow of units it may
+sell without coordinating, and coordinate only when an escrow is exhausted,
+turning thousands of consensus rounds into a handful. This is decades-old work,
+it is not currently in this design, and it is recorded as an open question
+rather than left to look solved.
+
+### Two storage-level hazards specific to peak
+
+- **Write stalls.** When writes outpace compaction, an LSM throttles them to
+  avoid drowning. The obvious trigger here is bulk catalog re-sync
+  ([§12](#12-storage-engine)) — which during a peak event runs while the
+  storefront is under load rather than at 4am.
+- **Tombstone accumulation on hot keys.** Product `rank` within a category
+  changes constantly at peak; that is what a "best sellers" page is. If rank is
+  part of the key, every change leaves a tombstone on a hot read path, precisely
+  when slow reads are least affordable. See [§6](#6-data-model).
+
+### The multi-tenant version of the problem
+
+The per-tenant eviction budget in [§9](#9-multi-tenancy) stops being theoretical
+at peak. One large tenant in a spike would consume a shared cache and evict every
+small tenant's working set; those tenants did nothing, and their latency
+collapses because a neighbour had a good day. Under a global LRU this is
+unavoidable. Under per-tenant budgets it does not happen.
+
+## 14. Adoption strategy
 
 Enter as a **derived store**, fed by CDC from the relational database the
 customer already runs. Adoption risk approaches zero: if it fails, turn it off
@@ -566,7 +651,7 @@ mapping layer that is plausibly as much work as the engine. For a commercial
 product that would be the critical path. For a project about database
 internals, it is tedious integration work, and parking it is the right call.
 
-## 14. Benchmark honesty
+## 15. Benchmark honesty
 
 A benchmark harness is needed early, and it must publish the cases where this
 engine loses. With an open-source technical audience, that credibility *is* the
@@ -577,7 +662,7 @@ product.
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
 - What the CDC ingest layer actually looks like — see the note in
-  [§13](#13-adoption-strategy). Least interesting part of the project and the
+  [§14](#14-adoption-strategy). Least interesting part of the project and the
   least designed; parked deliberately.
 - How tenants are addressed on the wire (connection-level, per-request, or
   per-database) — constrained by [§11](#11-control-plane): whatever the form,
@@ -587,3 +672,7 @@ product.
 - The exact built-in shape catalog, and how shape definitions are versioned and
   migrated when a provider changes one
 - Whether shape registration is online or requires a reindex window
+- How inventory decrements avoid serialising on a single key under peak
+  contention — escrow partitioning is the known approach, but the escrow size
+  policy, the rebalancing loop, and the behaviour when stock runs genuinely low
+  are all undesigned. See [§13](#13-behaviour-under-load).
