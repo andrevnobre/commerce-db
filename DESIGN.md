@@ -93,7 +93,7 @@ multi-model graveyard (ArangoDB, OrientDB, FaunaDB):
 - **No** full-text search. Attribute filtering and faceting are in scope;
   tokenization, stemming, and relevance ranking are a separate project and are
   served by the search engine the customer already runs
-  ([§13](#13-structures-above-the-substrate)).
+  ([§14](#14-structures-above-the-substrate)).
 - **Not** competing with SurrealDB on generic multi-model. If the only
   differentiator were "document + graph in one engine", this project should not
   exist.
@@ -395,7 +395,7 @@ catalog cannot produce cross-customer invalidation storms.
 ### Noisy neighbor is a cache problem here
 
 Catalog sizes skew hard — one tenant with 50 SKUs, another with 5M. If the
-edge working set (see [§10](#10-edge-architecture)) is a global LRU, a large
+edge working set (see [§11](#11-edge-architecture)) is a global LRU, a large
 tenant's traffic evicts a small tenant's entire hot set and destroys its
 latency.
 
@@ -406,7 +406,94 @@ Eviction must therefore be **budgeted per tenant**, not globally ranked.
 Per-tenant limits on write rate and stored bytes. Needed less for fairness than
 for the provider's own capacity planning and pricing.
 
-## 10. Edge architecture
+## 10. Deployment topology
+
+Reads scale globally. Inventory writes deliberately do not. That asymmetry is
+what [§8](#8-consistency-architecture) buys: separating the planes confines the
+part that cannot be replicated to a small, well-identified piece of the data.
+
+### Three tiers
+
+**Home region.** Authoritative for a tenant — full catalog, the Raft group for
+inventory, and the destination of every write. Each tenant has exactly one,
+chosen at provisioning.
+
+**Read regions.** Asynchronous replicas of the catalog plane. Serve reads
+locally, forward writes home. This tier scales close to linearly, and there is
+nothing novel in it.
+
+**Edge locations.** Hot working set only, placed per tenant. See
+[§11](#11-edge-architecture).
+
+Inventory never leaves the home region.
+[§4](#4-scope-and-non-goals) refuses multi-master decrement in writing, and that
+refusal is what keeps the rest tractable. A shopper in Brazil browsing a
+European store gets product pages from São Paulo, and pays one cross-Atlantic
+round trip at the moment stock is committed — once per purchase, against
+hundreds of page views.
+
+### Sharding follows the key layout
+
+Because keys are sorted and tenant-prefixed, a tenant is **already a contiguous
+range of the keyspace**. Range sharding therefore yields shards aligned to
+tenant boundaries with no hash function and no separate routing table, and
+splitting a busy shard is choosing a split point in a sorted keyspace — the
+mechanism Spanner, CockroachDB and TiKV all use.
+
+This was not the motivation for tenant prefixing ([§9](#9-multi-tenancy) was),
+and a structural decision paying off twice is a good sign about the decision.
+
+For the provider ICP the common case is many small tenants, which this handles
+directly. **The hard case is a tenant larger than a node** — a marketplace with
+100M SKUs — where split points land inside a tenant's range, and per-tenant
+accounting, quotas and eviction budgets then have to aggregate across shards.
+Standard range-split-and-rebalance work, well understood elsewhere, and not
+designed here.
+
+### Single-node is the default configuration, not a degenerate case
+
+The engine must run as one process on a laptop with every tier collapsed: one
+binary, no control plane, no mesh. Scaling out is configuration — not a
+different deployment mode, and not a different build.
+
+A distributed system that cannot run single-node has no story for local
+development, none for tests, and none for its first user. Under the
+derived-store adoption path in [§16](#16-adoption-strategy) the first deployment
+is one box beside a Postgres, so that has to be the default case rather than a
+stripped-down one.
+
+### Read-your-writes is the failure mode users actually notice
+
+A merchant edits a price, reloads the storefront, and sees the old one. Eventual
+consistency makes this routine, and to the person seeing it it reads as a bug
+rather than as a trade-off. It is the most common complaint against
+read-replica architectures generally.
+
+The mechanism is known: the client carries a version watermark, and a replica
+behind that watermark either waits or forwards to a fresher node. It is the same
+shape as the configuration versioning in [§12](#12-control-plane). It is not
+currently designed.
+
+### Per-field consistency across the mesh needs a mechanism
+
+[§6](#6-data-model) declares consistency per field and states that the engine
+honors it across the entire replication mesh. Rendering one product page at an
+edge location makes the consequence concrete: title and images come from the
+local working set, price and stock cannot. A single render therefore fans out
+across two consistency paths with different latencies, and shape compilation
+([§7](#7-query-interface)) has to know which fields are which in order to emit
+that.
+
+This is the most differentiated claim in [§6](#6-data-model), and it currently
+rests on an unspecified mechanism.
+
+### Failover
+
+Not designed. Raft covers the inventory group. Catalog replicas are
+asynchronous, so promoting one accepts a window of lost writes, and how large a
+window is acceptable is a policy nobody has chosen.
+
+## 11. Edge architecture
 
 ### Working-set replication
 
@@ -435,7 +522,7 @@ one.
 state is declarative (this tenant should be resident in these locations);
 observed state is where the working set actually is and where reads actually
 originate; a control-plane loop closes the gap continuously. See
-[§11](#11-control-plane).
+[§12](#12-control-plane).
 
 This matters for implementation: it rules out computing placement imperatively
 at provisioning time, which would leave placement stale the moment a tenant's
@@ -448,12 +535,12 @@ layout — those are the irreversible decisions. v1 does **not** build the globa
 mesh. That part is deferrable, and it is where six months disappear before the
 first user exists.
 
-## 11. Control plane
+## 12. Control plane
 
 Much of what this document already describes is control plane work without
 using the name: shape registration and compilation ([§7](#7-query-interface)),
 per-tenant attribute schemas and quotas ([§9](#9-multi-tenancy)), edge
-placement ([§10](#10-edge-architecture)), index builds, tenant provisioning,
+placement ([§11](#11-edge-architecture)), index builds, tenant provisioning,
 version rollout, backup orchestration.
 
 None of it is on the request path. That is the definition.
@@ -516,7 +603,7 @@ are addressed through indirection, never by a client-visible mapping to a
 node.** If a client can learn that tenant X lives on node Y, moving tenants
 into cells later breaks clients.
 
-## 12. Storage engine
+## 13. Storage engine
 
 - **LSM-tree as the working assumption, to be validated before implementation.**
   The catalog read path is overwhelmingly read-dominated, which is B-tree
@@ -537,9 +624,9 @@ into cells later breaks clients.
 - Native secondary indexes over `attributes`, per tenant schema — faceted
   filtering (color + size + price range) must not degrade into a full scan.
 
-## 13. Structures above the substrate
+## 14. Structures above the substrate
 
-[§12](#12-storage-engine) describes a *substrate*: an ordered key-value store
+[§13](#13-storage-engine) describes a *substrate*: an ordered key-value store
 that makes bytes durable and keeps them sorted. It is not the engine. Nearly
 every structure this workload needs is built **on top of** such a substrate
 rather than instead of it — a graph database also stores its graph in files.
@@ -599,7 +686,7 @@ This is currently the least specified part of the claim in
 
 ### The headline feature is the furthest thing from storage
 
-Worth stating plainly, because [§12](#12-storage-engine) is the section that
+Worth stating plainly, because [§13](#13-storage-engine) is the section that
 draws attention: the invalidation closure
 ([§5.1](#51-correct-invalidation-by-construction-primary)) is not a storage
 feature. It is a dependency graph over registered shapes plus the materialized
@@ -618,7 +705,7 @@ The closed query surface ([§7](#7-query-interface)) removes that failure mode.
 A finite set of known shapes means each shape gets a structure chosen by hand at
 registration time, with nothing choosing at runtime.
 
-## 14. Behaviour under load
+## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
 from e-commerce asks about. The question hides three workloads that merely
@@ -688,7 +775,7 @@ rather than left to look solved.
 
 - **Write stalls.** When writes outpace compaction, an LSM throttles them to
   avoid drowning. The obvious trigger here is bulk catalog re-sync
-  ([§12](#12-storage-engine)) — which during a peak event runs while the
+  ([§13](#13-storage-engine)) — which during a peak event runs while the
   storefront is under load rather than at 4am.
 - **Tombstone accumulation on hot keys.** Product `rank` within a category
   changes constantly at peak; that is what a "best sellers" page is. If rank is
@@ -703,7 +790,7 @@ small tenant's working set; those tenants did nothing, and their latency
 collapses because a neighbour had a good day. Under a global LRU this is
 unavoidable. Under per-tenant budgets it does not happen.
 
-## 15. Adoption strategy
+## 16. Adoption strategy
 
 Enter as a **derived store**, fed by CDC from the relational database the
 customer already runs. Adoption risk approaches zero: if it fails, turn it off
@@ -736,7 +823,7 @@ mapping layer that is plausibly as much work as the engine. For a commercial
 product that would be the critical path. For a project about database
 internals, it is tedious integration work, and parking it is the right call.
 
-## 16. Benchmark honesty
+## 17. Benchmark honesty
 
 A benchmark harness is needed early, and it must publish the cases where this
 engine loses. With an open-source technical audience, that credibility *is* the
@@ -747,20 +834,26 @@ product.
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
 - What the CDC ingest layer actually looks like — see the note in
-  [§15](#15-adoption-strategy). Least interesting part of the project and the
+  [§16](#16-adoption-strategy). Least interesting part of the project and the
   least designed; parked deliberately.
 - How tenants are addressed on the wire (connection-level, per-request, or
-  per-database) — constrained by [§11](#11-control-plane): whatever the form,
+  per-database) — constrained by [§12](#12-control-plane): whatever the form,
   it must not expose tenant-to-node mapping to clients
 - What the control plane's reconciliation loop actually observes to drive edge
   placement (read origin telemetry? explicit provider declaration?)
 - The exact built-in shape catalog, and how shape definitions are versioned and
   migrated when a provider changes one
 - Whether shape registration is online or requires a reindex window
+- How a tenant larger than a single node is split, and how per-tenant quotas and
+  eviction budgets aggregate across those shards
+  ([§10](#10-deployment-topology))
+- The session-consistency mechanism that makes read-your-writes hold across the
+  mesh, and whether it is opt-in per shape or always on
+  ([§10](#10-deployment-topology))
 - Where cart state actually lives — memory-first with lazy persistence is the
   likely answer given its write profile, but nothing has decided it
-  ([§13](#13-structures-above-the-substrate))
+  ([§14](#14-structures-above-the-substrate))
 - How inventory decrements avoid serialising on a single key under peak
   contention — escrow partitioning is the known approach, but the escrow size
   policy, the rebalancing loop, and the behaviour when stock runs genuinely low
-  are all undesigned. See [§14](#14-behaviour-under-load).
+  are all undesigned. See [§15](#15-behaviour-under-load).
