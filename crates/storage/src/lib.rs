@@ -1,7 +1,131 @@
 //! The storage layer: ordered, durable key-value storage.
 //!
 //! Everything above this crate — shapes, indexes, the invalidation closure —
-//! talks to storage only through the storage trait, so the implementation can
-//! change underneath without the layers above noticing. It starts as a
-//! write-ahead log with an ordered in-memory index and grows into an LSM in
-//! steps. See `docs/design.md` §13 and `docs/roadmap.md` M0.
+//! talks to storage only through the [`Storage`] and [`Snapshot`] traits, so
+//! the implementation can change underneath without the layers above
+//! noticing. It starts as a write-ahead log with an ordered in-memory index
+//! and grows into an LSM in steps. See `docs/design.md` §13 and
+//! `docs/roadmap.md` M0.
+//!
+//! # The contract
+//!
+//! - **Keys and values are bytes.** Keys are ordered lexicographically, byte
+//!   by byte. Encoding structured keys so that byte order matches logical
+//!   order is the caller's job. Keys must be non-empty and at most
+//!   [`MAX_KEY_LEN`] bytes; values at most [`MAX_VALUE_LEN`].
+//! - **Writes are atomic batches.** A [`WriteBatch`] is applied entirely or
+//!   not at all, and is assigned the next [`SeqNo`].
+//! - **A write that returned is durable.** Once [`Storage::write`] returns
+//!   `Ok`, the batch survives a crash.
+//! - **Reads go through snapshots.** A [`Snapshot`] sees exactly the batches
+//!   with a sequence number up to its own, however many writes arrive while
+//!   it is in use.
+//! - **Shared access.** Every method takes `&self`; one writer proceeds at a
+//!   time, and readers proceed concurrently with it and with each other.
+//! - **Synchronous.** Calls block until done. Async callers run them on a
+//!   blocking thread pool.
+//! - **A failed sync is fatal.** If the storage cannot confirm that data
+//!   reached disk, it stops accepting writes and reports [`Error::Failed`]
+//!   until recovered from the log.
+
+mod batch;
+mod error;
+mod memory;
+mod range;
+mod seq;
+
+pub use batch::{Op, WriteBatch};
+pub use bytes::Bytes;
+pub use error::{Error, Result};
+pub use memory::{MemorySnapshot, MemoryStorage};
+pub use range::{Direction, KeyRange};
+pub use seq::SeqNo;
+
+/// Largest accepted key, in bytes.
+pub const MAX_KEY_LEN: usize = 16 * 1024;
+
+/// Largest accepted value, in bytes.
+pub const MAX_VALUE_LEN: usize = 16 * 1024 * 1024;
+
+/// Ordered, durable key-value storage.
+///
+/// See the [crate documentation](crate) for the guarantees every
+/// implementation provides.
+pub trait Storage: Send + Sync {
+    /// A consistent view of the storage as of one sequence number.
+    type Snapshot: Snapshot;
+
+    /// Applies `batch` atomically and returns its sequence number.
+    ///
+    /// Returns only once the batch is durable. An empty batch changes nothing
+    /// and returns the latest sequence number without allocating a new one.
+    fn write(&self, batch: WriteBatch) -> Result<SeqNo>;
+
+    /// Takes a snapshot of everything written so far.
+    fn snapshot(&self) -> Result<Self::Snapshot>;
+
+    /// Writes a single key. Shorthand for a batch of one.
+    fn put(&self, key: impl Into<Bytes>, value: impl Into<Bytes>) -> Result<SeqNo> {
+        let mut batch = WriteBatch::new();
+        batch.put(key, value)?;
+        self.write(batch)
+    }
+
+    /// Deletes a single key. Shorthand for a batch of one.
+    fn delete(&self, key: impl Into<Bytes>) -> Result<SeqNo> {
+        let mut batch = WriteBatch::new();
+        batch.delete(key)?;
+        self.write(batch)
+    }
+
+    /// Reads a single key from a fresh snapshot.
+    fn get(&self, key: &[u8]) -> Result<Option<Bytes>> {
+        self.snapshot()?.get(key)
+    }
+}
+
+/// A read-only view of the storage as of one sequence number.
+///
+/// Every read through the same snapshot sees the same state. Holding a
+/// snapshot keeps the versions it can see alive, so snapshots should not be
+/// held longer than the reads they serve.
+pub trait Snapshot: Send + Sync {
+    /// The sequence number this snapshot reads at.
+    fn seq(&self) -> SeqNo;
+
+    /// Reads one key. A missing key is `Ok(None)`, not an error.
+    fn get(&self, key: &[u8]) -> Result<Option<Bytes>>;
+
+    /// Iterates the live key-value pairs inside `range`, in key order or in
+    /// reverse.
+    fn scan(
+        &self,
+        range: &KeyRange,
+        direction: Direction,
+    ) -> impl Iterator<Item = Result<(Bytes, Bytes)>> + '_;
+}
+
+/// Checks a key against the contract's limits.
+pub(crate) fn validate_key(key: &[u8]) -> Result<()> {
+    if key.is_empty() {
+        return Err(Error::InvalidInput("key must not be empty".into()));
+    }
+    if key.len() > MAX_KEY_LEN {
+        return Err(Error::InvalidInput(format!(
+            "key is {} bytes, limit is {MAX_KEY_LEN}",
+            key.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Checks a value against the contract's limits.
+pub(crate) fn validate_value(value: &[u8]) -> Result<()> {
+    if value.len() > MAX_VALUE_LEN {
+        return Err(Error::InvalidInput(format!(
+            "value is {} bytes, limit is {MAX_VALUE_LEN}",
+            value.len()
+        )));
+    }
+    Ok(())
+}
