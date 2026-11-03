@@ -1,0 +1,5 @@
+# Pinned so that a new stable release cannot fail CI through new lints.
+# Bump deliberately.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
