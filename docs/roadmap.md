@@ -1,18 +1,18 @@
 # Roadmap
 
-How the design in [DESIGN.md](DESIGN.md) gets built. Each milestone is a thin
+How the [design](design.md) gets built. Each milestone is a thin
 slice that runs end to end and can be shown, not a layer finished in
 isolation. Work inside a milestone is tracked as GitHub issues under the
 milestone of the same name.
 
-Everything here is phase 1 of [§4](DESIGN.md#4-scope-and-non-goals), on a
-single node ([§10](DESIGN.md#10-deployment-topology)): the default
+Everything here is phase 1 of [§4](design.md#4-scope-and-non-goals), on a
+single node ([§10](design.md#10-deployment-topology)): the default
 configuration, not a stripped-down one.
 
 ## M0 — Storage v0
 
 The simplest correct storage engine, written from scratch
-([§13](DESIGN.md#13-storage-engine)).
+([§13](design.md#13-storage-engine)).
 
 - Cargo workspace, CI (format, lint, tests)
 - The storage trait: get, put, delete, ordered range scan, atomic batch
@@ -29,20 +29,20 @@ in-memory reference model under property tests.
 ## M1 — Commerce core
 
 The headline mechanism, on the smallest surface that shows it
-([§5.2](DESIGN.md#52-correct-invalidation-by-construction-mechanism)).
+([§5.2](design.md#52-correct-invalidation-by-construction-mechanism)).
 
 - Product, variants, Category with materialized path, typed edges
-  ([§6](DESIGN.md#6-data-model)), laid out as keys in storage
+  ([§6](design.md#6-data-model)), laid out as keys in storage
 - Hard-coded shapes: `get_product`, `list_category_page`, `related_block`
 - Typed writes (`set_price`, `adjust_stock`, `upsert_product`, …): atomic
   batches, idempotency keys, a version in every ack
-  ([§7](DESIGN.md#writes-are-typed-domain-operations))
+  ([§7](design.md#writes-are-typed-domain-operations))
 - Materialized shape results with a dependency function per shape
 - Invalidation closure applied before a write is acknowledged
 - gRPC server for the shapes, with the invalidation stream in the protocol
-  even if not yet served ([§7](DESIGN.md#wire-protocol))
+  even if not yet served ([§7](design.md#wire-protocol))
 - Write-to-visible probe: the engine's own measurement of
-  [§5.1](DESIGN.md#51-write-to-visible-latency-primary)
+  [§5.1](design.md#51-write-to-visible-latency-primary)
 
 **Done when** no read after a write's acknowledgement returns the old value
 from any shape, checked by tests that interleave writes and reads.
@@ -50,7 +50,7 @@ from any shape, checked by tests that interleave writes and reads.
 ## M2 — Facets and search
 
 Every phase 1 read surface fresh
-([§14](DESIGN.md#14-structures-above-the-storage-layer)).
+([§14](design.md#14-structures-above-the-storage-layer)).
 
 - Attribute schema (one store type; per tenant comes in M4)
 - Bitmap index over attribute values, updated in the write path
@@ -66,16 +66,16 @@ search, and none of them can be observed stale after acknowledgement.
 ## M3 — Storage becomes an LSM
 
 The storage layer grows up without the layers above noticing
-([§13](DESIGN.md#written-from-scratch-in-steps)).
+([§13](design.md#written-from-scratch-in-steps)).
 
 - Ordered memtable, flushed to sorted files
 - Read path merging memtable and files
 - Compaction, and the strategy choice it forces
 - Tombstones, and rank-in-key on hot paths
-  ([§15](DESIGN.md#two-storage-level-hazards-specific-to-peak))
+  ([§15](design.md#two-storage-level-hazards-specific-to-peak))
 - Backpressure when writes outpace compaction
 - Bulk import as a streaming RPC, closure per chunk — the write burst that
-  justifies the LSM ([§7](DESIGN.md#bulk-import-is-a-separate-path))
+  justifies the LSM ([§7](design.md#bulk-import-is-a-separate-path))
 - Storage benchmarks, v0 against LSM
 
 **Done when** every test from M0–M2 passes unchanged on the new storage
@@ -83,23 +83,23 @@ layer, and the key index no longer has to fit in memory.
 
 ## M4 — Multi-tenancy
 
-The target user of [§2](DESIGN.md#2-target-user) as a first-class dimension
-([§9](DESIGN.md#9-multi-tenancy)).
+The target user of [§2](design.md#2-target-user) as a first-class dimension
+([§9](design.md#9-multi-tenancy)).
 
 - Tenant named per request, routed through indirection, never node mapping
-  ([§7](DESIGN.md#tenants-are-named-per-request),
-  [§12](DESIGN.md#12-control-plane))
+  ([§7](design.md#tenants-are-named-per-request),
+  [§12](design.md#12-control-plane))
 - Service credentials scoped to tenants and roles
-  ([§7](DESIGN.md#applications-authenticate-as-services))
+  ([§7](design.md#applications-authenticate-as-services))
 - Inspection API: read-only, audited, its own role
-  ([§7](DESIGN.md#inspection-replaces-the-ad-hoc-query))
+  ([§7](design.md#inspection-replaces-the-ad-hoc-query))
 - Attribute schema per tenant, shapes validated against it
 - Quotas and per-tenant eviction budgets
 - Invalidation closure bounded per tenant
 
 ## M5 — Shape registration
 
-Providers define their own shapes ([§7](DESIGN.md#7-query-interface)).
+Providers define their own shapes ([§7](design.md#7-query-interface)).
 
 - `DEFINE SHAPE` parser and compiler to the structures above
 - Dependency function derived at registration
@@ -110,9 +110,9 @@ Providers define their own shapes ([§7](DESIGN.md#7-query-interface)).
 
 ## M6 — Comparison benchmark
 
-The first public number ([§17](DESIGN.md#17-benchmark-honesty)).
+The first public number ([§17](design.md#17-benchmark-honesty)).
 
-- The typical stack from [§3](DESIGN.md#3-the-problem), assembled with
+- The typical stack from [§3](design.md#3-the-problem), assembled with
   defaults and reasonable tuning
 - Probes across every surface, the same for both systems
 - Published distribution, including where this engine loses
@@ -120,6 +120,6 @@ The first public number ([§17](DESIGN.md#17-benchmark-honesty)).
 ## Later
 
 Cart, replication across nodes and regions, edge, CDC ingest, an MCP adapter
-generated from introspection ([§7](DESIGN.md#7-query-interface)), and phase 2
+generated from introspection ([§7](design.md#7-query-interface)), and phase 2
 (checkout and orders). Each waits on open questions in
-[DESIGN.md](DESIGN.md#open-questions) that the milestones above will inform.
+the [design](design.md#open-questions) that the milestones above will inform.
