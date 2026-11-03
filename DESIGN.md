@@ -46,15 +46,32 @@ feature. See [§9](#9-multi-tenancy).
 
 ## 3. The problem
 
-E-commerce teams do not have a database problem. They have an *integration*
-problem. The typical production stack is:
+**What shoppers see.** A change to price, stock or availability takes seconds
+to minutes to reach every place it appears. The product page shows the new
+price while the category listing still shows the old one; search returns an
+item that sold out a minute ago; a facet offers a size the product page says is
+gone. Shoppers read this as the store being broken, and some of it costs money
+directly — an oversold item, a price honoured at the wrong value.
+
+**What engineers see.** The sync between systems is something to operate: lag
+dashboards, reindex jobs, reconciliation scripts, alerts when the search index
+falls behind, and someone on call to act on them. None of it is product work,
+and all of it is permanent.
+
+Both come from the same place. E-commerce teams do not have a database problem.
+They have an *integration* problem. The typical production stack is:
 
 - Postgres as the system of record
 - Redis in front of it for read latency
-- A search engine (Elasticsearch/Meilisearch/Algolia) for catalog facets
+- A search engine (Elasticsearch/Meilisearch/Algolia) for text search and
+  catalog facets, fed by a CDC or queue pipeline
 - Something ad-hoc for "bought together" / related products
 - A CDN layer for global read latency
-- Hand-written cache invalidation gluing all of it together
+- Hand-written cache invalidation and sync jobs gluing all of it together
+
+Each system in the list is good at its job. The staleness lives in the gaps
+between them, and every gap is a pipeline someone has to run. Tuning pipelines
+narrows the gaps; only removing systems closes them.
 
 The last item is where the bugs live. When a price changes, what goes stale?
 
@@ -62,10 +79,12 @@ The last item is where the bugs live. When a price changes, what goes stale?
 - every category listing containing it
 - every "bought together" block that references it
 - price-range facet counts
+- search results that rank or filter by it
 - carts that already contain it
 
-Redis cannot know this. It does not hold the relationships. So teams write
-manual invalidation, set conservative TTLs, and ship wrong-price bugs.
+Redis cannot know this. It does not hold the relationships. The search engine
+learns of the change only when the pipeline delivers it. So teams write manual
+invalidation, set conservative TTLs, and ship wrong-price bugs.
 
 For a provider running this stack across many stores, the problem multiplies:
 the same fragile invalidation logic has to be correct for every tenant, and a
