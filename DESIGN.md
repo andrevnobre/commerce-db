@@ -137,9 +137,9 @@ absorbed:
 - **Analytics and reporting.** No ad-hoc queries ([§7](#7-query-interface)).
   Served by exporting to the customer's warehouse.
 - **Advanced search relevance.** Text search is in scope
-  ([§14](#14-structures-above-the-substrate)); learned ranking, synonyms, typo
-  tolerance, personalisation and semantic search are a separate discipline. A
-  provider that needs them keeps a search engine for that layer.
+  ([§14](#14-structures-above-the-storage-layer)); learned ranking,
+  synonyms, typo tolerance, personalisation and semantic search are a separate
+  discipline. A provider that needs them keeps a search engine for that layer.
 - **Billing and accounting.** ERP territory.
 
 ### Non-goals
@@ -190,7 +190,7 @@ removed.
 Two mechanisms carry it: the invalidation closure for everything that is
 materialized ([§5.2](#52-correct-invalidation-by-construction-mechanism)), and
 indexes — facets and text search — updated in the write path rather than by a
-downstream consumer ([§14](#14-structures-above-the-substrate)).
+downstream consumer ([§14](#14-structures-above-the-storage-layer)).
 
 ### 5.2 Correct invalidation by construction (mechanism)
 
@@ -233,7 +233,7 @@ the market did not buy. The difference is the whole bet, so it is worth stating.
 
 Those engines promised *arbitrary* queries across every model they carried,
 which demands a planner excellent at everything; they ended up adequate at each
-([§14](#14-structures-above-the-substrate)). This engine carries several
+([§14](#14-structures-above-the-storage-layer)). This engine carries several
 structures too, but every read is a registered shape
 ([§7](#7-query-interface)) and each shape gets its structure chosen at
 registration time. Breadth of data is affordable. Breadth of query is what
@@ -864,18 +864,18 @@ into cells later breaks clients.
 
 ### Written from scratch, in steps
 
-The substrate is written here, not taken from a crate. That is the learning
+The storage layer is written here, not taken from a crate. That is the learning
 aim at the top of this document applied where it teaches most: durability,
 recovery and compaction are the internals worth understanding first-hand.
 
 The cost is that a complete LSM is months of work before any commerce feature
 exists. Two decisions contain it:
 
-1. **Start with the simplest correct substrate.** A write-ahead log, an
+1. **Start with the simplest correct storage layer.** A write-ahead log, an
    in-memory index from key to log offset, and recovery by replaying the log on
    startup — the shape Bitcask uses, with one change: the index is ordered
    rather than hashed, because range scans carry most of the read paths in
-   [§14](#14-structures-above-the-substrate). It is durable and small, and
+   [§14](#14-structures-above-the-storage-layer). It is durable and small, and
    lets the commerce layer above start early. Its limit is known in advance:
    the whole key index has to fit in memory, and old versions accumulate until
    the log is rewritten.
@@ -885,16 +885,16 @@ exists. Two decisions contain it:
    unit of work and of learning, and the benchmark harness
    ([§17](#17-benchmark-honesty)) measures each against the last.
 
-The interface between substrate and everything above it is a trait from the
+The interface between storage and everything above it is a trait from the
 first line: ordered key-value operations, range scans, atomic batches. The
-substrate changes underneath it several times; the layers in
-[§14](#14-structures-above-the-substrate) must not notice.
+storage layer changes underneath it several times; the layers in
+[§14](#14-structures-above-the-storage-layer) must not notice.
 
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
 
-- the storage substrate
+- the storage layer
 - the indexes: attribute bitmaps, the search index
 - the invalidation closure and the shape engine
 
@@ -907,12 +907,15 @@ Undecided: compressed bitmaps. Writing a Roaring implementation is a good
 exercise and sits on the hottest read path; the `roaring` crate is mature. It
 can start as the crate behind the same kind of boundary and be replaced later.
 
-## 14. Structures above the substrate
+## 14. Structures above the storage layer
 
-[§13](#13-storage-engine) describes a *substrate*: an ordered key-value store
-that makes bytes durable and keeps them sorted. It is not the engine. Nearly
-every structure this workload needs is built **on top of** such a substrate
-rather than instead of it — a graph database also stores its graph in files.
+[§13](#13-storage-engine) describes a *storage layer*: an ordered key-value
+store that makes bytes durable and keeps them sorted. It is not the engine —
+the name "storage engine" is common for this layer, and misleading here, so
+this document says storage layer. Nearly every structure this workload needs
+is built **on top of** such a layer rather than instead of it — a graph
+database also stores its graph in files. FoundationDB calls what sits above
+its ordered key-value store *layers*; the idea is the same.
 
 The useful question is therefore not which single structure to adopt. It is
 which access patterns can be expressed as **key layout** — cheap, because
@@ -921,10 +924,10 @@ algorithm in memory**, which we have to build and maintain ourselves.
 
 | Access pattern | Structure | Where the work happens |
 |---|---|---|
-| Product by id | key lookup | substrate |
-| Category listing by rank | ordered range scan | substrate |
-| One-hop edge traversal | range scan on an edge-prefixed key | substrate |
-| Breadcrumbs, category rollups | materialized path ([§6](#6-data-model)) | substrate |
+| Product by id | key lookup | storage |
+| Category listing by rank | ordered range scan | storage |
+| One-hop edge traversal | range scan on an edge-prefixed key | storage |
+| Breadcrumbs, category rollups | materialized path ([§6](#6-data-model)) | storage |
 | Multi-attribute filtering, facet counts | inverted index over compressed bitmaps | memory; bitmaps persisted as values |
 | Text search | the same inverted index, keyed by term | memory; bitmaps persisted as values |
 | Registered shape results | dependency graph plus materialized views | memory |
@@ -948,7 +951,7 @@ instead of generic traversal.
 If a requirement for genuinely deep traversal appears later, that is a signal to
 re-examine scope, not to bolt a traversal engine onto this one.
 
-### Faceting is where the substrate runs out
+### Faceting is where the storage layer runs out
 
 `color=red AND size=42 AND price BETWEEN 20 AND 50`, with counts per facet
 value, is not a contiguous range under any single ordering. Keys can be sorted
@@ -960,10 +963,10 @@ being the standard). The query is an intersection of those sets; the facet
 counts are the cardinalities of the intersections. That is bit manipulation over
 compressed sets — an algorithm, not a scan.
 
-The bitmaps are stored as values in the substrate, keyed per tenant, per
+The bitmaps are stored as values in the storage layer, keyed per tenant, per
 attribute, per value; the intersection runs above it. That division is the
-pattern for the whole lower half of the table above: **the substrate stores and
-replicates, the structure computes.**
+pattern for the whole lower half of the table above: **the storage layer stores
+and replicates, the structure computes.**
 
 This is currently the least specified part of the claim in
 [§6](#6-data-model) that attributes are natively indexed.
@@ -1018,11 +1021,11 @@ where its inputs live, and contributes nothing else to it.
 
 ### Why this is not the multi-model trap
 
-Postgres ships B-tree, hash, GiST, GIN, SP-GiST and BRIN over one substrate, and
-nobody calls it multi-model. What killed ArangoDB and OrientDB was not carrying
-several structures; it was promising *arbitrary* queries across all of them,
-which demands a planner that has to be excellent at everything and ends up
-adequate at each.
+Postgres ships B-tree, hash, GiST, GIN, SP-GiST and BRIN over one storage
+layer, and nobody calls it multi-model. What killed ArangoDB and OrientDB was
+not carrying several structures; it was promising *arbitrary* queries across
+all of them, which demands a planner that has to be excellent at everything and
+ends up adequate at each.
 
 The closed query surface ([§7](#7-query-interface)) removes that failure mode.
 A finite set of known shapes means each shape gets a structure chosen by hand at
@@ -1210,7 +1213,7 @@ search quality against a dedicated search engine.
   ([§10](#10-deployment-topology))
 - Where cart state actually lives — memory-first with lazy persistence is the
   likely answer given its write profile, but nothing has decided it
-  ([§14](#14-structures-above-the-substrate))
+  ([§14](#14-structures-above-the-storage-layer))
 - How inventory decrements avoid serialising on a single key under peak
   contention — escrow partitioning is the known approach, but the escrow size
   policy, the rebalancing loop, and the behaviour when stock runs genuinely low
@@ -1218,7 +1221,7 @@ search quality against a dedicated search engine.
 - How a tenant declares its search language, which analyzers ship (Portuguese
   and English at minimum), and how a language change reindexes without a
   window of stale or missing results
-  ([§14](#14-structures-above-the-substrate))
+  ([§14](#14-structures-above-the-storage-layer))
 - What the simple match score is, and whether it is good enough that a provider
   does not need an external search engine on day one
 - How write-to-visible latency is observed in production, so a provider can see

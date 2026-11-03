@@ -1,0 +1,12 @@
+[package]
+name = "storage"
+version = "0.0.0"
+description = "Ordered, durable key-value storage underneath the commerce engine"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
