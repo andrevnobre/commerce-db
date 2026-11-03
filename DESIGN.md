@@ -347,7 +347,7 @@ shape, builds the indexes it needs, and derives its dependency function.
 
 Built-in shapes cover the obvious commerce paths so that day-1 usage requires
 no registration: `get_product`, `list_category_page`, `facet_counts`,
-`related_block`, `get_cart`.
+`search_products`, `related_block`, `get_cart`.
 
 ### The registration DSL
 
@@ -759,6 +759,7 @@ algorithm in memory**, which we have to build and maintain ourselves.
 | One-hop edge traversal | range scan on an edge-prefixed key | substrate |
 | Breadcrumbs, category rollups | materialized path ([§6](#6-data-model)) | substrate |
 | Multi-attribute filtering, facet counts | inverted index over compressed bitmaps | memory; bitmaps persisted as values |
+| Text search | the same inverted index, keyed by term | memory; bitmaps persisted as values |
 | Registered shape results | dependency graph plus materialized views | memory |
 | Inventory | counters behind a replicated log | consensus, not storage |
 | Cart | open — plausibly memory-first with lazy persistence | undecided |
@@ -799,6 +800,45 @@ replicates, the structure computes.**
 
 This is currently the least specified part of the claim in
 [§6](#6-data-model) that attributes are natively indexed.
+
+### Search is faceting with terms
+
+Text search is in scope ([§4](#4-scope-and-non-goals)) for the reason in
+[§3](#3-the-problem): search is one of the surfaces that goes stale, and an
+external search engine is a pipeline with its own lag, however fast we push to
+it.
+
+Structurally it is close to what faceting already needs. A term is one more
+indexed value: for each term, the set of product ids containing it, held as a
+compressed bitmap. A query combines term bitmaps and intersects the result with
+the filter bitmaps; facet counts over a search result come from the same
+arithmetic. Search and faceting are one index family, not two systems that
+must agree.
+
+Freshness follows from where the index is updated: in the write path, in the
+same commit as the product change, rather than by a downstream consumer. A
+search result is then as fresh as a product read, by construction rather than
+by tuning a pipeline.
+
+Search results are not materialized per query. The space of query strings is
+unbounded, so there is no closure to maintain
+([§7](#7-query-interface) rejects unbounded dependency sets for the same
+reason). They are computed per request from an index that is always current;
+bitmap intersection at catalog sizes is cheap enough for that to be the default,
+and the benchmark harness has to confirm it.
+
+In scope:
+
+- tokenization and normalisation per tenant language
+- term and prefix matching
+- text combined with attribute filters and facet counts in one query
+- ordering by a simple match score and registered sort keys (rank, price,
+  recency)
+
+Out, per [§4](#4-scope-and-non-goals): learned ranking, synonyms, typo
+tolerance, personalisation, semantic or vector search. These are where search
+engines spend years. A provider that needs them keeps a search engine for that
+layer.
 
 ### The headline feature is the furthest thing from storage
 
@@ -973,3 +1013,9 @@ product.
   contention — escrow partitioning is the known approach, but the escrow size
   policy, the rebalancing loop, and the behaviour when stock runs genuinely low
   are all undesigned. See [§15](#15-behaviour-under-load).
+- How a tenant declares its search language, which analyzers ship (Portuguese
+  and English at minimum), and how a language change reindexes without a
+  window of stale or missing results
+  ([§14](#14-structures-above-the-substrate))
+- What the simple match score is, and whether it is good enough that a provider
+  does not need an external search engine on day one
