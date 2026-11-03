@@ -2,20 +2,25 @@
 
 > **Status:** early design. Nothing is implemented yet.
 >
-> **Intent:** this is a learning project about database internals, published in
-> the hope it is useful to someone else working through the same ideas. It is
-> not a product and there is no commercial plan behind it.
+> **Intent:** two aims, held together. It is a learning project about database
+> internals, and it is an open-source project meant to be used: built in
+> public, with its reasoning written down, so the ideas are visible and the
+> engine can earn adopters on its merits.
 >
-> That matters for how the rest reads. This document argues in market terms —
-> target user, positioning, adoption — because that framing is an effective
-> tool for *refusing scope*, which is the hardest discipline in a project like
-> this. Treat those sections as design constraints deliberately adopted, not as
-> a business plan.
+> There is no company behind it. The market framing in this document — target
+> user, positioning, adoption — is nonetheless meant literally: it decides what
+> gets built first and what gets refused. That discipline matters more here
+> than in most projects, because the long-term aim in
+> [§4](#4-scope-and-non-goals) is broad.
 
 ## 1. What this is
 
 A specialized, open-source database engine for e-commerce workloads, written in
 Rust, deployed as a standalone server, multi-tenant by design.
+
+The long-term aim is that a commerce platform keeps all of its commerce data in
+one engine, so there is nothing left to keep in sync
+([§4](#4-scope-and-non-goals)).
 
 It is not a general-purpose multi-model database. The domain specialization is
 not a marketing angle — it is the mechanism that makes the core feature
