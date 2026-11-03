@@ -955,29 +955,45 @@ and the business continues.
 This is how Elasticsearch got everywhere, and only later earned more critical
 roles.
 
-The intended trajectory, consistent with [§4](#4-scope-and-non-goals):
+The intended trajectory, consistent with the phases in
+[§4](#4-scope-and-non-goals):
 
 1. **Derived.** CDC flows Postgres → here. We are a read accelerator; the
    customer can drop us at any time.
-2. **Authoritative for commerce data.** Catalog, relations, facets, and cart
-   are written here first. CDC either inverts or the relational side simply
-   stops carrying catalog.
-3. There is no step 3. Orders, billing, and auth remain where they are.
+2. **Authoritative for commerce data — phase 1.** Catalog, prices, stock,
+   facets, search and cart are written here first. CDC either inverts or the
+   relational side simply stops carrying catalog, and the provider's search
+   engine and cache tier leave the freshness path.
+3. **Checkout and orders — phase 2.** The checkout transaction moves in. The
+   relational database keeps what [§4](#4-scope-and-non-goals) leaves outside:
+   billing, accounting, and whatever the platform runs that is not commerce
+   data.
 
-### Why this section is reasoning, not a plan
+Step 1 does not deliver the full claim of
+[§5.1](#51-write-to-visible-latency-primary), and should not be presented as
+if it did: a CDC hop still sits between the merchant's write and this engine.
+What it delivers is one pipeline where there were several — page caches,
+search index and facets all fed from one place and invalidated together. The
+milliseconds hold from step 2.
 
-Given the intent stated at the top, nobody is executing this. It stays in the
-document because it constrains the design usefully: being a derived store first
-forces the engine to tolerate being fed from outside, which keeps the ingest
-path honest and stops the data model from assuming it is the origin of
-everything.
+### Why the entry point stays narrow
+
+The aim is broad; the entry is not. No provider will move checkout onto an
+unknown engine. One may put it beside its Postgres as a read accelerator and
+watch the write-to-visible numbers on its own catalog. Each step is earned by
+the previous one.
+
+Being a derived store first also constrains the design usefully: it forces the
+engine to tolerate being fed from outside, which keeps the ingest path honest
+and stops the data model from assuming it is the origin of everything.
 
 It also contains the largest undesigned problem here, worth naming so it is not
 mistaken for solved: there is no such thing as "the e-commerce Postgres
 schema". Every merchant's is different, so CDC ingest needs a per-tenant
-mapping layer that is plausibly as much work as the engine. For a commercial
-product that would be the critical path. For a project about database
-internals, it is tedious integration work, and parking it is the right call.
+mapping layer that is plausibly as much work as the engine. With real adoption
+now part of the intent, this is on the critical path to the first user rather
+than integration work to skip. It stays parked while the engine is unproven —
+there is nothing to feed yet — but not indefinitely.
 
 ## 17. Benchmark honesty
 
@@ -985,13 +1001,26 @@ A benchmark harness is needed early, and it must publish the cases where this
 engine loses. With an open-source technical audience, that credibility *is* the
 product.
 
+The first benchmark is write-to-visible latency
+([§5.1](#51-write-to-visible-latency-primary)). A scripted stream of price and
+stock changes runs against a catalog while probes read every surface — product,
+category listing, facets, search, cart — and record when each last served the
+old value. The comparison is the typical stack from [§3](#3-the-problem),
+assembled with defaults and reasonable tuning: Postgres, Redis with TTLs, a
+search engine fed by CDC. Report the distribution, not the mean; the tail is
+what shoppers notice.
+
+The same harness publishes the expected losses: raw read throughput against
+Postgres plus Redis ([§5.4](#54-performance-consequence-never-a-promise)), and
+search quality against a dedicated search engine.
+
 ## Open questions
 
 - Whether facet counts are precomputed and replicated as materialized state
   (likely yes — and this ties directly back to invalidation)
 - What the CDC ingest layer actually looks like — see the note in
-  [§16](#16-adoption-strategy). Least interesting part of the project and the
-  least designed; parked deliberately.
+  [§16](#16-adoption-strategy). On the critical path to the first adopter and
+  the least designed; parked until the engine exists to be fed.
 - How tenants are addressed on the wire (connection-level, per-request, or
   per-database) — constrained by [§12](#12-control-plane): whatever the form,
   it must not expose tenant-to-node mapping to clients
@@ -1019,3 +1048,9 @@ product.
   ([§14](#14-structures-above-the-substrate))
 - What the simple match score is, and whether it is good enough that a provider
   does not need an external search engine on day one
+- How write-to-visible latency is observed in production, so a provider can see
+  it per tenant rather than trust the benchmark
+  ([§5.1](#51-write-to-visible-latency-primary))
+- Where phase 2 meets the payment provider: how an order's payment state is
+  updated from provider callbacks without reintroducing the reconciliation jobs
+  this project exists to remove ([§4](#4-scope-and-non-goals))
