@@ -447,6 +447,96 @@ invalidations rather than wait to be asked — which is what a provider needs to
 drive their own CDN and cache tier. The implementation is deferred; the
 protocol shape is not, because retrofitting streaming later is painful.
 
+### How applications connect
+
+Shapes cover reads. An application also writes, loads catalogs in bulk,
+authenticates, and — when something goes wrong — needs to look inside. Each of
+those is part of the surface, and each is as closed as the read path.
+
+The browser never talks to the engine. The callers are the provider's
+services:
+
+| Caller | Does | Through |
+|---|---|---|
+| Storefront backend | reads product, listings, facets, search, cart | registered shapes |
+| Back office / admin | individual writes: price, stock, product edits | typed writes |
+| ERP or catalog sync | bulk loads, store onboarding, nightly re-syncs | bulk import |
+| CDN or cache tier | receives invalidations | the stream, [wire protocol](#wire-protocol) |
+| Operator | inspects a tenant's data when debugging | inspection API |
+
+#### Writes are typed domain operations
+
+Writes are named operations on commerce primitives — `set_price`,
+`adjust_stock`, `set_availability`, `upsert_product`, `link`, `unlink` — not
+generic document upserts.
+
+The reason is the invalidation closure. A typed write states exactly what
+changed; a generic upsert makes the engine diff the old and new document to
+find out, on every write, before it can compute anything. Typed writes also
+carry the per-field consistency levels of [§6](#6-data-model) without
+inspection: `set_price` is a strict field by definition.
+
+Stock is written as a delta (`adjust_stock(-1)`), not as an absolute value,
+because concurrent decrements must compose and the inventory work in
+[§15](#15-behaviour-under-load) depends on it.
+
+Three properties hold for every write request:
+
+- **Atomic batches.** A request may carry several writes; they apply together
+  or not at all. A batch never spans tenants.
+- **Idempotent.** Each request carries an idempotency key; a retry with the
+  same key returns the original outcome instead of applying twice.
+- **Acknowledged after the closure.** The ack is sent once every affected
+  shape reflects the write ([§8](#8-consistency-architecture)), and it returns
+  a version the client can present later for read-your-writes
+  ([§10](#10-deployment-topology)).
+
+#### Bulk import is a separate path
+
+Onboarding a store with millions of products cannot be millions of single
+writes, each computing its own closure. Bulk import is a streaming RPC per
+tenant: records arrive in chunks, are written as large batches, and the
+closure is computed per chunk rather than per record.
+
+A full re-sync is the harder case, because most of the dump is usually
+unchanged. Whether it is applied as a diff against current state or loaded as
+a staged snapshot and swapped in atomically is open. Either way it is the
+write burst [§13](#13-storage-engine) cites as the case for an LSM, and the
+trigger for the write stalls in [§15](#15-behaviour-under-load).
+
+#### Tenants are named per request
+
+The proposed form: every request names its tenant, and the engine routes it.
+A provider's backend serves many stores from one process; a connection per
+tenant would mean thousands of connection pools in that process for no
+benefit. Routing stays inside the engine, so the indirection
+[§12](#12-control-plane) requires holds.
+
+#### Applications authenticate as services
+
+User identity stays outside ([§4](#4-scope-and-non-goals)). The engine still
+has to know which of the provider's services is calling and what it may do.
+Each service holds a credential scoped to a set of tenants and to roles: read
+shapes, write, bulk import, register shapes, inspect. A storefront backend
+cannot write; an ERP connector cannot inspect. The transport mechanism —
+mutual TLS or tokens — is open.
+
+#### Inspection replaces the ad-hoc query
+
+With no ad-hoc queries, debugging production needs another way in. An
+inspection API, read-only, audited, and behind its own role:
+
+- read a record raw, by key or by commerce id
+- list a tenant's keys in a range
+- explain a shape result: which records and edges it was built from
+- show the invalidation closure of a recent write
+- report write-to-visible latency per tenant
+  ([§5.1](#51-write-to-visible-latency-primary))
+
+It is a closed set of operations like everything else here — a set of
+questions an operator needs answered, not a query language through the back
+door.
+
 ## 8. Consistency architecture
 
 E-commerce data has an asymmetry that largely dictates the design:
@@ -1063,9 +1153,15 @@ search quality against a dedicated search engine.
 - What the CDC ingest layer actually looks like — see the note in
   [§16](#16-adoption-strategy). On the critical path to the first adopter and
   the least designed; parked until the engine exists to be fed.
-- How tenants are addressed on the wire (connection-level, per-request, or
-  per-database) — constrained by [§12](#12-control-plane): whatever the form,
-  it must not expose tenant-to-node mapping to clients
+- Confirming per-request tenant addressing
+  ([§7](#tenants-are-named-per-request)) — constrained by
+  [§12](#12-control-plane): it must not expose tenant-to-node mapping to
+  clients
+- Whether a full catalog re-sync is applied as a diff or as a staged snapshot
+  swapped in atomically ([§7](#bulk-import-is-a-separate-path))
+- How application credentials are carried — mutual TLS or tokens — and how
+  they are issued and rotated per provider service
+  ([§7](#applications-authenticate-as-services))
 - What the control plane's reconciliation loop actually observes to drive edge
   placement (read origin telemetry? explicit provider declaration?)
 - The exact built-in shape catalog, and how shape definitions are versioned and

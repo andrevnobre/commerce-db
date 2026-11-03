@@ -34,6 +34,9 @@ The headline mechanism, on the smallest surface that shows it
 - Product, variants, Category with materialized path, typed edges
   ([§6](DESIGN.md#6-data-model)), laid out as keys on the substrate
 - Hard-coded shapes: `get_product`, `list_category_page`, `related_block`
+- Typed writes (`set_price`, `adjust_stock`, `upsert_product`, …): atomic
+  batches, idempotency keys, a version in every ack
+  ([§7](DESIGN.md#writes-are-typed-domain-operations))
 - Materialized shape results with a dependency function per shape
 - Invalidation closure applied before a write is acknowledged
 - gRPC server for the shapes, with the invalidation stream in the protocol
@@ -71,6 +74,8 @@ The substrate grows up without the layers above noticing
 - Tombstones, and rank-in-key on hot paths
   ([§15](DESIGN.md#two-storage-level-hazards-specific-to-peak))
 - Backpressure when writes outpace compaction
+- Bulk import as a streaming RPC, closure per chunk — the write burst that
+  justifies the LSM ([§7](DESIGN.md#bulk-import-is-a-separate-path))
 - Substrate benchmarks, v0 against LSM
 
 **Done when** every test from M0–M2 passes unchanged on the new substrate, and
@@ -81,8 +86,13 @@ the key index no longer has to fit in memory.
 The target user of [§2](DESIGN.md#2-target-user) as a first-class dimension
 ([§9](DESIGN.md#9-multi-tenancy)).
 
-- Tenants addressed through indirection, never node mapping
-  ([§12](DESIGN.md#12-control-plane))
+- Tenant named per request, routed through indirection, never node mapping
+  ([§7](DESIGN.md#tenants-are-named-per-request),
+  [§12](DESIGN.md#12-control-plane))
+- Service credentials scoped to tenants and roles
+  ([§7](DESIGN.md#applications-authenticate-as-services))
+- Inspection API: read-only, audited, its own role
+  ([§7](DESIGN.md#inspection-replaces-the-ad-hoc-query))
 - Attribute schema per tenant, shapes validated against it
 - Quotas and per-tenant eviction budgets
 - Invalidation closure bounded per tenant
