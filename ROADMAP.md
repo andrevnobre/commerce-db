@@ -9,13 +9,13 @@ Everything here is phase 1 of [§4](DESIGN.md#4-scope-and-non-goals), on a
 single node ([§10](DESIGN.md#10-deployment-topology)): the default
 configuration, not a stripped-down one.
 
-## M0 — Substrate v0
+## M0 — Storage v0
 
 The simplest correct storage engine, written from scratch
 ([§13](DESIGN.md#13-storage-engine)).
 
 - Cargo workspace, CI (format, lint, tests)
-- The substrate trait: get, put, delete, ordered range scan, atomic batch
+- The storage trait: get, put, delete, ordered range scan, atomic batch
 - Write-ahead log: framed records with checksums, explicit fsync policy
 - Ordered in-memory index from key to log offset
 - Recovery by replay, truncating a torn tail at the first bad checksum
@@ -23,7 +23,7 @@ The simplest correct storage engine, written from scratch
 - Order-preserving key encoding, tenant-prefixed from the first key
 
 **Done when** a crash at any byte offset of the log recovers to a consistent
-state, checked by truncation tests, and the substrate agrees with an
+state, checked by truncation tests, and the storage layer agrees with an
 in-memory reference model under property tests.
 
 ## M1 — Commerce core
@@ -32,7 +32,7 @@ The headline mechanism, on the smallest surface that shows it
 ([§5.2](DESIGN.md#52-correct-invalidation-by-construction-mechanism)).
 
 - Product, variants, Category with materialized path, typed edges
-  ([§6](DESIGN.md#6-data-model)), laid out as keys on the substrate
+  ([§6](DESIGN.md#6-data-model)), laid out as keys in storage
 - Hard-coded shapes: `get_product`, `list_category_page`, `related_block`
 - Typed writes (`set_price`, `adjust_stock`, `upsert_product`, …): atomic
   batches, idempotency keys, a version in every ack
@@ -50,7 +50,7 @@ from any shape, checked by tests that interleave writes and reads.
 ## M2 — Facets and search
 
 Every phase 1 read surface fresh
-([§14](DESIGN.md#14-structures-above-the-substrate)).
+([§14](DESIGN.md#14-structures-above-the-storage-layer)).
 
 - Attribute schema (one store type; per tenant comes in M4)
 - Bitmap index over attribute values, updated in the write path
@@ -63,9 +63,9 @@ Every phase 1 read surface fresh
 **Done when** the write-to-visible probe covers product, listing, facets and
 search, and none of them can be observed stale after acknowledgement.
 
-## M3 — Substrate becomes an LSM
+## M3 — Storage becomes an LSM
 
-The substrate grows up without the layers above noticing
+The storage layer grows up without the layers above noticing
 ([§13](DESIGN.md#written-from-scratch-in-steps)).
 
 - Ordered memtable, flushed to sorted files
@@ -76,10 +76,10 @@ The substrate grows up without the layers above noticing
 - Backpressure when writes outpace compaction
 - Bulk import as a streaming RPC, closure per chunk — the write burst that
   justifies the LSM ([§7](DESIGN.md#bulk-import-is-a-separate-path))
-- Substrate benchmarks, v0 against LSM
+- Storage benchmarks, v0 against LSM
 
-**Done when** every test from M0–M2 passes unchanged on the new substrate, and
-the key index no longer has to fit in memory.
+**Done when** every test from M0–M2 passes unchanged on the new storage
+layer, and the key index no longer has to fit in memory.
 
 ## M4 — Multi-tenancy
 
