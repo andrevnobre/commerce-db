@@ -1,0 +1,112 @@
+# Roadmap
+
+How the design in [DESIGN.md](DESIGN.md) gets built. Each milestone is a thin
+slice that runs end to end and can be shown, not a layer finished in
+isolation. Work inside a milestone is tracked as GitHub issues under the
+milestone of the same name.
+
+Everything here is phase 1 of [§4](DESIGN.md#4-scope-and-non-goals), on a
+single node ([§10](DESIGN.md#10-deployment-topology)): the default
+configuration, not a stripped-down one.
+
+## M0 — Substrate v0
+
+The simplest correct storage engine, written from scratch
+([§13](DESIGN.md#13-storage-engine)).
+
+- Cargo workspace, CI (format, lint, tests)
+- The substrate trait: get, put, delete, ordered range scan, atomic batch
+- Write-ahead log: framed records with checksums, explicit fsync policy
+- Ordered in-memory index from key to log offset
+- Recovery by replay, truncating a torn tail at the first bad checksum
+- Log rewrite to drop superseded versions
+- Order-preserving key encoding, tenant-prefixed from the first key
+
+**Done when** a crash at any byte offset of the log recovers to a consistent
+state, checked by truncation tests, and the substrate agrees with an
+in-memory reference model under property tests.
+
+## M1 — Commerce core
+
+The headline mechanism, on the smallest surface that shows it
+([§5.2](DESIGN.md#52-correct-invalidation-by-construction-mechanism)).
+
+- Product, variants, Category with materialized path, typed edges
+  ([§6](DESIGN.md#6-data-model)), laid out as keys on the substrate
+- Hard-coded shapes: `get_product`, `list_category_page`, `related_block`
+- Materialized shape results with a dependency function per shape
+- Invalidation closure applied before a write is acknowledged
+- gRPC server for the shapes, with the invalidation stream in the protocol
+  even if not yet served ([§7](DESIGN.md#wire-protocol))
+- Write-to-visible probe: the engine's own measurement of
+  [§5.1](DESIGN.md#51-write-to-visible-latency-primary)
+
+**Done when** no read after a write's acknowledgement returns the old value
+from any shape, checked by tests that interleave writes and reads.
+
+## M2 — Facets and search
+
+Every phase 1 read surface fresh
+([§14](DESIGN.md#14-structures-above-the-substrate)).
+
+- Attribute schema (one store type; per tenant comes in M4)
+- Bitmap index over attribute values, updated in the write path
+- `facet_counts`
+- Tokenizer and normalisation for Portuguese and English
+- Term and prefix index in the same bitmap family
+- `search_products`: text, filters and facet counts in one query, simple
+  match score plus registered sort keys
+
+**Done when** the write-to-visible probe covers product, listing, facets and
+search, and none of them can be observed stale after acknowledgement.
+
+## M3 — Substrate becomes an LSM
+
+The substrate grows up without the layers above noticing
+([§13](DESIGN.md#written-from-scratch-in-steps)).
+
+- Ordered memtable, flushed to sorted files
+- Read path merging memtable and files
+- Compaction, and the strategy choice it forces
+- Tombstones, and rank-in-key on hot paths
+  ([§15](DESIGN.md#two-storage-level-hazards-specific-to-peak))
+- Backpressure when writes outpace compaction
+- Substrate benchmarks, v0 against LSM
+
+**Done when** every test from M0–M2 passes unchanged on the new substrate, and
+the key index no longer has to fit in memory.
+
+## M4 — Multi-tenancy
+
+The target user of [§2](DESIGN.md#2-target-user) as a first-class dimension
+([§9](DESIGN.md#9-multi-tenancy)).
+
+- Tenants addressed through indirection, never node mapping
+  ([§12](DESIGN.md#12-control-plane))
+- Attribute schema per tenant, shapes validated against it
+- Quotas and per-tenant eviction budgets
+- Invalidation closure bounded per tenant
+
+## M5 — Shape registration
+
+Providers define their own shapes ([§7](DESIGN.md#7-query-interface)).
+
+- `DEFINE SHAPE` parser and compiler to the structures above
+- Dependency function derived at registration
+- Rejection messages that name the construct and the alternative
+- Introspection of the shape catalogue
+
+## M6 — Comparison benchmark
+
+The first public number ([§17](DESIGN.md#17-benchmark-honesty)).
+
+- The typical stack from [§3](DESIGN.md#3-the-problem), assembled with
+  defaults and reasonable tuning
+- Probes across every surface, the same for both systems
+- Published distribution, including where this engine loses
+
+## Later
+
+Cart, replication across nodes and regions, edge, CDC ingest, and phase 2
+(checkout and orders). Each waits on open questions in
+[DESIGN.md](DESIGN.md#open-questions) that the milestones above will inform.
