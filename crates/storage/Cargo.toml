@@ -1,5 +1,5 @@
 [package]
-name = "substrate"
+name = "storage"
 version = "0.0.0"
 description = "Ordered, durable key-value storage underneath the commerce engine"
 publish = false
