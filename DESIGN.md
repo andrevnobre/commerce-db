@@ -92,38 +92,76 @@ cache bug is a cross-customer incident.
 
 ## 4. Scope and non-goals
 
-### In scope, permanently
+### The aim
 
-The engine intends to become the **source of truth for commerce data**:
-catalog, variants, attributes, categories, relationships, facet state, and
-cart.
+The long-term aim is that a commerce platform keeps all of its **commerce
+data** in this engine: catalog, prices, stock, search, cart, and eventually
+checkout and orders. Every system removed from the stack is a sync pipeline
+that no longer exists ([§3](#3-the-problem)).
 
-### Out of scope, permanently
+That is broad, so it is phased, and the phases are part of the design rather
+than a schedule: each must stand on its own and be worth adopting even if the
+next never happens.
 
-Orders, billing, payments, and auth stay in the relational database the
-customer already runs. This is not a transitional arrangement or a maturity
-gap — it is the shape of the product.
+### Phase 1 — the read side, always fresh
 
-Stated plainly, because refusing scope is what separates this from the
-multi-model graveyard (ArangoDB, OrientDB, FaunaDB):
+Catalog, variants, attributes, categories, relationships, prices, stock and
+availability, facet state, text search, and cart.
 
-- **Not** a replacement for Postgres. It runs alongside it, permanently.
-- **Not** a general-purpose database.
+The bar for this phase: a write to price, stock or availability is visible on
+every read surface — product page, listings, facets, search results, cart —
+within milliseconds, with no pipeline to operate. See
+[§5.1](#51-write-to-visible-latency-primary).
+
+### Phase 2 — checkout and orders
+
+Checkout as one atomic transaction across inventory, cart and order: reserve
+the stock, create the order, clear the cart, or none of these. Today this is a
+saga across several systems, with compensations for partial failures and
+reconciliation jobs for the ones the compensations miss. Inside one engine it
+is a transaction.
+
+Not designed yet. It depends on the inventory work recorded as open in
+[§15](#15-behaviour-under-load), and it does not start before phase 1 holds its
+bar.
+
+### Outside, permanently
+
+These stay external, integrated through defined boundaries rather than
+absorbed:
+
+- **Payment capture.** Money moves through a payment provider. In phase 2 the
+  engine may hold an order's payment *state*; it does not move money.
+- **Auth and identity.** Served by the identity provider the platform already
+  runs.
+- **Analytics and reporting.** No ad-hoc queries ([§7](#7-query-interface)).
+  Served by exporting to the customer's warehouse.
+- **Advanced search relevance.** Text search is in scope
+  ([§14](#14-structures-above-the-substrate)); learned ranking, synonyms, typo
+  tolerance, personalisation and semantic search are a separate discipline. A
+  provider that needs them keeps a search engine for that layer.
+- **Billing and accounting.** ERP territory.
+
+### Non-goals
+
+Refusing scope is what separates this from the multi-model graveyard
+(ArangoDB, OrientDB, FaunaDB), and a broad aim makes the refusals more
+important, not less:
+
+- **Not** a general-purpose database. Commerce data only, through commerce
+  primitives.
 - **No** ad-hoc queries. Every read goes through a registered shape
-  ([§7](#7-query-interface)). Analytics and reporting are served by exporting
-  to the customer's warehouse.
+  ([§7](#7-query-interface)).
 - **No** transactional writes at the edge. Multi-master inventory decrement is
   a distributed-systems research problem, not a roadmap item.
-- **No** full-text search. Attribute filtering and faceting are in scope;
-  tokenization, stemming, and relevance ranking are a separate project and are
-  served by the search engine the customer already runs
-  ([§14](#14-structures-above-the-substrate)).
 - **Not** competing with SurrealDB on generic multi-model. If the only
   differentiator were "document + graph in one engine", this project should not
-  exist.
+  exist. Why consolidation scoped to one domain is a different bet is argued in
+  [§5.5](#55-consolidation-scoped-to-one-domain).
 
-Being the primary store for commerce data is an honest claim under this scope.
-Being "the platform's database" is not, and we will not make it.
+"The platform's database" is still not a claim we make: auth, payments and
+analytics live elsewhere. "The platform's commerce database" is the claim, and
+phase 1 has to earn it.
 
 ## 5. Positioning
 
@@ -374,8 +412,8 @@ Read constantly, written rarely, tolerates seconds of staleness.
 
 ### Transaction plane
 
-Inventory and reservations. (Orders themselves live in the customer's
-relational database — see [§4](#4-scope-and-non-goals).)
+Inventory and reservations, and in phase 2 orders as well — checkout is the
+transaction that spans all three ([§4](#4-scope-and-non-goals)).
 
 Written under contention; staleness causes oversell.
 → single region or Raft, writes go to the leader, no exceptions.
