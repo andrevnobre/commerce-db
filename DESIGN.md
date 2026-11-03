@@ -167,28 +167,53 @@ phase 1 has to earn it.
 
 Ranked by how defensible each claim is.
 
-### 5.1 Correct invalidation by construction (primary)
+### 5.1 Write-to-visible latency (primary)
+
+The headline claim, and the number the benchmark harness exists to measure
+([§17](#17-benchmark-honesty)): the time from a write being acknowledged until
+no read surface — product page, category listing, facet counts, search results,
+cart — still returns the old value.
+
+In the typical stack ([§3](#3-the-problem)) this is the sum of a CDC hop, a
+queue, an indexer, the search engine's refresh interval and whatever TTL each
+cache layer carries: seconds on a good day, minutes on a bad one, unbounded
+when a pipeline stalls. Here the target is milliseconds within the tenant's
+home region. Replicas in other regions add replication delay — the network
+round trip, hundreds of milliseconds rather than minutes — and there is no
+pipeline that can stall.
+
+The second half of the claim matters as much as the number: there is nothing
+to operate. No lag dashboard, no reindex job, no reconciliation script. The
+engineering time that went into keeping systems in agreement is the cost being
+removed.
+
+Two mechanisms carry it: the invalidation closure for everything that is
+materialized ([§5.2](#52-correct-invalidation-by-construction-mechanism)), and
+indexes — facets and text search — updated in the write path rather than by a
+downstream consumer ([§14](#14-structures-above-the-substrate)).
+
+### 5.2 Correct invalidation by construction (mechanism)
 
 An engine that owns both the data and the relationship graph can compute the
-**invalidation closure** of a write and propagate it. This is the feature. It
-is not available to any cache sitting in front of a general-purpose database,
-because the cache does not know the relationships.
+**invalidation closure** of a write and propagate it. It is not available to
+any cache sitting in front of a general-purpose database, because the cache
+does not know the relationships.
 
 What makes it tractable here is the closed query surface in
 [§7](#7-query-interface). Generically, this is incremental view maintenance
 over arbitrary predicates — a research problem. Over a finite set of known
 query shapes, it is a hand-written dependency function per shape.
 
-### 5.2 Productivity / time to a correct integration (secondary)
+### 5.3 Productivity / time to a correct integration (secondary)
 
 The metric is not queries per second. It is how long it takes a team to get
-catalog + facets + relations + caching correct — and how much glue code they
-own afterwards.
+catalog + facets + search + relations + caching correct — and how much glue
+code and how many pipelines they own afterwards.
 
 For the provider ICP the same argument scales: one correct implementation
-instead of per-customer cache tuning.
+instead of per-customer cache tuning and per-customer sync monitoring.
 
-### 5.3 Performance (consequence, never a promise)
+### 5.4 Performance (consequence, never a promise)
 
 We will not beat a well-tuned Postgres + Redis stack on raw numbers, and
 claiming otherwise dies at the first third-party benchmark.
@@ -196,10 +221,33 @@ claiming otherwise dies at the first third-party benchmark.
 The honest and still-valuable claim: we beat the *median* stack teams actually
 run in production — the one with hand-rolled invalidation and defensive TTLs.
 
-### 5.4 Rejected framings
+Write-to-visible latency ([§5.1](#51-write-to-visible-latency-primary)) is not
+a throughput claim and does not contradict this. It measures how long the
+system is wrong, not how fast it serves.
 
-- **"All-in-one"** — the exact promise of ArangoDB, OrientDB, and FaunaDB. The
-  market has heard it and did not buy.
+### 5.5 Consolidation, scoped to one domain
+
+The aim in [§4](#4-scope-and-non-goals) — all commerce data in one engine —
+sounds like the all-in-one promise that ArangoDB, OrientDB and FaunaDB made and
+the market did not buy. The difference is the whole bet, so it is worth stating.
+
+Those engines promised *arbitrary* queries across every model they carried,
+which demands a planner excellent at everything; they ended up adequate at each
+([§14](#14-structures-above-the-substrate)). This engine carries several
+structures too, but every read is a registered shape
+([§7](#7-query-interface)) and each shape gets its structure chosen at
+registration time. Breadth of data is affordable. Breadth of query is what
+kills.
+
+The domain does the rest. Every structure added must be one that commerce read
+paths need, and [§4](#4-scope-and-non-goals) lists what stays outside.
+
+### 5.6 Rejected framings
+
+- **"All-in-one", unqualified** — the exact promise of ArangoDB, OrientDB, and
+  FaunaDB. The market has heard it and did not buy. The claim here is narrower
+  ([§5.5](#55-consolidation-scoped-to-one-domain)) and should never be
+  shortened to this.
 - **"Faster than Postgres"** — unwinnable as a headline, and it invites the one
   comparison we lose.
 
@@ -405,10 +453,16 @@ E-commerce data has an asymmetry that largely dictates the design:
 
 ### Catalog plane
 
-Products, variants, attributes, categories, relationship edges, facet counts.
+Products, variants, attributes, categories, relationship edges, facet counts,
+search indexes.
 
-Read constantly, written rarely, tolerates seconds of staleness.
-→ globally replicated, read-local, eventually consistent.
+Read constantly, written rarely. Most of it tolerates staleness — a
+description, an image. Price, stock and availability do not: they carry the
+freshness bar of [§5.1](#51-write-to-visible-latency-primary), through the
+per-field levels in [§6](#6-data-model).
+→ globally replicated, read-local, eventually consistent across regions;
+within a tenant's home region, the strict fields are visible on every read
+surface once the write is acknowledged.
 
 ### Transaction plane
 
@@ -652,7 +706,7 @@ eventually consistent catalog plane.
 **The control plane runs on Postgres.** Our own non-goals disqualify our own
 engine, and accepting that is the test of whether the scope discipline is real.
 Forcing self-hosting here would be exactly the all-in-one mistake
-([§5.4](#54-rejected-framings)).
+([§5.6](#56-rejected-framings)).
 
 ### Blast radius, deferred — with one decision taken now
 
@@ -750,7 +804,7 @@ This is currently the least specified part of the claim in
 
 Worth stating plainly, because [§13](#13-storage-engine) is the section that
 draws attention: the invalidation closure
-([§5.1](#51-correct-invalidation-by-construction-primary)) is not a storage
+([§5.2](#52-correct-invalidation-by-construction-mechanism)) is not a storage
 feature. It is a dependency graph over registered shapes plus the materialized
 results of those shapes, and it is in-memory by nature. The storage engine is
 where its inputs live, and contributes nothing else to it.
@@ -785,7 +839,7 @@ rather than widening it — everyone is looking at the same promoted items — s
 the hot blocks stay resident in the block cache and most reads never reach disk.
 
 We are not special here. Postgres with read replicas and a cache in front
-handles this, and per [§5.3](#53-performance-consequence-never-a-promise) we do
+handles this, and per [§5.4](#54-performance-consequence-never-a-promise) we do
 not claim otherwise.
 
 ### Invalidation under load: the actual argument
@@ -802,7 +856,7 @@ over, not because of the traffic, but because of the invalidation strategy.
 
 Because the engine owns both the data and the relationship graph, it computes
 the invalidation closure of a write and propagates it
-([§5.1](#51-correct-invalidation-by-construction-primary)). Cached state is not
+([§5.2](#52-correct-invalidation-by-construction-mechanism)). Cached state is not
 expired; it is invalidated exactly when it stops being correct. Two properties
 follow, and both matter more under load than at rest:
 
