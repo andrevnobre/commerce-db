@@ -734,11 +734,53 @@ into cells later breaks clients.
   `BOUGHT_WITH` is *not* part of this argument. See [§6](#6-data-model).
 - Keys are tenant-prefixed at the lowest level, so isolation, quotas, and
   per-tenant eviction all read from the same structure.
-- Likely built on an existing Rust LSM crate initially. Writing an LSM from
-  scratch teaches a great deal and delays a navigable product; that trade can
-  be revisited once the domain layer is proven.
 - Native secondary indexes over `attributes`, per tenant schema — faceted
   filtering (color + size + price range) must not degrade into a full scan.
+
+### Written from scratch, in steps
+
+The substrate is written here, not taken from a crate. That is the learning
+aim at the top of this document applied where it teaches most: durability,
+recovery and compaction are the internals worth understanding first-hand.
+
+The cost is that a complete LSM is months of work before any commerce feature
+exists. Two decisions contain it:
+
+1. **Start with the simplest correct substrate.** A write-ahead log, an
+   in-memory index from key to log offset, and recovery by replaying the log on
+   startup — the shape Bitcask uses, with one change: the index is ordered
+   rather than hashed, because range scans carry most of the read paths in
+   [§14](#14-structures-above-the-substrate). It is durable and small, and
+   lets the commerce layer above start early. Its limit is known in advance:
+   the whole key index has to fit in memory, and old versions accumulate until
+   the log is rewritten.
+2. **Grow it into an LSM one step at a time.** Ordered memtable flushed to
+   sorted files, then compaction, then the hazards [§15](#15-behaviour-under-load)
+   names: write stalls and tombstones on hot keys. Each step is a self-contained
+   unit of work and of learning, and the benchmark harness
+   ([§17](#17-benchmark-honesty)) measures each against the last.
+
+The interface between substrate and everything above it is a trait from the
+first line: ordered key-value operations, range scans, atomic batches. The
+substrate changes underneath it several times; the layers in
+[§14](#14-structures-above-the-substrate) must not notice.
+
+### Where "from scratch" stops
+
+From scratch, because these are the subject of the project:
+
+- the storage substrate
+- the indexes: attribute bitmaps, the search index
+- the invalidation closure and the shape engine
+
+Libraries, because building them teaches little about databases:
+
+- async runtime, gRPC transport ([§7](#7-query-interface)), serialization,
+  checksums, test tooling
+
+Undecided: compressed bitmaps. Writing a Roaring implementation is a good
+exercise and sits on the hottest read path; the `roaring` crate is mature. It
+can start as the crate behind the same kind of boundary and be replaced later.
 
 ## 14. Structures above the substrate
 
