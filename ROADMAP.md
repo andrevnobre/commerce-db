@@ -104,7 +104,9 @@ Providers define their own shapes ([§7](DESIGN.md#7-query-interface)).
 - `DEFINE SHAPE` parser and compiler to the structures above
 - Dependency function derived at registration
 - Rejection messages that name the construct and the alternative
-- Introspection of the shape catalogue
+- Validate-only registration: dependencies, planned indexes, estimated cost
+- Introspection of the shape catalogue with descriptions, and of the tenant's
+  attribute schema
 
 ## M6 — Comparison benchmark
 
@@ -117,6 +119,7 @@ The first public number ([§17](DESIGN.md#17-benchmark-honesty)).
 
 ## Later
 
-Cart, replication across nodes and regions, edge, CDC ingest, and phase 2
+Cart, replication across nodes and regions, edge, CDC ingest, an MCP adapter
+generated from introspection ([§7](DESIGN.md#7-query-interface)), and phase 2
 (checkout and orders). Each waits on open questions in
 [DESIGN.md](DESIGN.md#open-questions) that the milestones above will inform.

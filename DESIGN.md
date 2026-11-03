@@ -345,6 +345,13 @@ an arbitrary query.
 Providers register their own shapes ahead of time. Registration compiles the
 shape, builds the indexes it needs, and derives its dependency function.
 
+Registration has a validate-only mode with no side effects: it returns what
+registering would do — the dependency set, the indexes it would build, and an
+estimate of their size — or the rejection, and registers nothing. Registering
+for real has a cost the whole tenant pays; seeing that cost should be free.
+Validating and registering are separate permissions
+([§7](#applications-authenticate-as-services)).
+
 Built-in shapes cover the obvious commerce paths so that day-1 usage requires
 no registration: `get_product`, `list_category_page`, `facet_counts`,
 `search_products`, `related_block`, `get_cart`.
@@ -404,9 +411,18 @@ attribute schema ([§9](#9-multi-tenancy)).
 
 ### Introspection
 
-The engine exposes the shape catalogue available to a tenant: names,
-parameters, types. Needed for typed client generation and for anything
-exploring the surface without prior knowledge of it.
+The engine exposes, per tenant:
+
+- **the shape catalogue**: names, parameters, types, and a description stated
+  at registration of what each shape is for. Names and types say how to call a
+  shape, not when to.
+- **the attribute schema** ([§9](#9-multi-tenancy)): which attributes the
+  tenant's products carry, their types, and their value domains where those are
+  enumerable. Without it, a caller can see that `list_category_page` takes
+  filters but not which filters exist.
+
+Needed for typed client generation and for anything exploring the surface
+without prior knowledge of it.
 
 ### A property worth noticing: this surface suits generated callers
 
@@ -433,7 +449,26 @@ Two things follow, and both are boundaries rather than plans:
    against a published catalogue is the shape that already works. We have that.
 2. **No agent-specific features.** Introspection, explanatory errors, and
    idempotent writes are ordinary API rigour, and they are on the list because
-   they are correct, not because of who or what is calling.
+   they are correct, not because of who or what is calling. The same holds for
+   schema introspection, shape descriptions and validate-only registration
+   above: a developer new to a tenant needs each of them as much as a
+   generator does.
+
+Two consequences are worth stating, because they are where a machine caller
+differs in practice.
+
+**Permissions, not features.** What separates an agent from a developer is
+how far its actions should reach unreviewed. The roles in
+[§7](#applications-authenticate-as-services) already express this: an agent
+exploring production holds read and validate, never register; a shape it
+proposes is promoted by a person or a pipeline. Nothing new is built for it.
+
+**MCP lives outside the engine.** The protocol agents use to discover tools
+today is not something the engine speaks. A thin adapter reads introspection
+and exposes each shape as a tool, generated rather than hand-written, and runs
+as a separate process with its own credential. It stays optional and out of
+the core, so the engine never depends on how agents happen to connect this
+year.
 
 ### Wire protocol
 
@@ -517,9 +552,9 @@ benefit. Routing stays inside the engine, so the indirection
 User identity stays outside ([§4](#4-scope-and-non-goals)). The engine still
 has to know which of the provider's services is calling and what it may do.
 Each service holds a credential scoped to a set of tenants and to roles: read
-shapes, write, bulk import, register shapes, inspect. A storefront backend
-cannot write; an ERP connector cannot inspect. The transport mechanism —
-mutual TLS or tokens — is open.
+shapes, write, bulk import, validate shapes, register shapes, inspect. A
+storefront backend cannot write; an ERP connector cannot inspect. The
+transport mechanism — mutual TLS or tokens — is open.
 
 #### Inspection replaces the ad-hoc query
 
