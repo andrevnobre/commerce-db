@@ -952,7 +952,9 @@ format and behaviour:
    right and a file that cannot be read by eye. The sequence number is stored
    rather than implied by position, which checks recovery and leaves the log
    rewrite free to drop records. Each file starts with a magic number and a
-   format version.
+   format version. Every value also carries a checksum of its key and value,
+   so a read verifies one value without reading its batch, and a value read
+   through a wrong position fails rather than being served as another key's.
 3. **CRC-32C, implemented here.** It guarantees detection of the small errors
    storage produces most and is the standard of ext4, iSCSI and RocksDB. A
    table-driven version is a few dozen lines and far faster than a sync per
@@ -978,6 +980,37 @@ format and behaviour:
    segment and reported as retryable. A failed sync is fatal, as the contract
    says. Group commit will share one sync among concurrent writers without
    changing the format.
+
+### The first durable storage
+
+The first implementation behind the trait keeps values in the log and an
+ordered index of every key in memory. Five decisions shape it:
+
+1. **The index holds positions, not values.** Only keys and a location per
+   version live in memory; a read is one positioned read from disk, which the
+   page cache serves from memory for hot values. Every key must fit in memory
+   — the limit the LSM removes — but values need not, and an LSM's index
+   points to disk too, so the step to M3 does not undo this one.
+2. **Each read is verified.** The value checksum in the log is checked on
+   every read, so damage that appears after the log was opened is reported,
+   never served, at the cost of four bytes per value.
+3. **Versions live as long as a snapshot can see them.** Snapshots register
+   their sequence number while they exist, and are unregistered when dropped.
+   A write prunes the versions of the keys it touches down to what the oldest
+   live snapshot can see, so without long snapshots each key holds one
+   version, however often its price or stock changes. Pruned values stay in
+   the log until it is rewritten.
+4. **Scans copy the index in chunks.** A scan takes the locations of 256 keys
+   at a time under the index lock and reads their values with no lock held,
+   resuming after the last key on the next chunk. Memory stays constant
+   however large the range, and writes between chunks cannot change the
+   result, because the scan reads at its snapshot's sequence number and the
+   snapshot keeps those versions from being pruned.
+5. **Reads never wait for a sync.** A write syncs the log holding only the
+   writer lock, then takes the index lock for the microseconds it takes to
+   insert the batch's versions and publish its sequence number. Nothing reaches
+   the index before it is durable, and no snapshot sees half a batch. Reads
+   find a location under the index lock and read the disk after releasing it.
 
 ### Where "from scratch" stops
 
