@@ -936,6 +936,49 @@ An in-memory implementation of the same contract — every version kept, nothing
 durable — is the reference model the durable implementations are tested
 against.
 
+### The write-ahead log
+
+Every durable implementation starts from the same log. Six decisions fix its
+format and behaviour:
+
+1. **One record per batch.** The checksum covers the whole batch, so a batch
+   is either entirely in the log or not at all, with no begin and commit
+   markers to reconcile on recovery. The price is a limit on batch size,
+   64 MiB encoded, so a record can be built in memory; the batches of typed
+   domain writes are small, and bulk loads have their own path.
+2. **Fixed-width, little-endian layout.** A record is a CRC-32C, a length and
+   a payload holding the sequence number and the operations. Varints would
+   save a few bytes per operation at the cost of code that is harder to get
+   right and a file that cannot be read by eye. The sequence number is stored
+   rather than implied by position, which checks recovery and leaves the log
+   rewrite free to drop records. Each file starts with a magic number and a
+   format version.
+3. **CRC-32C, implemented here.** It guarantees detection of the small errors
+   storage produces most and is the standard of ext4, iSCSI and RocksDB. A
+   table-driven version is a few dozen lines and far faster than a sync per
+   write needs; hardware instructions can replace it behind the same function
+   if a benchmark ever shows the checksum.
+4. **A torn write is dropped; anything else is corruption.** Each write waits
+   for its sync before the next starts, so a crash can tear only the last
+   record, which was never acknowledged. An invalid record is treated as torn
+   only if it is in the active segment, no valid record follows it and it is
+   no longer than one record; otherwise the log refuses to open. The search
+   for a following valid record catches a flipped bit in a length field,
+   which would otherwise make a damaged record in the middle look like a torn
+   one at the end and silently drop acknowledged writes after it. The one
+   case left is a complete final record damaged after it was acknowledged,
+   which is indistinguishable from a torn write.
+5. **Segments.** The log is a directory of files of up to 64 MiB, each named
+   after its first sequence number. A closed segment never changes, which is
+   what lets the log rewrite work beside live appends, and a position in the
+   log is a segment and an offset. A lock file keeps a second process out.
+6. **A sync per write, and failures that say what to do.** Each append syncs
+   before returning; a new segment syncs its directory too, or the file can
+   vanish in a crash. A failed write, such as a full disk, is cut back off the
+   segment and reported as retryable. A failed sync is fatal, as the contract
+   says. Group commit will share one sync among concurrent writers without
+   changing the format.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
