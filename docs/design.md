@@ -890,6 +890,52 @@ first line: ordered key-value operations, range scans, atomic batches. The
 storage layer changes underneath it several times; the layers in
 [§14](#14-structures-above-the-storage-layer) must not notice.
 
+### The storage contract
+
+Six decisions fix what every implementation behind the trait guarantees. They
+are taken once, at the start, because everything above depends on them and
+changing any of them later changes every caller.
+
+1. **A write that returned is durable.** No mode trades durability for
+   latency: price and stock have financial consequences
+   ([§6](#6-data-model)) and the engine acknowledges writes to clients
+   ([§7](#writes-are-typed-domain-operations)). Throughput comes from group
+   commit — concurrent writers sharing one sync — which is an implementation
+   detail, not a weaker contract. On macOS this means `F_FULLFSYNC`; plain
+   `fsync` there does not flush the drive's cache.
+2. **Reads go through explicit snapshots, identified by sequence number.**
+   Every batch gets the next number; a snapshot at `n` sees exactly batches
+   `1..=n`, however many reads it serves. Materializing a shape reads several
+   records, and without one snapshot behind them it could mix states that never
+   coexisted. The same number is the version a write acknowledgement returns
+   for read-your-writes ([§10](#10-deployment-topology)), and it is how an LSM
+   keys its internal versions, so the M3 migration starts from the right
+   shape. Scans are lazy and run in either direction, since a best-sellers
+   listing is descending order.
+3. **Shared access, one writer, concurrent readers.** Every method takes
+   `&self`. Writers are serialized — the sync bounds write throughput anyway,
+   and a single writer gives sequence numbers a trivial total order — while
+   readers never wait on them. At peak ([§15](#15-behaviour-under-load)), slow
+   writes must not stall reads.
+4. **Keys and values are bytes.** Ordered byte-wise; encoding structure into
+   keys belongs to the layers above. Empty keys are rejected, and size limits
+   are part of the contract because the log format depends on them. Values
+   come back as reference-counted buffers, so reading from files later does
+   not force a copy.
+5. **Errors say what to do next.** A missing key is not an error. I/O failures
+   may be retried; corruption must never be served; invalid input is a caller
+   bug. A failed sync is fatal: after `fsync` fails, the kernel may already
+   have dropped the unwritten pages, and a later `fsync` can succeed for data
+   that is gone — the failure Postgres met in 2018. The storage stops
+   accepting writes until recovered from its log.
+6. **Synchronous.** Disk I/O gains little from async without io_uring, and
+   async complicates lifetimes and iterators considerably. The gRPC server is
+   async and calls storage on a blocking thread pool.
+
+An in-memory implementation of the same contract — every version kept, nothing
+durable — is the reference model the durable implementations are tested
+against.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
