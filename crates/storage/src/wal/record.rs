@@ -3,16 +3,22 @@
 //! ```text
 //! record:  [crc32c u32][len u32][payload: len bytes]
 //! payload: [seq u64][n_ops u32] then n_ops times
-//!          [tag u8 = 1][key_len u32][key][value_len u32][value]   (put)
-//!          [tag u8 = 2][key_len u32][key]                         (delete)
+//!          [tag u8 = 1][key_len u32][key][value_len u32][value_crc u32][value]   (put)
+//!          [tag u8 = 2][key_len u32][key]                                        (delete)
 //! ```
 //!
-//! Integers are little-endian and fixed-width. The checksum covers `len` and
-//! the payload, so a flipped bit in the length is caught too.
+//! Integers are little-endian and fixed-width. The record checksum covers
+//! `len` and the payload, so a flipped bit in the length is caught too.
+//!
+//! Each value carries a checksum of its own, over the key followed by the
+//! value, so that a read can verify one value without reading its whole
+//! batch. Covering the key too means a value read through a wrong position
+//! fails the check instead of being served as another key's.
 
 use bytes::Bytes;
 
-use super::crc32c::crc32c;
+use super::crc32c::{crc32c, crc32c_of_parts};
+use super::{Position, ValueLocation};
 use crate::batch::BATCH_HEADER_LEN;
 use crate::{MAX_BATCH_LEN, Op, SeqNo, WriteBatch, validate_key, validate_value};
 
@@ -52,7 +58,9 @@ pub(crate) fn encode(seq: SeqNo, batch: &WriteBatch, buf: &mut Vec<u8>) {
             Op::Put { key, value } => {
                 buf.push(TAG_PUT);
                 put_bytes(buf, key);
-                put_bytes(buf, value);
+                buf.extend_from_slice(&len_u32(value.len()).to_le_bytes());
+                buf.extend_from_slice(&value_checksum(key, value).to_le_bytes());
+                buf.extend_from_slice(value);
             }
             Op::Delete { key } => {
                 buf.push(TAG_DELETE);
@@ -64,6 +72,34 @@ pub(crate) fn encode(seq: SeqNo, batch: &WriteBatch, buf: &mut Vec<u8>) {
 
     let checksum = crc32c(&buf[4..]);
     buf[..4].copy_from_slice(&checksum.to_le_bytes());
+}
+
+/// The checksum stored with a value: over its key, then the value.
+pub(crate) fn value_checksum(key: &[u8], value: &[u8]) -> u32 {
+    crc32c_of_parts(&[key, value])
+}
+
+/// Where each operation's value lands in the log, for a batch whose record
+/// starts at `position`: `None` for a delete. Follows the layout `encode`
+/// writes.
+pub(crate) fn value_locations(position: Position, ops: &[Op]) -> Vec<Option<ValueLocation>> {
+    let mut offset = position.offset + (FRAME_LEN + BATCH_HEADER_LEN) as u64;
+    ops.iter()
+        .map(|op| {
+            let location = match op {
+                Op::Put { key, value } => Some(ValueLocation {
+                    segment: position.segment,
+                    // Past the tag, the key and the value length: the value
+                    // checksum, then the value.
+                    offset: offset + (1 + 4 + key.len() + 4) as u64,
+                    len: len_u32(value.len()),
+                }),
+                Op::Delete { .. } => None,
+            };
+            offset += op.encoded_len() as u64;
+            location
+        })
+        .collect()
 }
 
 fn put_bytes(buf: &mut Vec<u8>, bytes: &[u8]) {
@@ -106,8 +142,13 @@ pub(crate) fn decode(data: &[u8]) -> Option<Record> {
         validate_key(&key).ok()?;
         let op = match tag {
             TAG_PUT => {
-                let value = payload.bytes()?;
+                let len = u32::from_le_bytes(payload.array()?) as usize;
+                let checksum = u32::from_le_bytes(payload.array()?);
+                let value = Bytes::copy_from_slice(payload.take(len)?);
                 validate_value(&value).ok()?;
+                if value_checksum(&key, &value) != checksum {
+                    return None;
+                }
                 Op::Put { key, value }
             }
             TAG_DELETE => Op::Delete { key },
@@ -189,17 +230,49 @@ mod tests {
         let mut batch = WriteBatch::new();
         batch.put("a", "1").unwrap();
         let buf = encoded(1, &batch);
+        let value_crc = value_checksum(b"a", b"1").to_le_bytes();
         #[rustfmt::skip]
         let expected_after_checksum = [
-            23, 0, 0, 0,                // len
+            27, 0, 0, 0,                // len
             1, 0, 0, 0, 0, 0, 0, 0,     // seq
             1, 0, 0, 0,                 // n_ops
             1,                          // tag: put
             1, 0, 0, 0, b'a',           // key
-            1, 0, 0, 0, b'1',           // value
+            1, 0, 0, 0,                 // value length
+            value_crc[0], value_crc[1], value_crc[2], value_crc[3],
+            b'1',                       // value
         ];
         assert_eq!(&buf[4..], &expected_after_checksum);
-        assert_eq!(buf.len(), 31);
+        assert_eq!(buf.len(), 35);
+    }
+
+    #[test]
+    fn value_locations_point_at_each_value() {
+        let batch = sample();
+        let mut buf = vec![0xEE; 100]; // the record starts mid-segment
+        let mut record = Vec::new();
+        encode(SeqNo::new(1), &batch, &mut record);
+        buf.extend_from_slice(&record);
+        let position = Position {
+            segment: SeqNo::new(1),
+            offset: 100,
+        };
+
+        let locations = value_locations(position, batch.ops());
+        assert_eq!(locations.len(), batch.len());
+        for (op, location) in batch.ops().iter().zip(locations) {
+            match (op, location) {
+                (Op::Put { key, value }, Some(location)) => {
+                    let start = location.offset as usize;
+                    let stored = u32::from_le_bytes(buf[start..start + 4].try_into().unwrap());
+                    let bytes = &buf[start + 4..start + 4 + location.len as usize];
+                    assert_eq!(bytes, value.as_ref());
+                    assert_eq!(stored, value_checksum(key, value));
+                }
+                (Op::Delete { .. }, None) => {}
+                other => panic!("mismatched location {other:?}"),
+            }
+        }
     }
 
     #[test]

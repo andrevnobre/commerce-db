@@ -26,7 +26,10 @@ mod segment;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+
+use bytes::Bytes;
 
 use crate::{Error, Op, Result, SeqNo, WriteBatch};
 
@@ -41,6 +44,59 @@ pub struct Position {
     pub segment: SeqNo,
     /// Byte offset of the record inside the segment.
     pub offset: u64,
+}
+
+/// Where one value is stored in the log: its checksum, then its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ValueLocation {
+    /// The segment, named by its first sequence number.
+    pub segment: SeqNo,
+    /// Byte offset of the value's checksum inside the segment. The value
+    /// follows it.
+    pub offset: u64,
+    /// Length of the value in bytes.
+    pub len: u32,
+}
+
+/// Where each operation's value is stored, for a batch whose record starts
+/// at `position`: `None` for a delete.
+pub fn value_locations(position: Position, ops: &[Op]) -> Vec<Option<ValueLocation>> {
+    record::value_locations(position, ops)
+}
+
+/// Reads the value of `key` stored at `location` in `segment`, checking it
+/// against its checksum.
+///
+/// A mismatch — damaged bytes, or a location that holds another key's value
+/// — is [`Error::Corruption`], and so is a location past the end of the
+/// segment. Reads go through positioned I/O, so any number of threads can
+/// read the same file at once.
+pub fn read_value(segment: &File, location: &ValueLocation, key: &[u8]) -> Result<Bytes> {
+    let mut buf = vec![0; 4 + location.len as usize];
+    segment
+        .read_exact_at(&mut buf, location.offset)
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof => corrupt_value(location, "lies past the end"),
+            _ => Error::Io(error),
+        })?;
+    let stored = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+    let value = Bytes::from(buf).slice(4..);
+    if record::value_checksum(key, &value) != stored {
+        return Err(corrupt_value(location, "fails its checksum"));
+    }
+    Ok(value)
+}
+
+fn corrupt_value(location: &ValueLocation, problem: &str) -> Error {
+    Error::Corruption(format!(
+        "value at offset {} of segment {} {problem}",
+        location.offset, location.segment
+    ))
+}
+
+/// The path of the segment that starts at `first` in the log in `dir`.
+pub fn segment_path(dir: &Path, first: SeqNo) -> PathBuf {
+    dir.join(segment::file_name(first))
 }
 
 /// A batch read back from the log while opening it.
@@ -198,7 +254,9 @@ impl Wal {
         }
     }
 
-    fn fail(&mut self, reason: String) -> Error {
+    /// Refuses every later append, for a failure after which the log can no
+    /// longer be trusted to match what callers have seen.
+    pub(crate) fn fail(&mut self, reason: String) -> Error {
         self.failed = Some(reason.clone());
         Error::Failed(reason)
     }
