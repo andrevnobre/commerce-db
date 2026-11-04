@@ -4,8 +4,9 @@
 //! talks to storage only through the [`Storage`] and [`Snapshot`] traits, so
 //! the implementation can change underneath without the layers above
 //! noticing. It starts as a write-ahead log with an ordered in-memory index
-//! and grows into an LSM in steps. See `docs/design.md` §13 and
-//! `docs/roadmap.md` M0.
+//! ([`LogStorage`]) and grows into an LSM in steps. [`MemoryStorage`] is the
+//! reference model the durable implementations are tested against. See
+//! `docs/design.md` §13 and `docs/roadmap.md` M0.
 //!
 //! # The contract
 //!
@@ -31,6 +32,7 @@
 
 mod batch;
 mod error;
+mod log_storage;
 mod memory;
 mod range;
 mod seq;
@@ -39,6 +41,7 @@ pub mod wal;
 pub use batch::{Op, WriteBatch};
 pub use bytes::Bytes;
 pub use error::{Error, Result};
+pub use log_storage::{LogSnapshot, LogStorage};
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;
@@ -51,7 +54,7 @@ pub const MAX_VALUE_LEN: usize = 16 * 1024 * 1024;
 
 /// Largest accepted batch, in bytes, measured as it is encoded in the
 /// write-ahead log: 12 bytes, plus for each operation 5 bytes and its key,
-/// plus 4 bytes and the value for a put.
+/// plus 8 bytes and the value for a put.
 ///
 /// One batch is one log record, which is what makes a batch atomic across a
 /// crash; the limit keeps records small enough to build in memory. Bulk

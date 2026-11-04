@@ -32,10 +32,11 @@ impl Op {
     }
 
     /// Size of this operation encoded in the log: a tag byte, the key with
-    /// its 4-byte length and, for a put, the value with its 4-byte length.
+    /// its 4-byte length and, for a put, the value with its 4-byte length and
+    /// 4-byte checksum.
     pub(crate) fn encoded_len(&self) -> usize {
         match self {
-            Op::Put { key, value } => 1 + 4 + key.len() + 4 + value.len(),
+            Op::Put { key, value } => 1 + 4 + key.len() + 4 + 4 + value.len(),
             Op::Delete { key } => 1 + 4 + key.len(),
         }
     }
@@ -161,7 +162,7 @@ mod tests {
         assert_eq!(batch.len(), 3);
         assert_eq!(
             batch.encoded_len(),
-            12 + 3 * (1 + 4 + 1 + 4 + MAX_VALUE_LEN)
+            12 + 3 * (1 + 4 + 1 + 4 + 4 + MAX_VALUE_LEN)
         );
     }
 

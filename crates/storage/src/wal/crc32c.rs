@@ -34,8 +34,13 @@ const fn build_table() -> [u32; 256] {
 
 /// The CRC-32C of `bytes`.
 pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
+    crc32c_of_parts(&[bytes])
+}
+
+/// The CRC-32C of the concatenation of `parts`, without concatenating them.
+pub(crate) fn crc32c_of_parts(parts: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
-    for &byte in bytes {
+    for &byte in parts.iter().copied().flatten() {
         crc = TABLE[((crc ^ u32::from(byte)) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
@@ -55,6 +60,11 @@ mod tests {
         assert_eq!(crc32c(&[0xFF; 32]), 0x62A8_AB43);
         let ascending: Vec<u8> = (0..32).collect();
         assert_eq!(crc32c(&ascending), 0x46DD_794E);
+    }
+
+    #[test]
+    fn parts_hash_like_their_concatenation() {
+        assert_eq!(crc32c_of_parts(&[b"1234", b"", b"56789"]), 0xE306_9283);
     }
 
     #[test]
