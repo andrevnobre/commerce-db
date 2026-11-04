@@ -14,7 +14,8 @@
 //!   order is the caller's job. Keys must be non-empty and at most
 //!   [`MAX_KEY_LEN`] bytes; values at most [`MAX_VALUE_LEN`].
 //! - **Writes are atomic batches.** A [`WriteBatch`] is applied entirely or
-//!   not at all, and is assigned the next [`SeqNo`].
+//!   not at all, and is assigned the next [`SeqNo`]. A batch is at most
+//!   [`MAX_BATCH_LEN`] bytes, measured as it is encoded in the log.
 //! - **A write that returned is durable.** Once [`Storage::write`] returns
 //!   `Ok`, the batch survives a crash.
 //! - **Reads go through snapshots.** A [`Snapshot`] sees exactly the batches
@@ -33,6 +34,7 @@ mod error;
 mod memory;
 mod range;
 mod seq;
+pub mod wal;
 
 pub use batch::{Op, WriteBatch};
 pub use bytes::Bytes;
@@ -46,6 +48,15 @@ pub const MAX_KEY_LEN: usize = 16 * 1024;
 
 /// Largest accepted value, in bytes.
 pub const MAX_VALUE_LEN: usize = 16 * 1024 * 1024;
+
+/// Largest accepted batch, in bytes, measured as it is encoded in the
+/// write-ahead log: 12 bytes, plus for each operation 5 bytes and its key,
+/// plus 4 bytes and the value for a put.
+///
+/// One batch is one log record, which is what makes a batch atomic across a
+/// crash; the limit keeps records small enough to build in memory. Bulk
+/// loads go through their own path rather than through huge batches.
+pub const MAX_BATCH_LEN: usize = 64 * 1024 * 1024;
 
 /// Ordered, durable key-value storage.
 ///
