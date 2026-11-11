@@ -5,24 +5,35 @@
 //! segment reaches its size limit it is closed and never changes again, and
 //! the next batch starts a new one.
 //!
+//! A log rewrite replaces a prefix of closed segments with one compacted
+//! file, which keeps only the records still live. It is written beside the
+//! log and takes effect when renamed (`compaction.rs`).
+//!
 //! ```text
 //! dir/
-//!   LOCK                        held while the log is open
-//!   00000000000000000001.wal    closed
-//!   00000000000000018434.wal    active: named after its first sequence number
+//!   LOCK                                  held while the log is open
+//!   compacted-00000000000000018433.wal    live records of batches 1 to 18433
+//!   00000000000000018434.wal              closed
+//!   00000000000000036870.wal              active: named after its first sequence number
 //! ```
 //!
 //! Each segment starts with a 16-byte header — the magic `CDBWAL\0\0`, a
 //! little-endian `u16` format version and 6 reserved bytes — followed by
-//! records, whose layout is documented in `record.rs`. Opening the log
-//! replays it and repairs a write torn by a crash; `recovery.rs` explains how
-//! a torn write is told apart from corruption. The reasoning behind each
-//! choice is in `docs/design.md` §13.
+//! records, whose layout is documented in `record.rs`. A compacted file's
+//! header has the magic `CDBCMP\0\0` and adds, as a `u64`, the last
+//! sequence number it covers. Opening the log replays it and repairs a write
+//! torn by a crash; `recovery.rs` explains how a torn write is told apart
+//! from corruption, and what an interrupted rewrite leaves behind. The
+//! reasoning behind each choice is in `docs/design.md` §13.
 
+mod compaction;
 mod crc32c;
 mod record;
 mod recovery;
 mod segment;
+
+pub use compaction::CompactedWriter;
+pub use segment::SegmentId;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
@@ -40,18 +51,18 @@ pub const SEGMENT_SIZE: u64 = 64 * 1024 * 1024;
 /// Where a record starts in the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position {
-    /// The segment, named by its first sequence number.
-    pub segment: SeqNo,
-    /// Byte offset of the record inside the segment.
+    /// The file the record is in.
+    pub segment: SegmentId,
+    /// Byte offset of the record inside the file.
     pub offset: u64,
 }
 
 /// Where one value is stored in the log: its checksum, then its bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ValueLocation {
-    /// The segment, named by its first sequence number.
-    pub segment: SeqNo,
-    /// Byte offset of the value's checksum inside the segment. The value
+    /// The file the value is in.
+    pub segment: SegmentId,
+    /// Byte offset of the value's checksum inside the file. The value
     /// follows it.
     pub offset: u64,
     /// Length of the value in bytes.
@@ -89,14 +100,33 @@ pub fn read_value(segment: &File, location: &ValueLocation, key: &[u8]) -> Resul
 
 fn corrupt_value(location: &ValueLocation, problem: &str) -> Error {
     Error::Corruption(format!(
-        "value at offset {} of segment {} {problem}",
+        "value at offset {} of {} {problem}",
         location.offset, location.segment
     ))
 }
 
-/// The path of the segment that starts at `first` in the log in `dir`.
-pub fn segment_path(dir: &Path, first: SeqNo) -> PathBuf {
-    dir.join(segment::file_name(first))
+/// The path of the file `id` of the log in `dir`.
+pub fn segment_path(dir: &Path, id: SegmentId) -> PathBuf {
+    dir.join(segment::file_name(id))
+}
+
+/// The files of the log in `dir`, in log order.
+pub fn segment_ids(dir: &Path) -> Result<Vec<SegmentId>> {
+    Ok(segment::list(dir)?.into_iter().map(|(id, _)| id).collect())
+}
+
+/// Reads back every batch in `id`, which must be a file that no longer
+/// changes: a closed segment or a compacted file. Any invalid record is
+/// [`Error::Corruption`].
+pub fn read_segment(dir: &Path, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
+    recovery::read_strict(&segment_path(dir, id), id)
+}
+
+/// Removes the files `ids` from the log in `dir`, durably. Only files that
+/// a committed compacted file covers may be removed.
+pub fn remove_segments(dir: &Path, ids: &[SegmentId]) -> Result<()> {
+    let paths: Vec<_> = ids.iter().map(|id| segment_path(dir, *id)).collect();
+    segment::remove_all(dir, &paths)
 }
 
 /// A batch read back from the log while opening it.
@@ -155,7 +185,7 @@ impl Wal {
         let recovered = recovery::recover(dir, &mut apply)?;
         let (active, active_first, active_len) = match recovered.active {
             Some((first, len)) => {
-                let path = dir.join(segment::file_name(first));
+                let path = segment_path(dir, SegmentId::Log(first));
                 (OpenOptions::new().append(true).open(path)?, first, len)
             }
             None => {
@@ -183,6 +213,19 @@ impl Wal {
         self.last_seq
     }
 
+    /// The first sequence number of the active segment: every segment before
+    /// it is closed and never changes again.
+    ///
+    /// A log that has failed is [`Error::Failed`]: a batch may then be
+    /// durable without its caller knowing, so nothing may decide what in the
+    /// log is live.
+    pub fn active_segment(&self) -> Result<SeqNo> {
+        match &self.failed {
+            Some(reason) => Err(Error::Failed(reason.clone())),
+            None => Ok(self.active_first),
+        }
+    }
+
     /// Appends `batch` with the next sequence number and returns once it is
     /// durable.
     ///
@@ -199,7 +242,7 @@ impl Wal {
         }
 
         let seq = self.last_seq.next();
-        record::encode(seq, batch, &mut self.buf);
+        record::encode(seq, batch.ops(), &mut self.buf);
         let len = self.buf.len() as u64;
         let has_records = self.active_len > segment::HEADER_LEN as u64;
         if has_records && self.active_len + len > self.segment_size {
@@ -218,7 +261,7 @@ impl Wal {
         Ok((
             seq,
             Position {
-                segment: self.active_first,
+                segment: SegmentId::Log(self.active_first),
                 offset,
             },
         ))

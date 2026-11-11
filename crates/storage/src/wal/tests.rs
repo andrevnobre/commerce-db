@@ -25,7 +25,7 @@ fn open(dir: &Path) -> Result<(Wal, Vec<RecoveredBatch>)> {
 }
 
 fn segment_path(dir: &Path, first: u64) -> PathBuf {
-    dir.join(segment::file_name(SeqNo::new(first)))
+    dir.join(segment::file_name(SegmentId::Log(SeqNo::new(first))))
 }
 
 fn segment_count(dir: &Path) -> usize {
@@ -195,8 +195,11 @@ fn rolls_over_to_new_segments() {
     }
     assert!(segment_count(dir.path()) > 1);
     for (seq, position) in &positions {
-        assert!(segment_path(dir.path(), position.segment.get()).exists());
-        assert!(position.segment <= *seq);
+        let SegmentId::Log(first) = position.segment else {
+            panic!("appended into {}", position.segment);
+        };
+        assert!(segment_path(dir.path(), first.get()).exists());
+        assert!(first <= *seq);
         assert!(position.offset + 30 <= 100 || position.offset == 16);
     }
 
@@ -234,7 +237,7 @@ fn discards_a_segment_whose_creation_was_interrupted() {
     assert_eq!(replayed.len(), 1);
     let (seq, position) = wal.append(&batch("b", "2")).unwrap();
     assert_eq!(seq, SeqNo::new(2));
-    assert_eq!(position.segment, SeqNo::new(2));
+    assert_eq!(position.segment, SegmentId::Log(SeqNo::new(2)));
     assert_eq!(position.offset, segment::HEADER_LEN as u64);
 }
 
@@ -255,4 +258,65 @@ fn only_one_wal_opens_a_directory() {
     }
     drop(first);
     assert!(open(dir.path()).is_ok());
+}
+
+/// A log of `count` single-put batches, one per segment, with a compacted
+/// file through `through` holding a batch at each of `seqs`. Written by hand,
+/// so that it can break the rules a `CompactedWriter` keeps.
+fn with_compacted(count: u64, through: u64, seqs: &[u64]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    {
+        let (mut wal, _) = open_sized(dir.path(), 1).unwrap();
+        for i in 0..count {
+            wal.append(&batch(&format!("k{i}"), "v")).unwrap();
+        }
+    }
+    let id = SegmentId::Compacted(SeqNo::new(through));
+    let mut data = segment::header(id);
+    let mut record = Vec::new();
+    for seq in seqs {
+        let ops = batch(&format!("c{seq}"), "v").ops().to_vec();
+        record::encode(SeqNo::new(*seq), &ops, &mut record);
+        data.extend_from_slice(&record);
+    }
+    fs::write(dir.path().join(segment::file_name(id)), data).unwrap();
+    dir
+}
+
+#[test]
+fn a_compacted_file_replaces_the_segments_it_covers() {
+    let dir = with_compacted(4, 2, &[1, 2]);
+    let (mut wal, replayed) = open_sized(dir.path(), 1).unwrap();
+    let replayed: Vec<_> = replayed
+        .iter()
+        .map(|b| (b.seq.get(), b.position.segment))
+        .collect();
+    let compacted = SegmentId::Compacted(SeqNo::new(2));
+    assert_eq!(
+        replayed,
+        vec![
+            (1, compacted),
+            (2, compacted),
+            (3, SegmentId::Log(SeqNo::new(3))),
+            (4, SegmentId::Log(SeqNo::new(4))),
+        ]
+    );
+    // The segments it covers are gone.
+    assert_eq!(segment_count(dir.path()), 3);
+    assert_eq!(wal.append(&batch("next", "v")).unwrap().0, SeqNo::new(5));
+}
+
+#[test]
+fn a_compacted_file_may_skip_sequence_numbers_but_nothing_else() {
+    // Gaps where whole batches were dropped are expected.
+    assert!(open_sized(with_compacted(4, 3, &[2]).path(), 1).is_ok());
+    assert!(open_sized(with_compacted(4, 3, &[]).path(), 1).is_ok());
+    // Out of order, repeated, or beyond what it covers is corruption.
+    for seqs in [&[2, 1][..], &[2, 2], &[4]] {
+        let dir = with_compacted(5, 3, seqs);
+        assert!(
+            matches!(open_sized(dir.path(), 1), Err(Error::Corruption(_))),
+            "{seqs:?}"
+        );
+    }
 }

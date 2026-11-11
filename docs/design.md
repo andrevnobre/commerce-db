@@ -1012,6 +1012,64 @@ ordered index of every key in memory. Five decisions shape it:
    the index before it is durable, and no snapshot sees half a batch. Reads
    find a location under the index lock and read the disk after releasing it.
 
+### The log rewrite
+
+Superseded values and deletions stay in the log until a rewrite copies what
+is still live into a new file and deletes the old ones. Five decisions shape
+it:
+
+1. **Triggered by hand, measured all the time.** `compact()` is an explicit
+   call; nothing runs in the background. Choosing *when* is a policy, and a
+   threshold picked before there is real load to measure would be a guess;
+   an explicit call also lets crash tests stop a rewrite at a chosen step.
+   The mechanism is ready for a policy: the index counts, per file, the bytes
+   of puts whose version it has dropped, rebuilds the count on replay, and
+   reports it with each file's size.
+2. **Live is what the index holds; the rewrite covers a prefix.** A record
+   survives if the index still holds its key at its sequence number and
+   location — the latest version of every key, and the older ones an open
+   snapshot can still see — so there is one definition of live, and
+   snapshots keep working across a rewrite. The rewrite always covers a
+   prefix of the log: the last compacted file and every closed segment. Any
+   older version of a key sits earlier in the log, so a deletion dropped from
+   the prefix takes every value it hid with it, and nothing can come back on
+   replay. Picking files by how much of them is dead would rewrite less, but
+   deletions would then have to outlive every older file, tracked per key.
+3. **One compacted file, committed by a rename.** The live records go to
+   `compacted-<X>.wal`, where X is the last sequence number the prefix
+   covers, also stored in its header. It is written under a temporary name,
+   synced, renamed, and the directory synced, and only then are the old
+   files deleted; the rename is the commit point. On open, a temporary file
+   is deleted, and the newest compacted file replaces every file it covers,
+   which is deleted too, so a crash at any step leaves a log that opens with
+   nothing lost. What survives of a batch keeps its original sequence number
+   with only its live operations, so the log has gaps — allowed only inside a
+   compacted file, where numbers must still increase and stay within X. The
+   first segment after it must start at X + 1, so the segments that receive
+   appends are still checked for gaps. A manifest listing the files would
+   allow several output files per rewrite; the LSM will need one in M3, and
+   the X in the header becomes its entry.
+4. **Reads in flight keep the old files open.** Every read already holds the
+   file it reads from, taken from the index together with the location, and
+   on Unix an open file outlives its name. So the old files are deleted right
+   after the index stops pointing into them, and a read that started before
+   finishes on the old bytes, which are the same. Deferring deletion until no
+   reader holds a file would be a second reference count beside the kernel's,
+   needed only on Windows, which positioned reads (`std::os::unix`) already
+   rule out: the storage layer runs on Unix only.
+5. **Copy concurrently, switch over by compare-and-swap.** A version that has
+   left the index never returns: new writes get new sequence numbers, and a
+   new snapshot sees only the latest versions. So the only race is a version
+   that dies after it was copied. The copy checks liveness under brief read
+   locks; the switch then points each copied version at its new location
+   only if the index still holds it at the old one, a chunk of 256 keys per
+   write lock, and counts the copies of versions that died as dead. Between
+   chunks some versions point into the new file and some into the old ones,
+   which hold the same bytes and are both open. Before deleting, the rewrite
+   checks that no version points into the old files. One rewrite runs at a
+   time, and none starts once the log has failed, since a batch could then be
+   durable without being in the index.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
