@@ -19,12 +19,29 @@
 //! One case cannot be told apart: a complete final record with a flipped bit
 //! looks exactly like a torn one, and is dropped. It can only be the latest
 //! write, and only if the disk damaged it after acknowledging it.
+//!
+//! # After a log rewrite
+//!
+//! A rewrite replaces a prefix of the log with one compacted file, and the
+//! rename that names it is the moment it takes effect. A crash can leave
+//! three kinds of leftover, each cleared here:
+//!
+//! - a compacted file still being written (`.tmp`), which never took effect;
+//! - segments the compacted file covers, not yet removed;
+//! - an older compacted file that a newer one covers.
+//!
+//! A compacted file is complete and synced before it is renamed, so any
+//! invalid record in it is corruption. Its sequence numbers have gaps, where
+//! the rewrite dropped batches with nothing live in them; they must only
+//! increase and stay within what the file covers. The first segment after it
+//! must start right after what it covers, so the segments that keep
+//! receiving appends are still checked for gaps.
 
 use std::fs::{self, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::record::{self, MAX_RECORD_LEN};
-use super::segment::{self, HEADER_LEN};
+use super::segment::{self, HEADER_LEN, SegmentId};
 use super::{Position, RecoveredBatch};
 use crate::{Error, Result, SeqNo};
 
@@ -36,18 +53,66 @@ pub(crate) struct Recovered {
     pub(crate) active: Option<(SeqNo, u64)>,
 }
 
-/// Replays every segment in `dir` into `apply`, in order, repairing a torn
-/// tail in the last one.
+/// Replays every file of the log in `dir` into `apply`, in order, repairing
+/// a torn tail in the last segment and clearing what an interrupted rewrite
+/// left behind.
 pub(crate) fn recover(
     dir: &Path,
     apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
 ) -> Result<Recovered> {
-    let segments = segment::list(dir)?;
-    let count = segments.len();
+    segment::remove_temporaries(dir)?;
+    let mut compacted = Vec::new();
+    let mut segments = Vec::new();
+    for (id, path) in segment::list(dir)? {
+        match id {
+            SegmentId::Compacted(through) => compacted.push((through, path)),
+            SegmentId::Log(first) => segments.push((first, path)),
+        }
+    }
+
     let mut last_seq = SeqNo::ZERO;
+    let mut covered = Vec::new();
+    if let Some((through, path)) = compacted.pop() {
+        // Only the newest compacted file counts: each one covers everything
+        // an older one did.
+        covered.extend(compacted.into_iter().map(|(_, path)| path));
+        let next = through.next();
+        if !segments.iter().any(|(first, _)| *first == next) {
+            return Err(corruption(
+                &path,
+                0,
+                &format!("no segment starts at sequence {next}, right after it"),
+            ));
+        }
+        for batch in read_compacted(&path, through)? {
+            apply(batch)?;
+        }
+        last_seq = through;
+        let (old, live): (Vec<_>, Vec<_>) = segments
+            .into_iter()
+            .partition(|(first, _)| *first <= through);
+        covered.extend(old.into_iter().map(|(_, path)| path));
+        segments = live;
+    }
+
+    let recovered = replay_segments(dir, segments, last_seq, apply)?;
+    // Only once everything replayed: a log that refuses to open is left as
+    // it was found.
+    segment::remove_all(dir, &covered)?;
+    Ok(recovered)
+}
+
+fn replay_segments(
+    dir: &Path,
+    segments: Vec<(SeqNo, PathBuf)>,
+    mut last_seq: SeqNo,
+    apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
+) -> Result<Recovered> {
+    let count = segments.len();
     let mut active = None;
 
     for (index, (first, path)) in segments.into_iter().enumerate() {
+        let id = SegmentId::Log(first);
         let is_last = index + 1 == count;
         let corrupt = |offset: usize, problem: &str| corruption(&path, offset, problem);
 
@@ -58,7 +123,7 @@ pub(crate) fn recover(
             ));
         }
         let data = fs::read(&path)?;
-        if let Err(problem) = segment::check_header(&data) {
+        if let Err(problem) = segment::check_header(id, &data) {
             // A crash while creating the newest segment leaves at most its
             // header, partly written. Nothing in it was acknowledged.
             if is_last && data.len() <= HEADER_LEN {
@@ -77,7 +142,7 @@ pub(crate) fn recover(
                         seq: record.seq,
                         ops: record.ops,
                         position: Position {
-                            segment: first,
+                            segment: id,
                             offset: offset as u64,
                         },
                     })?;
@@ -108,6 +173,51 @@ pub(crate) fn recover(
     }
 
     Ok(Recovered { last_seq, active })
+}
+
+/// Reads every batch in the compacted file at `path`, which covers the log
+/// up to `through`.
+fn read_compacted(path: &Path, through: SeqNo) -> Result<Vec<RecoveredBatch>> {
+    let batches = read_strict(path, SegmentId::Compacted(through))?;
+    let mut last_seq = SeqNo::ZERO;
+    for batch in &batches {
+        if batch.seq <= last_seq || batch.seq > through {
+            return Err(corruption(
+                path,
+                batch.position.offset as usize,
+                &format!(
+                    "sequence {} follows {last_seq} in a file through {through}",
+                    batch.seq
+                ),
+            ));
+        }
+        last_seq = batch.seq;
+    }
+    Ok(batches)
+}
+
+/// Reads every batch in a file of the log that no longer changes: a closed
+/// segment or a compacted file. Every byte must be a valid record, since
+/// nothing in such a file can be a torn write.
+pub(crate) fn read_strict(path: &Path, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
+    let data = fs::read(path)?;
+    segment::check_header(id, &data).map_err(|problem| corruption(path, 0, &problem))?;
+    let mut offset = segment::header_len(id);
+    let mut batches = Vec::new();
+    while offset < data.len() {
+        let record = record::decode(&data[offset..])
+            .ok_or_else(|| corruption(path, offset, "invalid record"))?;
+        batches.push(RecoveredBatch {
+            seq: record.seq,
+            ops: record.ops,
+            position: Position {
+                segment: id,
+                offset: offset as u64,
+            },
+        });
+        offset += record.len;
+    }
+    Ok(batches)
 }
 
 /// Whether `tail`, which starts with an invalid record, can be a single

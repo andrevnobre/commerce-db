@@ -41,7 +41,7 @@ pub mod wal;
 pub use batch::{Op, WriteBatch};
 pub use bytes::Bytes;
 pub use error::{Error, Result};
-pub use log_storage::{LogSnapshot, LogStorage};
+pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;

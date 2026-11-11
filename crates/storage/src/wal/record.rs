@@ -19,8 +19,10 @@ use bytes::Bytes;
 
 use super::crc32c::{crc32c, crc32c_of_parts};
 use super::{Position, ValueLocation};
+#[cfg(doc)]
+use crate::WriteBatch;
 use crate::batch::BATCH_HEADER_LEN;
-use crate::{MAX_BATCH_LEN, Op, SeqNo, WriteBatch, validate_key, validate_value};
+use crate::{MAX_BATCH_LEN, Op, SeqNo, validate_key, validate_value};
 
 /// Size of the frame around the payload: checksum and length.
 pub(crate) const FRAME_LEN: usize = 8;
@@ -42,18 +44,22 @@ pub(crate) struct Record {
     pub(crate) len: usize,
 }
 
-/// Encodes `batch` with sequence number `seq` into `buf`, replacing its
-/// contents.
-pub(crate) fn encode(seq: SeqNo, batch: &WriteBatch, buf: &mut Vec<u8>) {
-    let payload_len = batch.encoded_len();
+/// Encodes the batch `ops` with sequence number `seq` into `buf`, replacing
+/// its contents.
+///
+/// `ops` is a whole [`WriteBatch`] when appending, or what is still live of
+/// one when the log is rewritten, which is never larger.
+pub(crate) fn encode(seq: SeqNo, ops: &[Op], buf: &mut Vec<u8>) {
+    let payload_len = BATCH_HEADER_LEN + ops.iter().map(Op::encoded_len).sum::<usize>();
+    debug_assert!(payload_len <= MAX_BATCH_LEN && !ops.is_empty());
     buf.clear();
     buf.reserve(FRAME_LEN + payload_len);
 
     buf.extend_from_slice(&[0; 4]); // checksum, filled in last
     buf.extend_from_slice(&len_u32(payload_len).to_le_bytes());
     buf.extend_from_slice(&seq.get().to_le_bytes());
-    buf.extend_from_slice(&len_u32(batch.len()).to_le_bytes());
-    for op in batch.ops() {
+    buf.extend_from_slice(&len_u32(ops.len()).to_le_bytes());
+    for op in ops {
         match op {
             Op::Put { key, value } => {
                 buf.push(TAG_PUT);
@@ -190,6 +196,8 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WriteBatch;
+    use crate::wal::SegmentId;
 
     fn sample() -> WriteBatch {
         let mut batch = WriteBatch::new();
@@ -205,7 +213,7 @@ mod tests {
 
     fn encoded(seq: u64, batch: &WriteBatch) -> Vec<u8> {
         let mut buf = Vec::new();
-        encode(SeqNo::new(seq), batch, &mut buf);
+        encode(SeqNo::new(seq), batch.ops(), &mut buf);
         buf
     }
 
@@ -251,10 +259,10 @@ mod tests {
         let batch = sample();
         let mut buf = vec![0xEE; 100]; // the record starts mid-segment
         let mut record = Vec::new();
-        encode(SeqNo::new(1), &batch, &mut record);
+        encode(SeqNo::new(1), batch.ops(), &mut record);
         buf.extend_from_slice(&record);
         let position = Position {
-            segment: SeqNo::new(1),
+            segment: SegmentId::Log(SeqNo::new(1)),
             offset: 100,
         };
 
