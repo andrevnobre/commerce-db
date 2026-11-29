@@ -1070,6 +1070,62 @@ it:
    time, and none starts once the log has failed, since a batch could then be
    durable without being in the index.
 
+### Key encoding
+
+The layers above store tuples — tenant, record type, ids, names — and the
+storage layer orders bytes. The `keys` crate encodes a tuple so that byte
+order is tuple order, and so that the encoding of a tuple's first fields is a
+prefix of exactly the keys that start with those fields. Six decisions shape
+it:
+
+1. **No type tags.** A field is only its encoding; a key is read with the
+   schema it was written with. A tag byte per field would make keys
+   self-describing, at one byte per field in an index that lives in memory —
+   20 MB for 5M four-field product keys alone. The record type, one field
+   near the front that the data model (#9) adds, names the schema of the
+   rest, so a debugging tool can still decode any key, and one Rust type per
+   record keeps schemas from being mixed up.
+2. **Bytes and strings end with an escaped terminator.** Each `00` in the
+   data becomes `00 FF`, and the field ends with `00 01`, as in CockroachDB.
+   The comparison is settled inside the field whatever follows it, which an
+   untagged format needs: FoundationDB's single `00` terminator relies on
+   the next field's tag. Every field is terminated, the last one too, or a
+   tenant's prefix would match a longer tenant's keys. Groups of 8 bytes with
+   a marker (TiKV's memcomparable) avoid escaping but cost 9 bytes for a
+   short string, and short ids and slugs are the common case. Strings order
+   by their UTF-8 bytes, which is code point order; ordering by a language's
+   collation is for the layers above, as a stored sort key.
+3. **Unsigned integers as an ordered varint.** A length byte, 0 to 8, then
+   the value big-endian in the fewest bytes, so an id below a million takes
+   4 bytes instead of 8. Edge and index keys hold two or three ids each, and
+   there are tens of millions of them. A leading zero is rejected on decode,
+   so each value has one encoding. Signed integers wait for a first use; the
+   sign-flipped form will be a new field type, which, with no tags, changes
+   no existing key.
+4. **Descending fields are deferred.** Reverse scans already give
+   descending order overall; per-field descending order is only needed for
+   mixed orders, and no query asks for one yet. It will invert the bits of a
+   field's encoding, keeping the varint's length, and adding it changes no
+   existing key. Writing `u64::MAX - x` instead would turn every small value
+   into a 9-byte one.
+5. **The tenant is a numeric id, and id 0 is the system.** Every key starts
+   with its space, encoded as a varint: a tenant id, or 0 for data that
+   belongs to no tenant, such as the table from tenant names to ids. A name
+   in every key would cost its length in memory per key and make a rename
+   rewrite every key of the tenant. `TenantId` wraps a `NonZeroU64` and has
+   no `Default`, so a tenant id cannot point into the system's space, even by
+   a forgotten default. No key starts with a byte from `09` to `FF`, which
+   leaves room for spaces not yet thought of.
+6. **A crate of its own.** The encoding lives in `crates/keys`, which does
+   not depend on `storage` and is not a dependency of it, so the storage
+   layer keeps seeing only bytes and cannot start depending on tenants by
+   accident. The data model joins the two, passing encoded prefixes to
+   `KeyRange::prefix`.
+
+Property tests check the three laws against a model of tuples: byte order is
+tuple order, keys read back, and a key starts with exactly the encodings of
+its prefixes.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
