@@ -29,3 +29,35 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+
+  go-sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sdk/go/go.mod
+          cache-dependency-path: sdk/go/go.sum
+      - uses: Swatinem/rust-cache@v2
+      - name: Generated code matches the contract
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.75.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+          buf generate
+          git diff --exit-code -- .
+      - name: Formatted
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Start the server
+        run: |
+          cargo build --locked -p server
+          ../../target/debug/commerce-db --listen 127.0.0.1:50051 &
+          for _ in $(seq 50); do nc -z 127.0.0.1 50051 && exit 0; sleep 0.2; done
+          exit 1
+      - run: go test ./...
+        env:
+          COMMERCEDB_ADDR: 127.0.0.1:50051

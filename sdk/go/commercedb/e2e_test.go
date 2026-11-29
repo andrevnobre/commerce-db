@@ -1,0 +1,127 @@
+package commercedb_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+
+	"github.com/andrevnobre/commerce-db/sdk/go/commercedb"
+)
+
+// TestAgainstTheServer runs against a real server at $COMMERCEDB_ADDR, as
+// CI does; without it the test is skipped. It is also the example the SDK
+// exists for: connect, load, read, sell, retry, oversell.
+func TestAgainstTheServer(t *testing.T) {
+	addr := os.Getenv("COMMERCEDB_ADDR")
+	if addr == "" {
+		t.Skip("set COMMERCEDB_ADDR to a running commerce-db")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, err := commercedb.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	tenant := fmt.Sprintf("sdk-test-%d", time.Now().UnixNano())
+	if err := conn.CreateTenant(ctx, tenant); err != nil {
+		t.Fatal(err)
+	}
+	store := conn.Store(tenant)
+
+	// Load a catalog in one atomic request.
+	price := commercedb.BRL(49_90)
+	_, err = store.Apply(ctx, "setup",
+		commercedb.PutCategory(commercedb.Category{ID: "camisetas", Name: "Camisetas", Slug: "camisetas"}),
+		commercedb.UpsertProduct(commercedb.Product{
+			ID: "camiseta-basica", Status: commercedb.Active, Title: "Camiseta básica",
+			Variants: []commercedb.Variant{{SKU: "CB-M", Price: &price}},
+		}),
+		commercedb.UpsertProduct(commercedb.Product{
+			ID: "camiseta-listrada", Status: commercedb.Active, Title: "Camiseta listrada",
+			Variants: []commercedb.Variant{{SKU: "CL-M", Price: &price}},
+		}),
+		commercedb.AdjustStock("CB-M", 10),
+		commercedb.LinkCategory("camiseta-basica", "camisetas", 0),
+		commercedb.LinkRelated("camiseta-basica", "camiseta-listrada", 0),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A write, then a read through the same Store: it sees the write.
+	if err := store.SetPrice(ctx, "CB-M", commercedb.BRL(39_90)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.GetProduct(ctx, "camiseta-basica")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.GetPriceFrom().GetAmountMinor() != 39_90 || page.Variants[0].Stock != 10 {
+		t.Fatalf("page %v", page)
+	}
+
+	// A sale keyed by its order: a retry of it applies nothing.
+	first, err := store.Apply(ctx, "pedido-1001", commercedb.AdjustStock("CB-M", -1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := store.Apply(ctx, "pedido-1001", commercedb.AdjustStock("CB-M", -1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Results[0].Stock != 9 || retry.Results[0].Stock != 9 || !retry.Replayed {
+		t.Fatalf("first %+v, retry %+v", first, retry)
+	}
+
+	// Listing and related block.
+	listing, err := store.ListCategoryPage(ctx, "camisetas", 0, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Products) != 1 || listing.Products[0].GetPriceFrom().GetAmountMinor() != 39_90 {
+		t.Fatalf("listing %v", listing)
+	}
+	related, err := store.RelatedBlock(ctx, "camiseta-basica", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(related) != 1 || related[0].Id != "camiseta-listrada" {
+		t.Fatalf("related %v", related)
+	}
+	missing, err := store.GetProduct(ctx, "nope")
+	if err != nil || missing != nil {
+		t.Fatalf("missing product: %v, %v", missing, err)
+	}
+
+	// An oversell: typed, with what was there.
+	_, err = store.AdjustStock(ctx, "CB-M", -50)
+	var e *commercedb.Error
+	if !errors.As(err, &e) || e.Code != codes.FailedPrecondition || e.Retryable() ||
+		e.OpIndex != 0 || e.InsufficientStock == nil || e.InsufficientStock.Stock != 9 {
+		t.Fatalf("oversell: %v (%+v)", err, e)
+	}
+
+	// Unlinks report whether there was an edge.
+	ack, err := store.Apply(ctx, "",
+		commercedb.UnlinkRelated("camiseta-basica", "camiseta-listrada"),
+		commercedb.UnlinkRelated("camiseta-basica", "camiseta-listrada"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ack.Results[0].Unlinked || ack.Results[1].Unlinked {
+		t.Fatalf("unlinks %+v", ack.Results)
+	}
+
+	// A store that does not exist.
+	_, err = conn.Store("no-such-store").GetProduct(ctx, "x")
+	if commercedb.CodeOf(err) != codes.NotFound {
+		t.Fatalf("unknown store: %v", err)
+	}
+}
