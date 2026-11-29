@@ -1855,6 +1855,62 @@ The same harness publishes the expected losses: raw read throughput against
 Postgres plus Redis ([§5.4](#54-performance-consequence-never-a-promise)), and
 search quality against a dedicated search engine.
 
+### The write-to-visible probe
+
+The engine's side of that benchmark is the `probe` crate (#14): a library
+the tests run and a binary that prints a report. Seven decisions:
+
+1. **Three measures, not one.** The closure runs before the
+   acknowledgement ([§14](#the-invalidation-closure)), so "from
+   acknowledgement to visible" is zero by construction, and publishing only
+   that would hide where the cost went. The probe reports: the count of
+   **stale reads** — reads that started after a write was acknowledged and
+   showed an older value, which must be 0; the **acknowledgement latency**,
+   the durable write and its closure; and, per surface, the time to the
+   **first read showing the write**, which includes recomputing the dropped
+   answer.
+2. **Black box.** Probes read through the engine's public API, as a
+   storefront would, rather than timestamp the closure from inside: a bug
+   that leaves an answer stale is invisible to the code that thinks it
+   dropped it. Each write sets a price no other write sets, so every read
+   tells which write it reflects.
+3. **A crate with a library and a binary.** Tests run the probe on many
+   threads and fail on any stale read: it is the concurrent counterpart of
+   the oracle of [§14](#materialized-answers), and it caught the
+   compute/invalidate race with the stale check removed, which the
+   single-threaded oracle cannot see. The binary takes the catalog size,
+   rate, readers, skew, seed, budget and an optional directory for a
+   durable log.
+4. **Open loop, measured from when each write was due.** Writes follow a
+   fixed schedule, and every latency starts at the write's due time, so a
+   stall shows as every write it delayed, as clients would feel it, and
+   not as one slow sample (coordinated omission). The writer sleeps to
+   just before each due time and spins the rest: a plain sleep woke late
+   by about 200 µs, which counted against the engine and made the median
+   acknowledgement ten times worse than it was.
+5. **Percentiles from a log-linear histogram written here.** Each power of
+   two is split into 128 buckets, so any percentile is within 0.8% at any
+   scale, in a fixed few thousand counters: HdrHistogram's idea in sixty
+   lines, without a dependency. Reports give p50 to p99.99 and the
+   maximum, never only the mean ([§17](#17-benchmark-honesty)).
+6. **The workload is price changes on a skewed catalog.** One variant per
+   product, one listing page per category, every product shown in one
+   related block. Writes and background reads pick products with Zipf's
+   law (skew 1 by default: a few products take most of the traffic) from a
+   seeded generator, so a run can be repeated. Facets, search and the cart
+   join as surfaces when they exist.
+7. **Text for people, JSON for comparing runs.** Both carry the
+   configuration with the numbers; the binary exits with an error on any
+   stale read.
+
+The first runs already say something. In memory the median
+acknowledgement is tens of microseconds, of which the closure is under
+twenty. On a durable log the sync dominates — a few milliseconds per
+write — and one writer per tenant sustains a few hundred writes a second;
+above that, open-loop latencies climb without bound, which a closed-loop
+measurement would have hidden. Group commit, so that concurrent writes
+share a sync, is what that number asks for.
+
 ## Open questions
 
 - Whether facet counts are precomputed and replicated as materialized state
@@ -1898,6 +1954,12 @@ search quality against a dedicated search engine.
 - How write-to-visible latency is observed in production, so a provider can see
   it per tenant rather than trust the benchmark
   ([§5.1](#51-write-to-visible-latency-primary))
+- Whether writes should share a sync (group commit), now that the probe
+  shows the sync capping one tenant at a few hundred writes a second on a
+  durable log ([§17](#the-write-to-visible-probe))
+- The probe's own resolution: a probe wakes on news of a write and reads,
+  so its reaction time is part of every visible latency; how much, and
+  whether to subtract it ([§17](#the-write-to-visible-probe))
 - Where phase 2 meets the payment provider: how an order's payment state is
   updated from provider callbacks without reintroducing the reconciliation jobs
   this project exists to remove ([§4](#4-scope-and-non-goals))
