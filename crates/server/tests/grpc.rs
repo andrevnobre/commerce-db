@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use prost::Message;
 use server::proto::admin_client::AdminClient;
 use server::proto::invalidations_client::InvalidationsClient;
 use server::proto::storefront_client::StorefrontClient;
@@ -309,7 +308,18 @@ async fn a_failed_operation_is_named_in_the_status_details() {
         .await
         .unwrap_err();
     assert_eq!(status.code(), Code::FailedPrecondition);
-    let detail = proto::ErrorDetail::decode(status.details()).unwrap();
+    // On the wire, the standard form every gRPC library reads: a
+    // google.rpc.Status with the same code, holding the detail in an Any.
+    // Raw bytes there make a Go client report INTERNAL instead.
+    let rich = <tonic_types::Status as prost::Message>::decode(status.details()).unwrap();
+    assert_eq!(rich.code, Code::FailedPrecondition as i32);
+    assert_eq!(rich.message, status.message());
+    assert_eq!(rich.details.len(), 1);
+    assert_eq!(
+        rich.details[0].type_url,
+        "type.googleapis.com/commerce.v1.ErrorDetail"
+    );
+    let detail = server::error_detail(&status).unwrap();
     assert_eq!(detail.op_index, Some(1));
     assert_eq!(
         detail.reason,

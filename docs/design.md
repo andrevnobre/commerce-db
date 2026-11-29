@@ -1737,7 +1737,12 @@ decisions:
    `NOT_FOUND`, `ALREADY_EXISTS` (including a reused idempotency key) and
    `FAILED_PRECONDITION` (insufficient stock) fail the same way again.
    Which operation of a request failed, and the stock an oversell found,
-   travel in the status details as an `ErrorDetail` message.
+   travel in the status details as an `ErrorDetail` message, in the form
+   every gRPC library reads: a `google.rpc.Status` holding it in an `Any`.
+   The first version put the message there raw, which tonic passes through
+   untouched but a Go client rejects, turning the status into `INTERNAL`
+   and losing the do-not-retry signal; a Go client written against the
+   server found it, and a test now checks the wire form.
 6. **The invalidation stream is in the contract, not served.**
    `Subscribe(tenant, after)` streams, per write, its version and the tags
    it changed — the tags of [§14](#materialized-answers), which is what a
