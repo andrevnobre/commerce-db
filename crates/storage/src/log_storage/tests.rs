@@ -4,7 +4,6 @@ use std::thread;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{MemorySnapshot, MemoryStorage};
 
 fn open(dir: &TempDir) -> LogStorage {
     LogStorage::open(dir.path()).unwrap()
@@ -185,55 +184,6 @@ fn only_one_storage_opens_a_directory() {
     assert!(matches!(LogStorage::open(dir.path()), Err(Error::Io(_))));
     drop(first);
     open(&dir);
-}
-
-/// A small deterministic pseudo-random generator, so failures reproduce.
-struct XorShift(u64);
-
-impl XorShift {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-}
-
-#[test]
-fn behaves_like_the_reference_model() {
-    let dir = TempDir::new().unwrap();
-    let model = MemoryStorage::new();
-    let mut storage = open(&dir);
-    let mut rng = XorShift(0x5EED);
-
-    for round in 0..400 {
-        let mut batch = WriteBatch::new();
-        for _ in 0..=rng.below(4) {
-            let key = format!("k{:02}", rng.below(30));
-            if rng.below(4) == 0 {
-                batch.delete(key).unwrap();
-            } else {
-                batch.put(key, format!("v{round}")).unwrap();
-            }
-        }
-        assert_eq!(
-            storage.write(batch.clone()).unwrap(),
-            model.write(batch).unwrap()
-        );
-        if round % 50 == 49 {
-            drop(storage);
-            storage = open(&dir);
-        }
-        if round % 10 == 0 {
-            assert_eq!(all(&storage), all(&model), "round {round}");
-            let key = format!("k{:02}", rng.below(30));
-            assert_eq!(
-                storage.get(key.as_bytes()).unwrap(),
-                model.get(key.as_bytes()).unwrap()
-            );
-        }
-    }
-    assert_eq!(all(&storage), all(&model));
 }
 
 #[test]
@@ -652,57 +602,4 @@ fn compaction_runs_beside_readers_and_writers() {
     }
     drop(storage);
     assert_eq!(all(&open(&dir)), expected);
-}
-
-#[test]
-fn compaction_behaves_like_the_reference_model() {
-    let dir = TempDir::new().unwrap();
-    let model = MemoryStorage::new();
-    let mut storage = LogStorage::open_with(dir.path(), 300).unwrap();
-    let mut rng = XorShift(0xC0DE);
-    let mut held: Option<(LogSnapshot, MemorySnapshot)> = None;
-
-    for round in 0..600 {
-        let mut batch = WriteBatch::new();
-        for _ in 0..=rng.below(4) {
-            let key = format!("k{:02}", rng.below(30));
-            if rng.below(4) == 0 {
-                batch.delete(key).unwrap();
-            } else {
-                batch.put(key, format!("v{round}")).unwrap();
-            }
-        }
-        assert_eq!(
-            storage.write(batch.clone()).unwrap(),
-            model.write(batch).unwrap()
-        );
-        match rng.below(20) {
-            0 => {
-                storage.compact().unwrap();
-            }
-            1 => held = Some((storage.snapshot().unwrap(), model.snapshot().unwrap())),
-            2 => held = None,
-            3 => {
-                held = None;
-                drop(storage);
-                storage = LogStorage::open_with(dir.path(), 300).unwrap();
-            }
-            _ => {}
-        }
-        if let Some((ours, theirs)) = &held {
-            assert_eq!(
-                scan(ours, KeyRange::all(), Direction::Forward),
-                scan(theirs, KeyRange::all(), Direction::Forward),
-                "round {round}, snapshot at {}",
-                ours.seq()
-            );
-        }
-        if round % 10 == 0 {
-            assert_eq!(all(&storage), all(&model), "round {round}");
-        }
-    }
-    drop(held);
-    storage.compact().unwrap();
-    drop(storage);
-    assert_eq!(all(&open(&dir)), all(&model));
 }

@@ -8,12 +8,13 @@
 //! (`docs/design.md` §13).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use super::Position;
 use super::record;
 use super::segment::{self, SegmentId};
+use crate::fault::{self, Point};
 use crate::{Op, Result, SeqNo};
 
 /// A compacted file being written. Dropping it before
@@ -77,7 +78,7 @@ impl CompactedWriter {
 
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
         let file = self.file.as_mut().expect("written only before commit");
-        file.write_all(bytes)?;
+        fault::write_all(Point::CompactWrite, file, bytes)?;
         self.len += bytes.len() as u64;
         Ok(())
     }
@@ -91,10 +92,13 @@ impl CompactedWriter {
     pub fn commit(mut self) -> Result<File> {
         let file = self.file.take().expect("committed once");
         let file = file.into_inner().map_err(|error| error.into_error())?;
+        fault::inject(Point::CompactSync)?;
         file.sync_data()?;
         drop(file);
         let path = self.dir.join(segment::file_name(self.id));
+        fault::inject(Point::CompactRename)?;
         fs::rename(&self.temporary, &path)?;
+        fault::inject(Point::CompactDirSync)?;
         segment::sync_dir(&self.dir)?;
         Ok(File::open(path)?)
     }

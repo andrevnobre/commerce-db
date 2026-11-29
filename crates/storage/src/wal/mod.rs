@@ -33,15 +33,18 @@ mod recovery;
 mod segment;
 
 pub use compaction::CompactedWriter;
+#[cfg(test)]
+pub(crate) use segment::HEADER_LEN as SEGMENT_HEADER_LEN;
 pub use segment::SegmentId;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 
+use crate::fault::{self, Point};
 use crate::{Error, Op, Result, SeqNo, WriteBatch};
 
 /// Size at which the active segment is closed and a new one started. A
@@ -220,9 +223,15 @@ impl Wal {
     /// durable without its caller knowing, so nothing may decide what in the
     /// log is live.
     pub fn active_segment(&self) -> Result<SeqNo> {
+        self.check().map(|()| self.active_first)
+    }
+
+    /// Fails with [`Error::Failed`] if the log has failed, and must be
+    /// reopened before it takes another write.
+    pub fn check(&self) -> Result<()> {
         match &self.failed {
             Some(reason) => Err(Error::Failed(reason.clone())),
-            None => Ok(self.active_first),
+            None => Ok(()),
         }
     }
 
@@ -234,9 +243,7 @@ impl Wal {
     /// retried. A failed sync is [`Error::Failed`], and so is every append
     /// after it: the log must be reopened.
     pub fn append(&mut self, batch: &WriteBatch) -> Result<(SeqNo, Position)> {
-        if let Some(reason) = &self.failed {
-            return Err(Error::Failed(reason.clone()));
-        }
+        self.check()?;
         if batch.is_empty() {
             return Err(Error::InvalidInput("cannot log an empty batch".into()));
         }
@@ -250,10 +257,11 @@ impl Wal {
         }
 
         let offset = self.active_len;
-        if let Err(error) = self.active.write_all(&self.buf) {
+        if let Err(error) = fault::write_all(Point::WalWrite, &mut self.active, &self.buf) {
             return Err(self.undo_write(error));
         }
-        if let Err(error) = self.active.sync_data() {
+        let synced = fault::inject(Point::WalSync).and_then(|()| self.active.sync_data());
+        if let Err(error) = synced {
             return Err(self.fail(format!("sync failed: {error}")));
         }
         self.active_len += len;
