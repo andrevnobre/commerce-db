@@ -1,0 +1,200 @@
+//! The values as they are stored: Protocol Buffers messages, declared here
+//! rather than in a `.proto` file.
+//!
+//! These are the on-disk format, private to the crate and separate from the
+//! public types in [`crate::model`] and from any wire format. A field's tag
+//! is written into every value, so the rules of [`crate::record`] apply to
+//! tags too: never change or reuse one, and never change a field's type.
+//! A reader skips fields it does not know and gives fields it does not find
+//! their default, which is how a field is added without a migration.
+//!
+//! Maps are `btree_map`, so that a value encodes to the same bytes every
+//! time.
+
+use std::collections::BTreeMap;
+
+use prost::Message;
+
+use crate::{Error, Result};
+
+/// The next id to allocate. Value of `IdCounter`.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Counter {
+    #[prost(uint64, tag = "1")]
+    pub next: u64,
+}
+
+/// An id. Value of the external id indexes and of `TenantByName`.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct IdRef {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+}
+
+/// A variant's full id. Value of `VariantByExternalId`.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct VariantRef {
+    #[prost(uint64, tag = "1")]
+    pub product: u64,
+    #[prost(uint64, tag = "2")]
+    pub variant: u64,
+}
+
+/// A name. Value of `Tenant` and of an attribute's enum values.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Name {
+    #[prost(string, tag = "1")]
+    pub name: String,
+}
+
+/// `(t, Product, p)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct ProductHeader {
+    #[prost(string, tag = "1")]
+    pub external_id: String,
+    #[prost(enumeration = "Status", tag = "2")]
+    pub status: i32,
+    #[prost(string, tag = "3")]
+    pub title: String,
+    #[prost(string, tag = "4")]
+    pub description: String,
+    #[prost(btree_map = "uint64, message", tag = "5")]
+    pub attributes: BTreeMap<u64, AttributeValue>,
+    /// The next variant id: variant ids are relative to the product.
+    #[prost(uint64, tag = "6")]
+    pub next_variant: u64,
+}
+
+/// A product's status. 0 is never written: it is what a reader sees for a
+/// status it does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub(crate) enum Status {
+    Unknown = 0,
+    Draft = 1,
+    Active = 2,
+    Archived = 3,
+}
+
+/// `(t, Product, p, Variant, v)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Variant {
+    #[prost(string, tag = "1")]
+    pub external_id: String,
+    #[prost(btree_map = "uint64, message", tag = "2")]
+    pub attributes: BTreeMap<u64, AttributeValue>,
+}
+
+/// `(t, Product, p, Variant, v, Price)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Price {
+    /// In the currency's minor unit: cents for BRL.
+    #[prost(uint64, tag = "1")]
+    pub amount_minor: u64,
+    /// ISO 4217 code.
+    #[prost(string, tag = "2")]
+    pub currency: String,
+}
+
+/// `(t, Product, p, Variant, v, Stock)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Stock {
+    #[prost(sint64, tag = "1")]
+    pub quantity: i64,
+}
+
+/// `(t, Product, p, Category, c)` → the product's rank in the category.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Membership {
+    #[prost(uint64, tag = "1")]
+    pub rank: u64,
+}
+
+/// `(t, Product, p, Related, q)` → q's place in p's related block.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Related {
+    #[prost(uint64, tag = "1")]
+    pub position: u64,
+}
+
+/// `(t, Category, c)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Category {
+    #[prost(string, tag = "1")]
+    pub external_id: String,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(string, tag = "3")]
+    pub slug: String,
+    /// 0 for a root.
+    #[prost(uint64, tag = "4")]
+    pub parent: u64,
+    /// Order among its siblings.
+    #[prost(uint64, tag = "5")]
+    pub rank: u64,
+    /// The ids from the root down to this category, itself included.
+    #[prost(uint64, repeated, tag = "6")]
+    pub path: Vec<u64>,
+}
+
+/// `(t, Attribute, a)`
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Attribute {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(enumeration = "AttributeKind", tag = "2")]
+    pub kind: i32,
+    /// For integers: the value is `stored / 10^scale`.
+    #[prost(uint32, tag = "3")]
+    pub scale: u32,
+    /// The next enum value id.
+    #[prost(uint64, tag = "4")]
+    pub next_value: u64,
+}
+
+/// An attribute's type. 0 is never written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub(crate) enum AttributeKind {
+    Unknown = 0,
+    Enum = 1,
+    EnumSet = 2,
+    Integer = 3,
+    Bool = 4,
+    Text = 5,
+}
+
+/// One attribute's value on a product or variant.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct AttributeValue {
+    #[prost(oneof = "Value", tags = "1, 2, 3, 4, 5")]
+    pub value: Option<Value>,
+}
+
+#[derive(Clone, PartialEq, prost::Oneof)]
+pub(crate) enum Value {
+    /// An enum value id.
+    #[prost(uint64, tag = "1")]
+    Enum(u64),
+    /// Enum value ids, ascending.
+    #[prost(message, tag = "2")]
+    EnumSet(EnumSet),
+    #[prost(sint64, tag = "3")]
+    Integer(i64),
+    #[prost(bool, tag = "4")]
+    Bool(bool),
+    #[prost(string, tag = "5")]
+    Text(String),
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct EnumSet {
+    #[prost(uint64, repeated, tag = "1")]
+    pub values: Vec<u64>,
+}
+
+/// Decodes a stored value, reporting a failure as corruption: what the
+/// crate wrote, it can read.
+pub(crate) fn decode<M: Message + Default>(bytes: &[u8]) -> Result<M> {
+    M::decode(bytes).map_err(|error| Error::Corruption(format!("undecodable value: {error}")))
+}

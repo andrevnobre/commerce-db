@@ -1,0 +1,300 @@
+//! Where each record lives: the one place that turns records into keys and
+//! keys back into records.
+//!
+//! Nothing outside this module builds or reads a key, so a key cannot be
+//! written with one schema and read with another. The layout is described
+//! in `docs/design.md` §14, *The catalog data model*.
+
+use keys::{Key, KeyReader, Space, TenantId};
+use storage::KeyRange;
+
+use crate::record::{Part, RecordType};
+use crate::{Error, Result};
+
+fn key(space: impl Into<Space>, record: RecordType) -> Key {
+    Key::new(space.into()).u64(record.number())
+}
+
+// ---- System space -----------------------------------------------------------
+
+pub(crate) fn tenant(id: TenantId) -> Vec<u8> {
+    key(Space::System, RecordType::Tenant)
+        .u64(id.get())
+        .finish()
+}
+
+pub(crate) fn tenant_by_name(name: &str) -> Vec<u8> {
+    key(Space::System, RecordType::TenantByName)
+        .str(name)
+        .finish()
+}
+
+/// The counter that allocates ids of `record` in `space`.
+pub(crate) fn id_counter(space: impl Into<Space>, record: RecordType) -> Vec<u8> {
+    key(space, RecordType::IdCounter)
+        .u64(record.number())
+        .finish()
+}
+
+// ---- Products ---------------------------------------------------------------
+
+/// One key in a product's family, everything under `(t, Product, p)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProductKey {
+    /// `(t, Product, p)`: the header.
+    Header,
+    /// `(t, Product, p, Variant, v)`
+    Variant(u64),
+    /// `(t, Product, p, Variant, v, Price)`
+    Price(u64),
+    /// `(t, Product, p, Variant, v, Stock)`
+    Stock(u64),
+    /// `(t, Product, p, Category, c)`
+    Category(u64),
+    /// `(t, Product, p, Related, q)`
+    Related(u64),
+}
+
+impl ProductKey {
+    pub(crate) fn encode(self, tenant: TenantId, product: u64) -> Vec<u8> {
+        let key = product_key(tenant, product);
+        match self {
+            ProductKey::Header => key,
+            ProductKey::Variant(v) => key.u64(Part::Variant.number()).u64(v),
+            ProductKey::Price(v) => key
+                .u64(Part::Variant.number())
+                .u64(v)
+                .u64(Part::Price.number()),
+            ProductKey::Stock(v) => key
+                .u64(Part::Variant.number())
+                .u64(v)
+                .u64(Part::Stock.number()),
+            ProductKey::Category(c) => key.u64(Part::Category.number()).u64(c),
+            ProductKey::Related(q) => key.u64(Part::Related.number()).u64(q),
+        }
+        .finish()
+    }
+
+    /// Reads a key from a scan of [`product_family`], which must be of
+    /// `product`.
+    pub(crate) fn decode(tenant: TenantId, product: u64, key: &[u8]) -> Result<ProductKey> {
+        let prefix = product_key(tenant, product).finish();
+        let rest = key
+            .strip_prefix(prefix.as_slice())
+            .ok_or_else(|| corrupt_key("outside its product", key))?;
+        let mut reader = KeyReader::new(rest);
+        if reader.remaining().is_empty() {
+            return Ok(ProductKey::Header);
+        }
+        let decoded = match part(&mut reader, key)? {
+            Part::Variant => {
+                let v = reader.u64()?;
+                if reader.remaining().is_empty() {
+                    ProductKey::Variant(v)
+                } else {
+                    match part(&mut reader, key)? {
+                        Part::Price => ProductKey::Price(v),
+                        Part::Stock => ProductKey::Stock(v),
+                        _ => return Err(corrupt_key("unexpected variant part", key)),
+                    }
+                }
+            }
+            Part::Category => ProductKey::Category(reader.u64()?),
+            Part::Related => ProductKey::Related(reader.u64()?),
+            _ => return Err(corrupt_key("unexpected product part", key)),
+        };
+        reader.finish()?;
+        Ok(decoded)
+    }
+}
+
+fn product_key(tenant: TenantId, product: u64) -> Key {
+    key(tenant, RecordType::Product).u64(product)
+}
+
+/// Every key of one product: its header, variants, prices, stock and the
+/// forward half of its edges, in that order.
+pub(crate) fn product_family(tenant: TenantId, product: u64) -> KeyRange {
+    KeyRange::prefix(product_key(tenant, product).finish())
+}
+
+pub(crate) fn product_by_external_id(tenant: TenantId, external_id: &str) -> Vec<u8> {
+    key(tenant, RecordType::ProductByExternalId)
+        .str(external_id)
+        .finish()
+}
+
+pub(crate) fn variant_by_external_id(tenant: TenantId, sku: &str) -> Vec<u8> {
+    key(tenant, RecordType::VariantByExternalId)
+        .str(sku)
+        .finish()
+}
+
+// ---- Categories -------------------------------------------------------------
+
+pub(crate) fn category(tenant: TenantId, id: u64) -> Vec<u8> {
+    key(tenant, RecordType::Category).u64(id).finish()
+}
+
+pub(crate) fn category_by_external_id(tenant: TenantId, external_id: &str) -> Vec<u8> {
+    key(tenant, RecordType::CategoryByExternalId)
+        .str(external_id)
+        .finish()
+}
+
+fn tree_key(tenant: TenantId, path: &[u64]) -> Key {
+    path.iter()
+        .fold(key(tenant, RecordType::CategoryTree), |key, &id| {
+            key.u64(id)
+        })
+}
+
+/// `(t, CategoryTree, path…)`, the tree entry of the category at the end of
+/// `path`.
+pub(crate) fn category_tree(tenant: TenantId, path: &[u64]) -> Vec<u8> {
+    tree_key(tenant, path).finish()
+}
+
+/// The tree entries of the category at the end of `path` and all of its
+/// descendants, parents before children.
+pub(crate) fn category_subtree(tenant: TenantId, path: &[u64]) -> KeyRange {
+    KeyRange::prefix(tree_key(tenant, path).finish())
+}
+
+/// The path in a key from [`category_subtree`].
+pub(crate) fn decode_category_tree(tenant: TenantId, key: &[u8]) -> Result<Vec<u64>> {
+    let mut reader = reader_after(tenant, RecordType::CategoryTree, key)?;
+    let mut path = Vec::new();
+    while !reader.remaining().is_empty() {
+        path.push(reader.u64()?);
+    }
+    Ok(path)
+}
+
+pub(crate) fn category_child(tenant: TenantId, parent: u64, rank: u64, child: u64) -> Vec<u8> {
+    key(tenant, RecordType::CategoryChildren)
+        .u64(parent)
+        .u64(rank)
+        .u64(child)
+        .finish()
+}
+
+/// The children of `parent` (0 for the roots), in rank order.
+pub(crate) fn category_children(tenant: TenantId, parent: u64) -> KeyRange {
+    KeyRange::prefix(
+        key(tenant, RecordType::CategoryChildren)
+            .u64(parent)
+            .finish(),
+    )
+}
+
+/// The child id in a key from [`category_children`].
+pub(crate) fn decode_category_child(tenant: TenantId, key: &[u8]) -> Result<u64> {
+    let mut reader = reader_after(tenant, RecordType::CategoryChildren, key)?;
+    let (_parent, _rank, child) = (reader.u64()?, reader.u64()?, reader.u64()?);
+    reader.finish()?;
+    Ok(child)
+}
+
+pub(crate) fn category_member(tenant: TenantId, category: u64, rank: u64, product: u64) -> Vec<u8> {
+    key(tenant, RecordType::CategoryMembers)
+        .u64(category)
+        .u64(rank)
+        .u64(product)
+        .finish()
+}
+
+/// The products in `category`, by rank, then by product id.
+pub(crate) fn category_members(tenant: TenantId, category: u64) -> KeyRange {
+    KeyRange::prefix(
+        key(tenant, RecordType::CategoryMembers)
+            .u64(category)
+            .finish(),
+    )
+}
+
+/// The (rank, product id) in a key from [`category_members`].
+pub(crate) fn decode_category_member(tenant: TenantId, key: &[u8]) -> Result<(u64, u64)> {
+    let mut reader = reader_after(tenant, RecordType::CategoryMembers, key)?;
+    let (_category, rank, product) = (reader.u64()?, reader.u64()?, reader.u64()?);
+    reader.finish()?;
+    Ok((rank, product))
+}
+
+// ---- Related products -------------------------------------------------------
+
+/// `(t, RelatedToRev, shown, shown_by)`
+pub(crate) fn related_rev(tenant: TenantId, shown: u64, shown_by: u64) -> Vec<u8> {
+    key(tenant, RecordType::RelatedToRev)
+        .u64(shown)
+        .u64(shown_by)
+        .finish()
+}
+
+/// The products whose related block shows `shown`.
+pub(crate) fn related_rev_of(tenant: TenantId, shown: u64) -> KeyRange {
+    KeyRange::prefix(key(tenant, RecordType::RelatedToRev).u64(shown).finish())
+}
+
+/// The product that shows the other, in a key from [`related_rev_of`].
+pub(crate) fn decode_related_rev(tenant: TenantId, key: &[u8]) -> Result<u64> {
+    let mut reader = reader_after(tenant, RecordType::RelatedToRev, key)?;
+    let (_shown, shown_by) = (reader.u64()?, reader.u64()?);
+    reader.finish()?;
+    Ok(shown_by)
+}
+
+// ---- Attributes -------------------------------------------------------------
+
+pub(crate) fn attribute(tenant: TenantId, id: u64) -> Vec<u8> {
+    key(tenant, RecordType::Attribute).u64(id).finish()
+}
+
+pub(crate) fn attribute_value(tenant: TenantId, attribute: u64, value: u64) -> Vec<u8> {
+    key(tenant, RecordType::Attribute)
+        .u64(attribute)
+        .u64(Part::Value.number())
+        .u64(value)
+        .finish()
+}
+
+/// An attribute's enum values, in id order.
+pub(crate) fn attribute_values(tenant: TenantId, attribute: u64) -> KeyRange {
+    KeyRange::prefix(
+        key(tenant, RecordType::Attribute)
+            .u64(attribute)
+            .u64(Part::Value.number())
+            .finish(),
+    )
+}
+
+pub(crate) fn attribute_by_name(tenant: TenantId, name: &str) -> Vec<u8> {
+    key(tenant, RecordType::AttributeByName).str(name).finish()
+}
+
+pub(crate) fn attribute_value_by_name(tenant: TenantId, attribute: u64, name: &str) -> Vec<u8> {
+    key(tenant, RecordType::AttributeValueByName)
+        .u64(attribute)
+        .str(name)
+        .finish()
+}
+
+// ---- Reading ----------------------------------------------------------------
+
+/// A reader positioned after the space and record type of `key`, which must
+/// be `record` in `tenant`.
+fn reader_after(tenant: TenantId, record: RecordType, key: &[u8]) -> Result<KeyReader<'_>> {
+    let mut reader = KeyReader::new(key);
+    if reader.space()? != Space::Tenant(tenant) || reader.u64()? != record.number() {
+        return Err(corrupt_key("unexpected space or record type", key));
+    }
+    Ok(reader)
+}
+
+fn part(reader: &mut KeyReader<'_>, key: &[u8]) -> Result<Part> {
+    Part::try_from(reader.u64()?).map_err(|_| corrupt_key("unknown part", key))
+}
+
+fn corrupt_key(what: &str, key: &[u8]) -> Error {
+    Error::Corruption(format!("key {key:02X?}: {what}"))
+}

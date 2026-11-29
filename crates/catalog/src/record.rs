@@ -1,0 +1,139 @@
+//! The numbers that name what a key holds.
+//!
+//! These numbers are written into every key on disk. Changing one, or
+//! reusing a retired one, makes old keys read with the wrong schema, often
+//! without any error, because key fields carry no type tags
+//! (`docs/design.md` §13, *Key encoding*). So:
+//!
+//! - never change a number;
+//! - never reuse one: a retired number stays listed in [`RESERVED`];
+//! - add new ones at the end.
+//!
+//! The tests in `src/tests/layout.rs` pin every number, so a change has to be
+//! made twice to pass, and shows in review.
+
+/// The second field of every key: which record it is, and so how the rest of
+/// the key and its value are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u64)]
+pub(crate) enum RecordType {
+    /// System space. `(system, Tenant, id)` → the tenant's name.
+    Tenant = 1,
+    /// System space. `(system, TenantByName, name)` → the tenant's id.
+    TenantByName = 2,
+    /// `(space, IdCounter, record type)` → the next id to allocate.
+    IdCounter = 3,
+    /// `(t, Product, p, …)`: a product and its parts, see [`Part`].
+    Product = 4,
+    /// `(t, ProductByExternalId, external id)` → product id.
+    ProductByExternalId = 5,
+    /// `(t, VariantByExternalId, sku)` → (product id, variant id).
+    VariantByExternalId = 6,
+    /// `(t, Category, c)` → the category.
+    Category = 7,
+    /// `(t, CategoryByExternalId, external id)` → category id.
+    CategoryByExternalId = 8,
+    /// `(t, CategoryTree, root id, …, c)` → empty. A subtree is a prefix.
+    CategoryTree = 9,
+    /// `(t, CategoryChildren, parent, rank, c)` → empty. Roots have parent 0.
+    CategoryChildren = 10,
+    /// `(t, CategoryMembers, c, rank, p)` → empty.
+    CategoryMembers = 11,
+    /// `(t, RelatedToRev, q, p)` → empty: product p shows q as related.
+    RelatedToRev = 12,
+    /// `(t, Attribute, a, …)`: an attribute definition and its enum values.
+    Attribute = 13,
+    /// `(t, AttributeByName, name)` → attribute id.
+    AttributeByName = 14,
+    /// `(t, AttributeValueByName, a, name)` → enum value id.
+    AttributeValueByName = 15,
+}
+
+/// The sub-record after an id, for records that group their parts under
+/// one prefix: a product's variants, prices, stock and edges, and an
+/// attribute's enum values. One list for every family, pinned like
+/// [`RecordType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u64)]
+pub(crate) enum Part {
+    /// `(t, Product, p, Variant, v)` → the variant.
+    Variant = 1,
+    /// `(t, Product, p, Variant, v, Price)` → its price.
+    Price = 2,
+    /// `(t, Product, p, Variant, v, Stock)` → its stock.
+    Stock = 3,
+    /// `(t, Product, p, Category, c)` → the product's rank in category c.
+    Category = 4,
+    /// `(t, Product, p, Related, q)` → q's position in p's related block.
+    Related = 5,
+    /// `(t, Attribute, a, Value, v)` → the enum value's name.
+    Value = 6,
+}
+
+/// Numbers once used and retired. Never assign them again.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the tests that pin the numbers")
+)]
+pub(crate) const RESERVED: &[u64] = &[];
+
+impl RecordType {
+    pub(crate) const ALL: [RecordType; 15] = [
+        RecordType::Tenant,
+        RecordType::TenantByName,
+        RecordType::IdCounter,
+        RecordType::Product,
+        RecordType::ProductByExternalId,
+        RecordType::VariantByExternalId,
+        RecordType::Category,
+        RecordType::CategoryByExternalId,
+        RecordType::CategoryTree,
+        RecordType::CategoryChildren,
+        RecordType::CategoryMembers,
+        RecordType::RelatedToRev,
+        RecordType::Attribute,
+        RecordType::AttributeByName,
+        RecordType::AttributeValueByName,
+    ];
+
+    pub(crate) const fn number(self) -> u64 {
+        self as u64
+    }
+}
+
+impl TryFrom<u64> for RecordType {
+    type Error = u64;
+
+    fn try_from(number: u64) -> Result<RecordType, u64> {
+        RecordType::ALL
+            .into_iter()
+            .find(|record| record.number() == number)
+            .ok_or(number)
+    }
+}
+
+impl Part {
+    pub(crate) const ALL: [Part; 6] = [
+        Part::Variant,
+        Part::Price,
+        Part::Stock,
+        Part::Category,
+        Part::Related,
+        Part::Value,
+    ];
+
+    pub(crate) const fn number(self) -> u64 {
+        self as u64
+    }
+}
+
+impl TryFrom<u64> for Part {
+    type Error = u64;
+
+    fn try_from(number: u64) -> Result<Part, u64> {
+        Part::ALL
+            .into_iter()
+            .find(|part| part.number() == number)
+            .ok_or(number)
+    }
+}
