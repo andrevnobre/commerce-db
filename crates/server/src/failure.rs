@@ -5,7 +5,10 @@
 //! once — while `INVALID_ARGUMENT`, `NOT_FOUND`, `ALREADY_EXISTS` and
 //! `FAILED_PRECONDITION` fail the same way again. Which operation of a
 //! request failed, and the stock an insufficient-stock failure found,
-//! travel in the status details as an [`ErrorDetail`](proto::ErrorDetail).
+//! travel in the status details as an [`ErrorDetail`](proto::ErrorDetail),
+//! the way every gRPC library expects them: a `google.rpc.Status` whose
+//! `details` hold it in an `Any`. Raw bytes there make other clients — Go's
+//! among them — turn the whole status into `INTERNAL`.
 
 use prost::Message;
 use tonic::{Code, Status};
@@ -48,8 +51,32 @@ pub(crate) fn from_catalog(error: catalog::Error) -> Status {
     if detail == proto::ErrorDetail::default() {
         Status::new(code, message)
     } else {
-        Status::with_details(code, message, detail.encode_to_vec().into())
+        with_detail(code, message, &detail)
     }
+}
+
+/// The type URL of an [`ErrorDetail`](proto::ErrorDetail) in an `Any`.
+pub(crate) const ERROR_DETAIL_TYPE: &str = "type.googleapis.com/commerce.v1.ErrorDetail";
+
+fn with_detail(code: Code, message: String, detail: &proto::ErrorDetail) -> Status {
+    let rich = tonic_types::Status {
+        code: code as i32,
+        message: message.clone(),
+        details: vec![prost_types::Any {
+            type_url: ERROR_DETAIL_TYPE.into(),
+            value: detail.encode_to_vec(),
+        }],
+    };
+    Status::with_details(code, message, rich.encode_to_vec().into())
+}
+
+/// The [`ErrorDetail`](proto::ErrorDetail) a failed call carries, if any.
+pub fn error_detail(status: &Status) -> Option<proto::ErrorDetail> {
+    let rich = tonic_types::Status::decode(status.details()).ok()?;
+    rich.details
+        .iter()
+        .find(|any| any.type_url == ERROR_DETAIL_TYPE)
+        .and_then(|any| proto::ErrorDetail::decode(any.value.as_slice()).ok())
 }
 
 pub(crate) fn from_shapes(error: shapes::Error) -> Status {

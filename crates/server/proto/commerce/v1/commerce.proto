@@ -335,9 +335,11 @@ message OpResult {
 
 message Done {}
 
-// Sent in a failed call's status details, as google.rpc.Status would carry
-// it: which operation of a request failed, and why in a machine-readable
-// form.
+// Sent in a failed call's status details: the details are a
+// google.rpc.Status whose `details` hold this message in an Any, with type
+// URL type.googleapis.com/commerce.v1.ErrorDetail — what every gRPC
+// library reads (Go's status.Details(), for one). Which operation of a
+// request failed, and why in a machine-readable form.
 message ErrorDetail {
   // The failed operation's index in the request, when one failed.
   optional uint32 op_index = 1;

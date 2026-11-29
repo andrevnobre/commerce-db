@@ -20,6 +20,8 @@
 mod convert;
 mod failure;
 
+pub use failure::error_detail;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
