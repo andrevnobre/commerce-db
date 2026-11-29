@@ -398,7 +398,10 @@ pub struct Ack {
 /// An opaque point in a tenant's history. Clients keep it as bytes
 /// ([`Version::to_bytes`]) and hand it back unchanged; what it holds may
 /// change without breaking them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Versions are ordered: a later write of the same tenant has a greater
+/// version. The order means nothing across tenants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version(pub(crate) SeqNo);
 
 impl Version {
@@ -414,4 +417,35 @@ impl Version {
             .map_err(|_| crate::Error::Invalid("not a version".into()))?;
         Ok(Version(SeqNo::new(token.seq)))
     }
+}
+
+/// A part of a tenant's data that an answer can depend on and a write can
+/// change, named by external ids.
+///
+/// A shape's answer lists the tags it read; a write lists the tags it
+/// changed ([`Catalog::apply_tracked`](crate::Catalog::apply_tracked)). An
+/// answer is out of date exactly when a later write changed one of its
+/// tags. The tags are coarser than records where nothing reads the finer
+/// grain, and finer where it pays: a card does not show a description, so
+/// changing one leaves listings alone.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tag {
+    /// Whatever a product page shows of the product: everything in its
+    /// header and variants, its prices, stock and availability, the
+    /// categories it is in, and whether it exists. Every change to a card
+    /// is also a change to the page.
+    Product(String),
+    /// What a product's card shows, and whether a storefront shows it at
+    /// all: whether it exists, its status and title, which variants it has,
+    /// and their prices, stock and availability.
+    ProductCard(String),
+    /// Which products a product's related block shows, and in what order.
+    Related(String),
+    /// A category as a breadcrumb shows it: whether it exists, its name,
+    /// slug and place in the tree. Not its rank among its siblings.
+    Category(String),
+    /// Which products are directly in a category, and their ranks.
+    CategoryMembers(String),
+    /// An attribute's definition and the names of its enum values.
+    Attribute(String),
 }

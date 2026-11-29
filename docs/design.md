@@ -1528,8 +1528,9 @@ runs under the tenant's lock, is left to #12; see the open questions.
 
 The first three shapes of [§7](#closed-at-request-time-open-at-deploy-time)
 — `get_product`, `list_category_page`, `related_block` — are written by hand
-in the `shapes` crate, before any DSL, so that materialization (#11) and the
-closure (#12) are built against something concrete and the DSL later has a
+in the `shapes` crate, before any DSL, so that materialization
+([below](#materialized-answers)) and the closure (#12) are built against
+something concrete and the DSL later has a
 known target. Seven decisions shape them:
 
 1. **A crate above the catalog's public API.** `shapes` depends on
@@ -1567,6 +1568,93 @@ known target. Seven decisions shape them:
    `NotYetVisible` if its snapshot does not see it. A fresh snapshot on a
    single node always does; materialized answers and replicas may lag, and
    the contract does not change when they arrive.
+
+### Materialized answers
+
+Each shape keeps its answers materialized and declares which writes affect
+them (#11). The `shapes` crate's `Engine` computes an answer on its first
+read, keeps it in memory, and drops it when a write changes something it
+was made from. Eight decisions:
+
+1. **An answer's dependencies are tags the shape declares while computing
+   it.** A static function of the parameters cannot say which products are
+   on page 3 of a listing; tracking the keys read is automatic but too
+   coarse per field (a listing reads each product's whole family, so a new
+   description would drop it) and follows the path rather than the result.
+   Tags declared during evaluation are the hand-written dependency functions
+   of [§7](#closed-at-request-time-open-at-deploy-time), evaluated alongside
+   the shape, at a grain chosen by the code that knows what the answer
+   shows. They are also what the invalidation stream of §7 would hand a
+   provider's CDN, like surrogate keys, except computed by the engine. The
+   risk is a forgotten tag, which leaves an answer stale silently, so an
+   **oracle test** reads every answer after every random request and
+   compares it with a fresh computation. Mutation checks confirmed it
+   catches a dropped tag on either side (7 of 8; the eighth is equivalent:
+   a variant with no price, stock or availability key does not change a
+   card).
+2. **A write's tags come from the keys its batch changes,** not from its
+   operations. The `Tx` overlay already holds every key put or deleted, and
+   the catalog knows the layout, so one translation covers every operation,
+   present and future, including what an operation removes on the side (the
+   memberships and related entries of a deleted product). A key says which
+   record changed, not which field, so where one record holds fields that
+   different answers show — a product header holds the title a card shows
+   and the description only a page shows; a category record holds its name
+   and its rank — the value before the write is compared with the value
+   after. A key rewritten with the same value changes nothing, so an upsert
+   that changes nothing drops nothing. `Catalog::apply_tracked` returns the
+   tags with the acknowledgement; the translation runs under the tenant
+   lock, against the snapshot the write read.
+3. **Tags are named by external ids, at the grain answers show.**
+   `Product(p)` is whatever a page shows of the product; `ProductCard(p)` is
+   what a card shows and whether the product is shown at all; every card
+   change is also a page change. `Related(p)` is the related list,
+   `Category(c)` is what a breadcrumb shows (not the rank among siblings),
+   `CategoryMembers(c)` is membership and ranks, and `Attribute(a)` covers
+   enum value names, since attribute values are stored as ids. A listing
+   depends on the cards of every member it walked past, not only of those
+   it shows: hiding one shifts the pages after it. The category tree and
+   children have no tag, because no shape reads them yet. External ids are
+   what the shapes know, and what a CDN would be told; a not-found answer
+   depends on the tag of the id it looked for, and the creation of that id
+   changes it.
+4. **Answers live in memory, never in storage.** They are derived; after a
+   restart they are recomputed on demand. Persisting them would multiply
+   every write by the answers it touches.
+5. **Each tenant has its own budget, with least-recently-read eviction
+   inside it.** A tenant with millions of products cannot push out a small
+   tenant's working set ([§9](#noisy-neighbor-is-a-cache-problem-here)).
+   The budget counts answers, not bytes, for now: a page and a card differ
+   in size, but a count is enough to keep the bound and the fairness. A
+   global cap over all tenants is not there yet.
+6. **Lazy, with coalescing.** An answer is computed on its first read, not
+   for every possible parameter. Reads of the same answer that arrive while
+   it is being computed wait for it instead of computing it again, so a
+   write that drops the busiest page does not set off a recomputation per
+   reader ([§15](#15-behaviour-under-load)). A waiter that finds nothing
+   after the wait, because the computation failed or its answer was not
+   kept, computes its own.
+7. **An answer computed before a change it missed is never stored.** A read
+   at version 100 can finish after a write at 101 changed one of its tags
+   and was invalidated while there was nothing to drop; storing it then
+   would keep it stale until the next write to that tag. Each tag remembers
+   the version of its last change, and an answer older than that for any of
+   its tags is returned to its reader but not kept. The memory is bounded:
+   past 16,384 tags the older half is forgotten and becomes a floor, below
+   which no answer is kept.
+8. **A kept answer reports the version it was computed at.** A read that
+   must see a later version computes a fresh answer, which replaces the
+   kept one. A kept answer is in fact correct up to the latest write whose
+   invalidation has run, but reporting that needs invalidations to run in
+   write order, which is #12's question.
+
+What is left to #12: `Engine::apply` invalidates after the batch is durable
+and before it returns, so a read that starts after the acknowledgement does
+not see a dropped answer, but it does so outside the tenant lock, so two
+writes' invalidations may run out of order. Running them under the lock,
+recomputing hot answers eagerly instead of dropping them, and what happens
+when the process fails between the write and its invalidation are the
+closure's to decide.
 
 ## 15. Behaviour under load
 
@@ -1768,9 +1856,14 @@ search quality against a dedicated search engine.
   updated from provider callbacks without reintroducing the reconciliation jobs
   this project exists to remove ([§4](#4-scope-and-non-goals))
 - Whether the invalidation closure runs under the tenant's write lock, so
-  that closures apply in write order, and what happens when it fails after
+  that closures apply in write order and a kept answer can report the
+  latest version it is correct at, and what happens when it fails after
   the write is durable: a retry would find the stored outcome and replay it
-  without the closure ever having run ([§14](#the-write-path))
+  without the closure ever having run ([§14](#the-write-path),
+  [§14](#materialized-answers))
+- Whether the answer budget should count bytes rather than answers, and
+  whether a cap over all tenants is needed on top of the per-tenant ones
+  ([§14](#materialized-answers))
 - Whether a version should hide the global sequence number it carries,
   which tells a client how fast the whole node is written
   ([§14](#the-write-path))

@@ -13,8 +13,12 @@
 //!    [`GC_PER_WRITE`] expired keys.
 //!
 //! Only successes are kept: a failed request changed nothing, so running it
-//! again cannot apply anything twice. The invalidation closure (#12) comes
-//! after the batch; whether it runs under the lock is for #12 to decide.
+//! again cannot apply anything twice. [`Catalog::apply_tracked`] also says
+//! what the request changed, as [`Tag`]s, read from the batch before it is
+//! applied ([`crate::tags`]). The invalidation closure (#12) comes after the
+//! batch; whether it runs under the lock is for #12 to decide.
+
+use std::collections::BTreeSet;
 
 use keys::TenantId;
 use sha2::{Digest, Sha256};
@@ -23,9 +27,9 @@ use storage::{Snapshot, Storage};
 use crate::catalog::{Tx, check_name};
 use crate::model::{
     Ack, AttributeKind, AttributeValue, Attributes, IDEMPOTENCY_WINDOW, Link, OpResult, Request,
-    Status, Unlink, Version, WriteOp,
+    Status, Tag, Unlink, Version, WriteOp,
 };
-use crate::{Catalog, Error, Result, attributes, categories, layout, products, stored};
+use crate::{Catalog, Error, Result, attributes, categories, layout, products, stored, tags};
 
 /// Most expired idempotency keys one request removes. A request adds one
 /// key, so collection keeps up and catches up after a burst.
@@ -43,6 +47,14 @@ impl<S: Storage> Catalog<S> {
     ///
     /// An operation's failure is returned as [`Error::Op`] with its index.
     pub fn apply(&self, tenant: TenantId, request: &Request) -> Result<Ack> {
+        self.apply_tracked(tenant, request)
+            .map(|applied| applied.ack)
+    }
+
+    /// [`Catalog::apply`], also returning the [`Tag`]s of what the request
+    /// changed: what a materialized answer must be dropped for. A replay
+    /// changes nothing.
+    pub fn apply_tracked(&self, tenant: TenantId, request: &Request) -> Result<Applied> {
         check_name("idempotency key", &request.idempotency_key)?;
         if request.ops.is_empty() {
             return Err(Error::Invalid(
@@ -54,7 +66,7 @@ impl<S: Storage> Catalog<S> {
         let window = IDEMPOTENCY_WINDOW.as_secs();
         let id = request.idempotency_key.as_str();
 
-        let ((results, replayed), seq) = self.write_versioned(tenant, |tx| {
+        let ((results, changed, replayed), seq) = self.write_versioned(tenant, |tx| {
             let tenant = tx.view.tenant();
             let key = layout::idempotency(tenant, id);
             if let Some(record) = tx.view.get::<stored::IdempotencyRecord>(&key)? {
@@ -67,7 +79,7 @@ impl<S: Storage> Catalog<S> {
                         .iter()
                         .map(op_result)
                         .collect::<Result<_>>()?;
-                    return Ok((results, true));
+                    return Ok((results, BTreeSet::new(), true));
                 }
                 // Expired: the request applies again, and its new outcome
                 // replaces this one.
@@ -83,6 +95,7 @@ impl<S: Storage> Catalog<S> {
                 results.push(result);
             }
 
+            let changed = tags::changed(&tx.view)?;
             if let Some(oldest_valid) = now.checked_sub(window) {
                 collect_expired(tx, oldest_valid + 1)?;
             }
@@ -98,15 +111,29 @@ impl<S: Storage> Catalog<S> {
                 },
             )?;
             tx.put_empty(layout::idempotency_by_time(tenant, now, id))?;
-            Ok((results, false))
+            Ok((results, changed, false))
         })?;
 
-        Ok(Ack {
-            results,
-            version: Version(seq),
-            replayed,
+        Ok(Applied {
+            ack: Ack {
+                results,
+                version: Version(seq),
+                replayed,
+            },
+            changed,
         })
     }
+}
+
+/// An applied request and what it changed. Made by
+/// [`Catalog::apply_tracked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    /// What the client is told.
+    pub ack: Ack,
+    /// The tags of everything the request changed, as of
+    /// [`Ack::version`]. Empty for a replay.
+    pub changed: BTreeSet<Tag>,
 }
 
 fn apply_op<Sn: Snapshot>(tx: &mut Tx<'_, Sn>, op: &WriteOp) -> Result<OpResult> {

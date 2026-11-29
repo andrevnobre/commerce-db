@@ -1,10 +1,10 @@
 //! `get_product`: a product page.
 
-use catalog::Reader;
+use catalog::{Reader, Tag};
 use storage::Snapshot;
 
 use crate::view::{self, ProductView};
-use crate::{Result, Shape};
+use crate::{Deps, Result, Shape};
 
 /// A product page: the product, its variants with merged attributes and
 /// what can be bought, and a breadcrumb per category.
@@ -19,10 +19,15 @@ impl Shape for GetProduct {
     type Params = String;
     type Output = Option<ProductView>;
 
-    fn evaluate<Sn: Snapshot>(reader: &Reader<Sn>, product: &String) -> Result<Self::Output> {
+    fn evaluate<Sn: Snapshot>(
+        reader: &Reader<Sn>,
+        product: &String,
+        deps: &mut Deps,
+    ) -> Result<Self::Output> {
+        deps.add(Tag::Product(product.clone()));
         match reader.product(product)? {
             Some(product) if view::visible(&product) => {
-                Ok(Some(view::product_view(reader, product)?))
+                Ok(Some(view::product_view(reader, product, deps)?))
             }
             _ => Ok(None),
         }
