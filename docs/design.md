@@ -1702,6 +1702,65 @@ so that no read after the acknowledgement sees an old value
    how many times a tenant was cleared — what #14 needs to measure the
    closure.
 
+### The wire protocol
+
+The engine is served over gRPC (#13) by the `server` crate, with the
+contract in `crates/server/proto/commerce/v1/commerce.proto`. Eight
+decisions:
+
+1. **One typed method per built-in shape.** `GetProduct`,
+   `ListCategoryPage` and `RelatedBlock`, each with its own request and
+   response, rather than one generic `Answer(shape, params)`. The callers
+   integrate from generated code ([§7](#wire-protocol)), and a method per
+   shape is what makes that code typed; tracing and metrics per method work
+   unchanged. Shapes registered through the DSL cannot each have a method;
+   they will need a generic call beside these, decided with the DSL.
+2. **Services follow the callers of [§7](#how-applications-connect).**
+   `Storefront` reads, `Writes` applies requests, `Invalidations` streams
+   changes, `Admin` creates tenants. When credentials arrive, a role maps
+   to services: a storefront backend gets `Storefront` and nothing else.
+3. **Every request names its tenant, by name, in a field.** A field is in
+   the contract and in the generated code; a header is easy to forget and
+   invisible in the types. The server resolves the name once and caches
+   the id: tenants are never renamed or deleted.
+4. **The wire has its own types.** Answers are the shapes' projections,
+   writes are the `WriteOp`s of [§14](#the-write-path), and both are
+   converted explicitly to and from the engine's types, which stay free to
+   change. Versions travel as opaque bytes. Enums start with an
+   `UNSPECIFIED` zero, which is refused, so a client that forgets a field
+   gets an error rather than a default status. The package carries the
+   version, `commerce.v1`; an incompatible change is `commerce.v2`, served
+   beside it for a while.
+5. **Status codes say what to do next.** `UNAVAILABLE` (storage failure, a
+   version not yet visible) is worth retrying — a write with the same
+   idempotency key, so it applies at most once. `INVALID_ARGUMENT`,
+   `NOT_FOUND`, `ALREADY_EXISTS` (including a reused idempotency key) and
+   `FAILED_PRECONDITION` (insufficient stock) fail the same way again.
+   Which operation of a request failed, and the stock an oversell found,
+   travel in the status details as an `ErrorDetail` message.
+6. **The invalidation stream is in the contract, not served.**
+   `Subscribe(tenant, after)` streams, per write, its version and the tags
+   it changed — the tags of [§14](#materialized-answers), which is what a
+   CDN's surrogate keys need — or a `reset` when the stream cannot say
+   what changed and the subscriber must drop everything. Until it is
+   served it answers `UNIMPLEMENTED`. Resuming `after` a version needs
+   recent closures kept, which is the part to design when it is served.
+7. **Compiled at build time with protox, generated code not committed.**
+   protox is a protobuf compiler in Rust, so building needs no `protoc` on
+   the machine or in CI; the `.proto` is the source of truth, and the
+   generated code cannot drift from it.
+8. **The synchronous engine runs on tokio's blocking pool.** A write waits
+   for its sync, milliseconds on a durable log
+   ([§17](#the-write-to-visible-probe)); on tokio's own threads that would
+   stall every connection they serve. Each call moves to the blocking
+   pool, at a few microseconds' cost.
+
+What this version leaves out: credentials (the transport is open,
+[§7](#applications-authenticate-as-services)); deadlines, since work on
+the blocking pool cannot be cancelled halfway; bulk import, a client
+stream of its own ([§7](#bulk-import-is-a-separate-path)); and the
+inspection API.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -1972,6 +2031,14 @@ share a sync, is what that number asks for.
 - Whether the answer budget should count bytes rather than answers, and
   whether a cap over all tenants is needed on top of the per-tenant ones
   ([§14](#materialized-answers))
+- How the invalidation stream resumes after a version: how many recent
+  closures are kept, and when a subscriber gets a reset instead
+  ([§14](#the-wire-protocol))
+- Whether calls honour deadlines, which needs the engine's work to be
+  cancellable or bounded ([§14](#the-wire-protocol))
+- How shapes registered through the DSL are called: a generic method
+  beside the typed ones, and how its parameters are typed on the wire
+  ([§14](#the-wire-protocol))
 - Whether a version should hide the global sequence number it carries,
   which tells a client how fast the whole node is written
   ([§14](#the-write-path))

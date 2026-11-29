@@ -1,0 +1,393 @@
+//! The server end to end: generated clients against a server on a free
+//! port.
+
+use std::collections::HashMap;
+
+use prost::Message;
+use server::proto::admin_client::AdminClient;
+use server::proto::invalidations_client::InvalidationsClient;
+use server::proto::storefront_client::StorefrontClient;
+use server::proto::writes_client::WritesClient;
+use server::proto::{self, write_op::Op};
+use server::{Service, bind};
+use storage::MemoryStorage;
+use tonic::Code;
+use tonic::transport::Channel;
+
+struct Clients {
+    storefront: StorefrontClient<Channel>,
+    writes: WritesClient<Channel>,
+    admin: AdminClient<Channel>,
+    invalidations: InvalidationsClient<Channel>,
+}
+
+/// A server on a free port, and clients connected to it.
+async fn start() -> Clients {
+    let (listener, addr) = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+    tokio::spawn(Service::on(MemoryStorage::new()).serve(listener));
+    let channel = Channel::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    Clients {
+        storefront: StorefrontClient::new(channel.clone()),
+        writes: WritesClient::new(channel.clone()),
+        admin: AdminClient::new(channel.clone()),
+        invalidations: InvalidationsClient::new(channel),
+    }
+}
+
+fn op(op: Op) -> proto::WriteOp {
+    proto::WriteOp { op: Some(op) }
+}
+
+fn brl(amount_minor: u64) -> proto::Price {
+    proto::Price {
+        amount_minor,
+        currency: "BRL".into(),
+    }
+}
+
+fn apply(key: &str, ops: Vec<Op>) -> proto::ApplyRequest {
+    proto::ApplyRequest {
+        tenant: "acme".into(),
+        idempotency_key: key.into(),
+        ops: ops.into_iter().map(op).collect(),
+    }
+}
+
+fn product(id: &str, amount: u64) -> Op {
+    Op::UpsertProduct(proto::ProductInput {
+        external_id: id.into(),
+        status: proto::Status::Active as i32,
+        title: format!("T-shirt {id}"),
+        description: "Cotton".into(),
+        attributes: HashMap::from([(
+            "size".into(),
+            proto::AttributeValue {
+                value: Some(proto::attribute_value::Value::Enum("M".into())),
+            },
+        )]),
+        variants: vec![proto::VariantInput {
+            external_id: format!("{id}-M"),
+            attributes: HashMap::new(),
+            price: Some(brl(amount)),
+        }],
+    })
+}
+
+fn in_category(product: &str, category: &str) -> Op {
+    Op::Link(proto::Link {
+        edge: Some(proto::link::Edge::InCategory(proto::InCategory {
+            product: product.into(),
+            category: category.into(),
+            rank: 0,
+        })),
+    })
+}
+
+/// Tenant acme with size M, roupas > camisetas, p1 and p2 in camisetas with
+/// stock 5, and p1 showing p2.
+async fn storefront() -> (Clients, Vec<u8>) {
+    let mut clients = start().await;
+    clients
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "acme".into(),
+        })
+        .await
+        .unwrap();
+    let category = |id: &str, parent: Option<&str>| {
+        Op::PutCategory(proto::CategoryInput {
+            external_id: id.into(),
+            name: id.to_uppercase(),
+            slug: id.into(),
+            parent: parent.map(Into::into),
+            rank: 0,
+        })
+    };
+    let ack = clients
+        .writes
+        .apply(apply(
+            "setup",
+            vec![
+                Op::DefineAttribute(proto::DefineAttribute {
+                    name: "size".into(),
+                    kind: proto::AttributeKind::Enum as i32,
+                    scale: 0,
+                }),
+                Op::AddEnumValue(proto::AddEnumValue {
+                    attribute: "size".into(),
+                    value: "M".into(),
+                }),
+                category("roupas", None),
+                category("camisetas", Some("roupas")),
+                product("p1", 1990),
+                product("p2", 2990),
+                in_category("p1", "camisetas"),
+                in_category("p2", "camisetas"),
+                Op::AdjustStock(proto::AdjustStock {
+                    sku: "p1-M".into(),
+                    delta: 5,
+                    allow_negative: false,
+                }),
+                Op::AdjustStock(proto::AdjustStock {
+                    sku: "p2-M".into(),
+                    delta: 5,
+                    allow_negative: false,
+                }),
+                Op::Link(proto::Link {
+                    edge: Some(proto::link::Edge::RelatedTo(proto::RelatedTo {
+                        product: "p1".into(),
+                        shown: "p2".into(),
+                        position: 0,
+                    })),
+                }),
+            ],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(ack.results.len(), 11);
+    (clients, ack.version)
+}
+
+fn get(product: &str, at_least: Vec<u8>) -> proto::GetProductRequest {
+    proto::GetProductRequest {
+        tenant: "acme".into(),
+        product: product.into(),
+        at_least,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_shape_answers_over_the_wire() {
+    let (mut clients, version) = storefront().await;
+
+    let page = clients
+        .storefront
+        .get_product(get("p1", version.clone()))
+        .await
+        .unwrap()
+        .into_inner();
+    let view = page.product.unwrap();
+    assert_eq!(view.title, "T-shirt p1");
+    assert_eq!(view.price_from.unwrap().amount_minor, 1990);
+    assert!(view.purchasable);
+    assert_eq!(view.variants[0].stock, 5);
+    let crumbs: Vec<&str> = view.breadcrumbs[0]
+        .categories
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(crumbs, ["roupas", "camisetas"]);
+    assert_eq!(
+        view.variants[0].attributes["size"].value,
+        Some(proto::attribute_value::Value::Enum("M".into()))
+    );
+    assert!(!page.version.is_empty());
+
+    let listing = clients
+        .storefront
+        .list_category_page(proto::ListCategoryPageRequest {
+            tenant: "acme".into(),
+            category: "camisetas".into(),
+            page: 0,
+            size: 10,
+            at_least: version.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .page
+        .unwrap();
+    let ids: Vec<&str> = listing.products.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["p1", "p2"]);
+    assert!(!listing.has_next);
+
+    let related = clients
+        .storefront
+        .related_block(proto::RelatedBlockRequest {
+            tenant: "acme".into(),
+            product: "p1".into(),
+            limit: 5,
+            at_least: version,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .related
+        .unwrap();
+    assert_eq!(related.products[0].id, "p2");
+
+    let missing = clients
+        .storefront
+        .get_product(get("nope", Vec::new()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(missing.product.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_with_the_acks_version_sees_the_write() {
+    let (mut clients, version) = storefront().await;
+    // Kept before the write.
+    clients
+        .storefront
+        .get_product(get("p1", version))
+        .await
+        .unwrap();
+    let ack = clients
+        .writes
+        .apply(apply(
+            "price",
+            vec![Op::SetPrice(proto::SetPrice {
+                sku: "p1-M".into(),
+                price: Some(brl(990)),
+            })],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    let view = clients
+        .storefront
+        .get_product(get("p1", ack.version))
+        .await
+        .unwrap()
+        .into_inner()
+        .product
+        .unwrap();
+    assert_eq!(view.price_from.unwrap().amount_minor, 990);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_is_replayed_and_a_reused_key_is_refused() {
+    let (mut clients, _) = storefront().await;
+    let sell = |delta| {
+        apply(
+            "order-1",
+            vec![Op::AdjustStock(proto::AdjustStock {
+                sku: "p1-M".into(),
+                delta,
+                allow_negative: false,
+            })],
+        )
+    };
+    let first = clients.writes.apply(sell(-1)).await.unwrap().into_inner();
+    let retry = clients.writes.apply(sell(-1)).await.unwrap().into_inner();
+    assert!(!first.replayed && retry.replayed);
+    assert_eq!(first.results, retry.results);
+    assert_eq!(
+        retry.results[0].result,
+        Some(proto::op_result::Result::Stock(4))
+    );
+    let reused = clients.writes.apply(sell(-2)).await.unwrap_err();
+    assert_eq!(reused.code(), Code::AlreadyExists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_operation_is_named_in_the_status_details() {
+    let (mut clients, _) = storefront().await;
+    let status = clients
+        .writes
+        .apply(apply(
+            "oversell",
+            vec![
+                Op::SetAvailability(proto::SetAvailability {
+                    sku: "p2-M".into(),
+                    available: true,
+                }),
+                Op::AdjustStock(proto::AdjustStock {
+                    sku: "p1-M".into(),
+                    delta: -9,
+                    allow_negative: false,
+                }),
+            ],
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::FailedPrecondition);
+    let detail = proto::ErrorDetail::decode(status.details()).unwrap();
+    assert_eq!(detail.op_index, Some(1));
+    assert_eq!(
+        detail.reason,
+        Some(proto::error_detail::Reason::InsufficientStock(
+            proto::InsufficientStock {
+                sku: "p1-M".into(),
+                stock: 5,
+            }
+        ))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_requests_get_the_codes_that_say_not_to_retry() {
+    let (mut clients, _) = storefront().await;
+    let unknown = clients
+        .storefront
+        .get_product(proto::GetProductRequest {
+            tenant: "nobody".into(),
+            product: "p1".into(),
+            at_least: Vec::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Code::NotFound);
+
+    let size = clients
+        .storefront
+        .list_category_page(proto::ListCategoryPageRequest {
+            tenant: "acme".into(),
+            category: "camisetas".into(),
+            page: 0,
+            size: 0,
+            at_least: Vec::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(size.code(), Code::InvalidArgument);
+
+    let empty_op = clients
+        .writes
+        .apply(proto::ApplyRequest {
+            tenant: "acme".into(),
+            idempotency_key: "k".into(),
+            ops: vec![proto::WriteOp { op: None }],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(empty_op.code(), Code::InvalidArgument);
+    assert!(empty_op.message().starts_with("operation 0"));
+
+    let version = clients
+        .storefront
+        .get_product(get("p1", vec![0xFF]))
+        .await
+        .unwrap_err();
+    assert_eq!(version.code(), Code::InvalidArgument);
+
+    let taken = clients
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "acme".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(taken.code(), Code::AlreadyExists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_invalidation_stream_is_defined_but_not_served() {
+    let (mut clients, _) = storefront().await;
+    let status = clients
+        .invalidations
+        .subscribe(proto::SubscribeRequest {
+            tenant: "acme".into(),
+            after: Vec::new(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::Unimplemented);
+}
