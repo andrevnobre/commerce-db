@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc dbc46b8cb2a92db4f64bb18f51e665a63b51aeeca4dd1021dcae67ce37fee5b1 # shrinks to (schema, a, _) = ([Bytes], (System, [Bytes([])]), (System, []))
+cc 0ce830eec4c876e545610b9a983515fbb17ed71bcaa4166e15a146ab0a2de642 # shrinks to (_, a, b) = ([Bytes], (Tenant(TenantId(3)), [Bytes([])]), (Tenant(TenantId(3)), []))
+cc a484dcfd2c133d2debeb9e85eaba598305fae0736e93f4d3cd0f0afe1905fe14 # shrinks to (_, a, b) = ([Bytes], (Tenant(TenantId(2)), [Bytes([])]), (Tenant(TenantId(2)), []))
