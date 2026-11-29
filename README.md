@@ -5,10 +5,12 @@ stock or availability is visible on every read surface — product page,
 category listings, facets, search — within milliseconds, with no sync
 pipeline to operate.
 
-> **Status:** early. The design is written, and the storage layer is done
-> (milestone M0): a write-ahead log with crash recovery, log rewriting, and
-> order-preserving keys, tested against crashes at every byte of the log.
-> Next is the commerce core (M1). Nothing here is usable yet.
+> **Status:** early. The storage layer (milestone M0) and the commerce core
+> (M1) are done: products, categories and edges on a crash-tested log;
+> three built-in read shapes kept materialized and invalidated before each
+> write is acknowledged; typed, idempotent writes; a write-to-visible
+> probe; and a gRPC server. Next are facets and search (M2). Not for
+> production use.
 
 ## The problem
 
@@ -67,6 +69,20 @@ Requires [rustup](https://rustup.rs); the toolchain version is pinned in
 ```sh
 cargo build
 cargo test
+```
+
+To serve the engine over gRPC (the contract is
+[`commerce.proto`](crates/server/proto/commerce/v1/commerce.proto)), in
+memory or from a directory:
+
+```sh
+cargo run --release -p server -- --listen 127.0.0.1:50051 [--dir PATH]
+```
+
+To measure write-to-visible latency ([§17](docs/design.md#the-write-to-visible-probe)):
+
+```sh
+cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 ```
 
 ## Contributing
