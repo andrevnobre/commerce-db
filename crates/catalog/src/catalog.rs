@@ -1,11 +1,14 @@
 //! The catalog handle, its write locks, and id allocation.
 
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use keys::{Space, TenantId};
 use prost::Message;
-use storage::{Bytes, Direction, KeyRange, Snapshot, Storage, WriteBatch};
+use storage::{Bytes, Direction, KeyRange, SeqNo, Snapshot, Storage, WriteBatch};
 
 use crate::model::MAX_NAME_LEN;
 use crate::record::RecordType;
@@ -22,10 +25,27 @@ use crate::{Error, Result, layout, stored};
 /// cached id counters live here.
 pub struct Catalog<S> {
     storage: S,
+    clock: Box<dyn Clock>,
     /// The system space's write lock and counters.
     system: Mutex<Counters>,
     /// Each tenant's write lock and counters, created on first write.
     tenants: Mutex<HashMap<TenantId, Arc<Mutex<Counters>>>>,
+}
+
+/// Where the catalog gets the time: only to expire idempotency keys.
+pub trait Clock: Send + Sync {
+    /// The current time.
+    fn now(&self) -> SystemTime;
+}
+
+/// The operating system's clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
 }
 
 /// The next id of each record type in one space, as far as known. Missing
@@ -34,13 +54,29 @@ pub struct Catalog<S> {
 pub(crate) struct Counters(HashMap<RecordType, u64>);
 
 impl<S: Storage> Catalog<S> {
-    /// A catalog over `storage`.
+    /// A catalog over `storage`, on the system clock.
     pub fn new(storage: S) -> Catalog<S> {
+        Catalog::with_clock(storage, SystemClock)
+    }
+
+    /// A catalog over `storage` that tells time by `clock`: tests use it to
+    /// expire idempotency keys without waiting.
+    pub fn with_clock(storage: S, clock: impl Clock + 'static) -> Catalog<S> {
         Catalog {
             storage,
+            clock: Box::new(clock),
             system: Mutex::new(Counters::default()),
             tenants: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Now, in whole seconds since the Unix epoch; 0 for a clock set before
+    /// it.
+    pub(crate) fn now(&self) -> u64 {
+        self.clock
+            .now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs())
     }
 
     /// The storage underneath.
@@ -87,6 +123,7 @@ impl<S: Storage> Catalog<S> {
         Ok(View {
             space: space.into(),
             snapshot: self.storage.snapshot()?,
+            pending: BTreeMap::new(),
         })
     }
 
@@ -97,6 +134,16 @@ impl<S: Storage> Catalog<S> {
         space: impl Into<Space>,
         op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
     ) -> Result<T> {
+        self.write_versioned(space, op).map(|(result, _)| result)
+    }
+
+    /// [`Catalog::write`], also returning the sequence number at which the
+    /// write is visible: its batch's, or the latest one if it wrote nothing.
+    pub(crate) fn write_versioned<T>(
+        &self,
+        space: impl Into<Space>,
+        op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
+    ) -> Result<(T, SeqNo)> {
         let space = space.into();
         let lock = match space {
             Space::System => None,
@@ -112,26 +159,31 @@ impl<S: Storage> Catalog<S> {
             view: View {
                 space,
                 snapshot: self.storage.snapshot()?,
+                pending: BTreeMap::new(),
             },
-            batch: WriteBatch::new(),
             counters: &mut counters,
             allocated: HashMap::new(),
         };
         let result = op(&mut tx)?;
         let Tx {
-            mut batch,
-            allocated,
-            ..
+            view, allocated, ..
         } = tx;
+        let mut batch = WriteBatch::new();
+        for (key, value) in view.pending {
+            match value {
+                Some(value) => batch.put(key, value)?,
+                None => batch.delete(key)?,
+            };
+        }
         for (&record, &next) in &allocated {
             batch.put(
                 layout::id_counter(space, record),
                 stored::Counter { next }.encode_to_vec(),
             )?;
         }
-        self.storage.write(batch)?;
+        let seq = self.storage.write(batch)?;
         counters.0.extend(allocated);
-        Ok(result)
+        Ok((result, seq))
     }
 }
 
@@ -141,10 +193,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One consistent snapshot of one space.
+/// One consistent snapshot of one space, seen through the writes of the
+/// write in progress, if any.
+///
+/// A read-only view has no pending writes. In a [`Tx`], every read sees the
+/// state as the write has changed it so far, so an operation can read what
+/// an earlier one in the same request created.
 pub(crate) struct View<Sn> {
     space: Space,
     snapshot: Sn,
+    /// Writes not yet applied: a value to put, or `None` to delete.
+    pending: BTreeMap<Vec<u8>, Option<Bytes>>,
 }
 
 impl<Sn: Snapshot> View<Sn> {
@@ -157,32 +216,71 @@ impl<Sn: Snapshot> View<Sn> {
         }
     }
 
+    fn raw(&self, key: &[u8]) -> Result<Option<Bytes>> {
+        match self.pending.get(key) {
+            Some(pending) => Ok(pending.clone()),
+            None => Ok(self.snapshot.get(key)?),
+        }
+    }
+
     pub(crate) fn get<M: Message + Default>(&self, key: &[u8]) -> Result<Option<M>> {
-        self.snapshot
-            .get(key)?
+        self.raw(key)?
             .map(|value| stored::decode(&value))
             .transpose()
     }
 
     pub(crate) fn exists(&self, key: &[u8]) -> Result<bool> {
-        Ok(self.snapshot.get(key)?.is_some())
+        Ok(self.raw(key)?.is_some())
     }
 
     /// Every pair in `range`, in key order.
     pub(crate) fn scan(&self, range: &KeyRange) -> Result<Vec<(Bytes, Bytes)>> {
-        self.snapshot
-            .scan(range, Direction::Forward)
-            .map(|pair| pair.map_err(Error::from))
-            .collect()
+        self.scan_limit(range, usize::MAX)
     }
 
-    /// At most `limit` pairs in `range`, in key order.
+    /// At most `limit` pairs in `range`, in key order: the snapshot's pairs
+    /// merged with the pending writes, which win over the snapshot for the
+    /// same key and hide it when they delete it.
     pub(crate) fn scan_limit(&self, range: &KeyRange, limit: usize) -> Result<Vec<(Bytes, Bytes)>> {
-        self.snapshot
-            .scan(range, Direction::Forward)
-            .take(limit)
-            .map(|pair| pair.map_err(Error::from))
-            .collect()
+        let mut found = Vec::new();
+        if range.is_empty() {
+            return Ok(found);
+        }
+        let mut stored = self.snapshot.scan(range, Direction::Forward).peekable();
+        let mut pending = self
+            .pending
+            .range::<[u8], _>((as_slice(range.start()), as_slice(range.end())))
+            .peekable();
+        while found.len() < limit {
+            if let Some(Err(_)) = stored.peek() {
+                let error = stored
+                    .next()
+                    .and_then(|pair| pair.err())
+                    .expect("peeked an error");
+                return Err(error.into());
+            }
+            let order = match (stored.peek(), pending.peek()) {
+                (None, None) => break,
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(Ok((stored, _))), Some((pending, _))) => {
+                    stored.as_ref().cmp(pending.as_slice())
+                }
+                (Some(Err(_)), _) => unreachable!("handled above"),
+            };
+            if order != Ordering::Greater {
+                let pair = stored.next().expect("peeked").expect("peeked a pair");
+                if order == Ordering::Less {
+                    found.push(pair);
+                    continue;
+                }
+            }
+            let (key, value) = pending.next().expect("peeked");
+            if let Some(value) = value {
+                found.push((Bytes::copy_from_slice(key), value.clone()));
+            }
+        }
+        Ok(found)
     }
 
     pub(crate) fn is_empty(&self, range: &KeyRange) -> Result<bool> {
@@ -190,13 +288,18 @@ impl<Sn: Snapshot> View<Sn> {
     }
 }
 
-/// A write in progress: what it reads, and the batch it builds.
-///
-/// Reads see the state before the write, never the write's own puts, so an
-/// operation reads everything it needs before it starts writing.
+fn as_slice(bound: &Bound<Bytes>) -> Bound<&[u8]> {
+    match bound {
+        Bound::Included(key) => Bound::Included(key.as_ref()),
+        Bound::Excluded(key) => Bound::Excluded(key.as_ref()),
+        Bound::Unbounded => Bound::Unbounded,
+    }
+}
+
+/// A write in progress: a view that sees its own writes, and the ids it
+/// allocated. Its writes become one batch when the operation succeeds.
 pub(crate) struct Tx<'a, Sn> {
     pub(crate) view: View<Sn>,
-    batch: WriteBatch,
     counters: &'a mut Counters,
     /// The next id of each record type this write allocated from.
     allocated: HashMap<RecordType, u64>,
@@ -204,18 +307,20 @@ pub(crate) struct Tx<'a, Sn> {
 
 impl<Sn: Snapshot> Tx<'_, Sn> {
     pub(crate) fn put(&mut self, key: Vec<u8>, value: &impl Message) -> Result<()> {
-        self.batch.put(key, value.encode_to_vec())?;
+        self.view
+            .pending
+            .insert(key, Some(value.encode_to_vec().into()));
         Ok(())
     }
 
     /// Puts a key whose value is empty: an index entry that is all key.
     pub(crate) fn put_empty(&mut self, key: Vec<u8>) -> Result<()> {
-        self.batch.put(key, Bytes::new())?;
+        self.view.pending.insert(key, Some(Bytes::new()));
         Ok(())
     }
 
     pub(crate) fn delete(&mut self, key: Vec<u8>) -> Result<()> {
-        self.batch.delete(key)?;
+        self.view.pending.insert(key, None);
         Ok(())
     }
 

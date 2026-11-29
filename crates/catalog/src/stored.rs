@@ -103,6 +103,14 @@ pub(crate) struct Stock {
     pub quantity: i64,
 }
 
+/// `(t, Product, p, Variant, v, Availability)`. A variant without this key
+/// is available.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct Availability {
+    #[prost(bool, tag = "1")]
+    pub available: bool,
+}
+
 /// `(t, Product, p, Category, c)` → the product's rank in the category.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct Membership {
@@ -191,6 +199,47 @@ pub(crate) enum Value {
 pub(crate) struct EnumSet {
     #[prost(uint64, repeated, tag = "1")]
     pub values: Vec<u64>,
+}
+
+/// `(t, Idempotency, key)`: what a successful request returned.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct IdempotencyRecord {
+    /// SHA-256 of the request's canonical form.
+    #[prost(bytes = "vec", tag = "1")]
+    pub fingerprint: Vec<u8>,
+    /// Seconds since the Unix epoch.
+    #[prost(uint64, tag = "2")]
+    pub created_at: u64,
+    /// One result per operation, in request order.
+    #[prost(message, repeated, tag = "3")]
+    pub results: Vec<OpResult>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct OpResult {
+    #[prost(oneof = "Outcome", tags = "1, 2, 3, 4, 5")]
+    pub outcome: Option<Outcome>,
+}
+
+#[derive(Clone, PartialEq, prost::Oneof)]
+pub(crate) enum Outcome {
+    #[prost(bool, tag = "1")]
+    Done(bool),
+    #[prost(bool, tag = "2")]
+    Created(bool),
+    #[prost(bool, tag = "3")]
+    Updated(bool),
+    #[prost(sint64, tag = "4")]
+    Stock(i64),
+    #[prost(bool, tag = "5")]
+    Unlinked(bool),
+}
+
+/// A [`Version`](crate::Version) as the bytes a client holds.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct VersionToken {
+    #[prost(uint64, tag = "1")]
+    pub seq: u64,
 }
 
 /// Decodes a stored value, reporting a failure as corruption: what the

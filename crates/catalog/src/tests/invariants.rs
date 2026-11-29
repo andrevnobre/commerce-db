@@ -50,7 +50,8 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
             RecordType::IdCounter
             | RecordType::Product
             | RecordType::Category
-            | RecordType::Attribute => {
+            | RecordType::Attribute
+            | RecordType::Idempotency => {
                 derive(key.clone(), value.clone());
             }
             _ => continue,
@@ -86,6 +87,14 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
                         get(&ProductKey::Variant(v).encode(t, p)).is_some(),
                         "price or stock of missing variant {v} of {p}"
                     ),
+                    ProductKey::Availability(v) => {
+                        assert!(
+                            get(&ProductKey::Variant(v).encode(t, p)).is_some(),
+                            "availability of missing variant {v} of {p}"
+                        );
+                        let availability: stored::Availability = stored::decode(value).unwrap();
+                        assert!(!availability.available, "available is stored as no key");
+                    }
                     ProductKey::Category(c) => {
                         assert!(
                             get(&layout::category(t, c)).is_some(),
@@ -165,6 +174,16 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
                         stored::IdRef { id: v }.encode_to_vec(),
                     );
                 }
+            }
+            RecordType::Idempotency => {
+                let id = reader.str().unwrap();
+                let record: stored::IdempotencyRecord = stored::decode(value).unwrap();
+                assert_eq!(record.fingerprint.len(), 32);
+                assert!(!record.results.is_empty());
+                derive(
+                    layout::idempotency_by_time(t, record.created_at, &id),
+                    Vec::new(),
+                );
             }
             _ => {}
         }

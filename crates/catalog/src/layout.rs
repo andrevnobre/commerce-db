@@ -6,6 +6,8 @@
 //! in `docs/design.md` §14, *The catalog data model*.
 
 use keys::{Key, KeyReader, Space, TenantId};
+use std::ops::Bound;
+
 use storage::KeyRange;
 
 use crate::record::{Part, RecordType};
@@ -49,6 +51,8 @@ pub(crate) enum ProductKey {
     Price(u64),
     /// `(t, Product, p, Variant, v, Stock)`
     Stock(u64),
+    /// `(t, Product, p, Variant, v, Availability)`
+    Availability(u64),
     /// `(t, Product, p, Category, c)`
     Category(u64),
     /// `(t, Product, p, Related, q)`
@@ -69,6 +73,10 @@ impl ProductKey {
                 .u64(Part::Variant.number())
                 .u64(v)
                 .u64(Part::Stock.number()),
+            ProductKey::Availability(v) => key
+                .u64(Part::Variant.number())
+                .u64(v)
+                .u64(Part::Availability.number()),
             ProductKey::Category(c) => key.u64(Part::Category.number()).u64(c),
             ProductKey::Related(q) => key.u64(Part::Related.number()).u64(q),
         }
@@ -95,6 +103,7 @@ impl ProductKey {
                     match part(&mut reader, key)? {
                         Part::Price => ProductKey::Price(v),
                         Part::Stock => ProductKey::Stock(v),
+                        Part::Availability => ProductKey::Availability(v),
                         _ => return Err(corrupt_key("unexpected variant part", key)),
                     }
                 }
@@ -277,6 +286,41 @@ pub(crate) fn attribute_value_by_name(tenant: TenantId, attribute: u64, name: &s
         .u64(attribute)
         .str(name)
         .finish()
+}
+
+// ---- Idempotency ------------------------------------------------------------
+
+pub(crate) fn idempotency(tenant: TenantId, key: &str) -> Vec<u8> {
+    self::key(tenant, RecordType::Idempotency).str(key).finish()
+}
+
+pub(crate) fn idempotency_by_time(tenant: TenantId, created_at: u64, key: &str) -> Vec<u8> {
+    self::key(tenant, RecordType::IdempotencyByTime)
+        .u64(created_at)
+        .str(key)
+        .finish()
+}
+
+/// The time index entries of keys created before `cutoff`, oldest first.
+pub(crate) fn idempotency_created_before(tenant: TenantId, cutoff: u64) -> KeyRange {
+    let all = KeyRange::prefix(key(tenant, RecordType::IdempotencyByTime).finish());
+    KeyRange::new(
+        all.start().clone(),
+        Bound::Excluded(
+            key(tenant, RecordType::IdempotencyByTime)
+                .u64(cutoff)
+                .finish()
+                .into(),
+        ),
+    )
+}
+
+/// The (created at, key) in a key from [`idempotency_created_before`].
+pub(crate) fn decode_idempotency_by_time(tenant: TenantId, key: &[u8]) -> Result<(u64, String)> {
+    let mut reader = reader_after(tenant, RecordType::IdempotencyByTime, key)?;
+    let (created_at, idempotency_key) = (reader.u64()?, reader.str()?);
+    reader.finish()?;
+    Ok((created_at, idempotency_key))
 }
 
 // ---- Reading ----------------------------------------------------------------

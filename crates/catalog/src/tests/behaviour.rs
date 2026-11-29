@@ -167,7 +167,7 @@ fn rewriting_a_product_matches_variants_by_external_id() {
     let (catalog, t) = fixture();
     catalog.put_product(t, &tshirt("p1", &["P", "M"])).unwrap();
     catalog.set_price(t, "p1-M", &brl(3990)).unwrap();
-    catalog.adjust_stock(t, "p1-M", 5).unwrap();
+    catalog.adjust_stock(t, "p1-M", 5, true).unwrap();
     catalog.link_category(t, "p1", "camisetas", 1).unwrap();
 
     // Drop P, keep M without a price, add G.
@@ -230,12 +230,12 @@ fn prices_and_stock_are_per_variant() {
     let (catalog, t) = fixture();
     catalog.put_product(t, &tshirt("p1", &["P", "M"])).unwrap();
     catalog.set_price(t, "p1-P", &brl(1000)).unwrap();
-    assert_eq!(catalog.adjust_stock(t, "p1-P", 10).unwrap(), 10);
-    assert_eq!(catalog.adjust_stock(t, "p1-P", -3).unwrap(), 7);
-    assert_eq!(catalog.adjust_stock(t, "p1-M", -1).unwrap(), -1);
-    assert!(is_invalid(catalog.adjust_stock(t, "p1-M", i64::MIN)));
+    assert_eq!(catalog.adjust_stock(t, "p1-P", 10, true).unwrap(), 10);
+    assert_eq!(catalog.adjust_stock(t, "p1-P", -3, true).unwrap(), 7);
+    assert_eq!(catalog.adjust_stock(t, "p1-M", -1, true).unwrap(), -1);
+    assert!(is_invalid(catalog.adjust_stock(t, "p1-M", i64::MIN, true)));
     assert!(matches!(
-        catalog.adjust_stock(t, "nope", 1),
+        catalog.adjust_stock(t, "nope", 1, true),
         Err(Error::NotFound(_))
     ));
     let product = catalog.product(t, "p1").unwrap().unwrap();
@@ -252,7 +252,7 @@ fn deleting_a_product_removes_every_edge_to_and_from_it() {
     for id in ["p1", "p2", "p3"] {
         catalog.put_product(t, &tshirt(id, &["P", "M"])).unwrap();
     }
-    catalog.adjust_stock(t, "p1-P", 3).unwrap();
+    catalog.adjust_stock(t, "p1-P", 3, true).unwrap();
     catalog.link_category(t, "p1", "camisetas", 1).unwrap();
     catalog.link_category(t, "p1", "masculino", 1).unwrap();
     catalog.link_related(t, "p1", "p2", 1).unwrap();
@@ -547,7 +547,9 @@ fn concurrent_writers_to_one_tenant_get_distinct_ids() {
                     let id = format!("t{thread}-{i}");
                     catalog.put_product(t, &tshirt(&id, &["P", "M"])).unwrap();
                     catalog.link_category(t, &id, "camisetas", i).unwrap();
-                    catalog.adjust_stock(t, &format!("{id}-P"), 1).unwrap();
+                    catalog
+                        .adjust_stock(t, &format!("{id}-P"), 1, true)
+                        .unwrap();
                 }
             })
         })

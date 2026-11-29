@@ -11,8 +11,12 @@
 //! write — to allocate an id, or to find the index entry a change replaces —
 //! and the storage layer has no transactions to protect that.
 //!
-//! Typed write operations with idempotency and the invalidation closure are
-//! built on top of this crate (issues #15 and #12); faceting indexes too.
+//! Writes arrive as requests of typed operations ([`WriteOp`]), applied by
+//! [`Catalog::apply`] atomically and at most once per idempotency key. The
+//! single-operation methods, such as [`Catalog::set_price`], are shortcuts
+//! for tests and for the engine's own use: they are atomic but neither
+//! idempotent nor, once it exists, followed by the invalidation closure
+//! (#12). Faceting indexes are built on top of this crate later.
 //! The layout and the decisions behind it are in `docs/design.md` §14, *The
 //! catalog data model*.
 
@@ -24,8 +28,9 @@ mod model;
 mod products;
 mod record;
 mod stored;
+mod writes;
 
-pub use catalog::Catalog;
+pub use catalog::{Catalog, Clock, SystemClock};
 pub use keys::TenantId;
 pub use model::*;
 
@@ -54,6 +59,29 @@ pub enum Error {
     /// fails the same way.
     #[error("invalid: {0}")]
     Invalid(String),
+
+    /// The idempotency key was already used, within the window, for a
+    /// request with different operations. Nothing was applied.
+    #[error("idempotency key {0:?} was used for a different request")]
+    IdempotencyConflict(String),
+
+    /// A stock decrease that may not go below zero would have.
+    #[error("insufficient stock for {sku:?}: {stock} in stock")]
+    InsufficientStock {
+        /// The variant's external id.
+        sku: String,
+        /// Its stock before the decrease.
+        stock: i64,
+    },
+
+    /// An operation of a request failed, so the request applied nothing.
+    #[error("operation {index}: {source}")]
+    Op {
+        /// The operation's position in the request, from 0.
+        index: usize,
+        /// Why it failed.
+        source: Box<Error>,
+    },
 }
 
 impl From<keys::Error> for Error {

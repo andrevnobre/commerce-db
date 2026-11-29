@@ -1451,6 +1451,79 @@ value by value, with what is stored. It runs after every behavioural test
 and after every step of random operation sequences, failed ones included,
 which proves a refused write leaves nothing behind.
 
+### The write path
+
+[§7](#writes-are-typed-domain-operations) asks for writes as typed
+operations, in atomic single-tenant batches, idempotent, and acknowledged
+with a version. In the `catalog` crate, a request is
+`{ idempotency_key, ops }` and `Catalog::apply` runs it. Eight decisions
+shape it:
+
+1. **Operations are data, applied inside the catalog.** `WriteOp` is an
+   enum with one variant per change. It is what the gRPC layer (#13) will
+   translate and what the closure (#12) will read to learn what changed.
+   The idempotency record has to be in the same batch as the change, so it
+   lives where the layout does; a separate crate would have needed a
+   "write these bytes" escape hatch into the catalog. The single-operation
+   methods stay as shortcuts for tests and for the engine, atomic but
+   neither idempotent nor covered by the closure.
+2. **A write reads its own writes.** Operations apply in request order, and
+   each sees what the earlier ones wrote, so a request can create a product
+   and place it in a category. The write keeps its pending puts and deletes
+   in an ordered map, which every read consults first and every scan merges
+   with the snapshot: RocksDB's `WriteBatchWithIndex`. The batch is built
+   from the map's final state. A property test compares reads and scans
+   with a model after every pending write. Forbidding dependencies within a
+   request was simpler, and would have split "create and categorise" into
+   two requests that are not atomic together.
+3. **Only successes are remembered, by fingerprint.** The key is chosen by
+   the client, required, and scoped to the tenant; scoping by calling
+   service waits for service authentication, and will be a new record type.
+   The record holds a SHA-256 of a canonical encoding of the operations and
+   the per-operation results. A retry with the same key and fingerprint
+   gets the stored results, marked `replayed`, and applies nothing; another
+   fingerprint is a conflict and applies nothing. A failed request changed
+   nothing, so running it again cannot apply anything twice; storing its
+   error would only make a retry after the cause is fixed need a new key.
+4. **Keys live 24 hours, and expire on read.** A record is valid for the
+   window measured on read, so collection may lag without weakening the
+   guarantee. Each request removes up to 16 expired keys of its tenant in
+   its own batch, found through `(t, IdempotencyByTime, created_at, key)`;
+   there is no background thread. Keeping keys forever grows the in-memory
+   index without bound, about 15 GB a day at a thousand busy tenants, and
+   keeping the last N per tenant makes the window shrink as the tenant gets
+   busier. The clock is injectable so tests can expire keys.
+5. **The version is an opaque token.** It carries the storage sequence
+   number today, and is handed to clients as Protocol Buffers bytes, so it
+   can later carry a shard or become per tenant without breaking them.
+   Versions are only promised to compare within a tenant. A retry's version
+   is the current one, not the original's: the original batch's sequence
+   number is not known while the batch that records it is being built, and
+   any later version shows the change too.
+6. **Every change to a tenant's data is an operation.** Products, price,
+   stock, availability, categories, the attribute schema, and `Link` and
+   `Unlink` over an edge enum. Leaving category or schema changes outside
+   would let writes skip the closure: a category rename changes every
+   breadcrumb that shows it. Creating a tenant stays a direct, administrative
+   call in the system space.
+7. **Availability is a per-variant flag.** `SetAvailability` stores
+   `(t, Product, p, Variant, v, Availability)` only for an unavailable
+   variant; no key means available. Like the price, it has its own key,
+   because it is a strict field and the closure should see it change alone.
+   Pre-order and backorder are stock policies, not availability, and stay
+   out of it.
+8. **Stock decreases fail rather than oversell, unless told otherwise.**
+   `AdjustStock` carries `allow_negative`. Without it, a decrease that would
+   go below zero fails the whole request with `InsufficientStock`, so a
+   checkout takes all its items or none. Increases always apply. The caller
+   decides, because a correction from an ERP may legitimately go negative.
+   A stored per-variant backorder policy can later become the flag's
+   default. Every failure inside a request carries the index of the
+   operation that failed.
+
+The request stops at the durable batch. Running the closure, and whether it
+runs under the tenant's lock, is left to #12; see the open questions.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -1650,3 +1723,10 @@ search quality against a dedicated search engine.
 - Where phase 2 meets the payment provider: how an order's payment state is
   updated from provider callbacks without reintroducing the reconciliation jobs
   this project exists to remove ([§4](#4-scope-and-non-goals))
+- Whether the invalidation closure runs under the tenant's write lock, so
+  that closures apply in write order, and what happens when it fails after
+  the write is durable: a retry would find the stored outcome and replay it
+  without the closure ever having run ([§14](#the-write-path))
+- Whether a version should hide the global sequence number it carries,
+  which tells a client how fast the whole node is written
+  ([§14](#the-write-path))
