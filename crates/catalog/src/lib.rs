@@ -30,7 +30,7 @@ mod record;
 mod stored;
 mod writes;
 
-pub use catalog::{Catalog, Clock, SystemClock};
+pub use catalog::{Catalog, Clock, Reader, SystemClock};
 pub use keys::TenantId;
 pub use model::*;
 

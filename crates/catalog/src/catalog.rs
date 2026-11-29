@@ -10,7 +10,7 @@ use keys::{Space, TenantId};
 use prost::Message;
 use storage::{Bytes, Direction, KeyRange, SeqNo, Snapshot, Storage, WriteBatch};
 
-use crate::model::MAX_NAME_LEN;
+use crate::model::{MAX_NAME_LEN, Version};
 use crate::record::RecordType;
 use crate::{Error, Result, layout, stored};
 
@@ -118,6 +118,15 @@ impl<S: Storage> Catalog<S> {
             .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))
     }
 
+    /// A reader of one tenant's catalog at one point in time: every read
+    /// through it sees the same snapshot, so reads that span records never
+    /// mix two states of the catalog.
+    pub fn read(&self, tenant: TenantId) -> Result<Reader<S::Snapshot>> {
+        Ok(Reader {
+            view: self.view(tenant)?,
+        })
+    }
+
     /// A consistent view of `space` for one read.
     pub(crate) fn view(&self, space: impl Into<Space>) -> Result<View<S::Snapshot>> {
         Ok(View {
@@ -191,6 +200,33 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic under the lock leaves nothing half-applied: counters change
     // only after a write succeeds, and the batch is atomic.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads one tenant's catalog from one snapshot. Made by [`Catalog::read`].
+///
+/// Hold it only for the reads of one answer: a snapshot keeps the versions
+/// it sees alive in the storage.
+pub struct Reader<Sn> {
+    pub(crate) view: View<Sn>,
+}
+
+impl<Sn: Snapshot> Reader<Sn> {
+    /// The tenant it reads.
+    pub fn tenant(&self) -> TenantId {
+        self.view.tenant()
+    }
+
+    /// The version it reads at: it sees every write acknowledged with this
+    /// version or an earlier one.
+    pub fn version(&self) -> Version {
+        Version(self.view.snapshot.seq())
+    }
+
+    /// Whether it sees the writes acknowledged with `version`. Meaningful
+    /// only for a version of the same tenant.
+    pub fn sees(&self, version: Version) -> bool {
+        version.0 <= self.view.snapshot.seq()
+    }
 }
 
 /// One consistent snapshot of one space, seen through the writes of the

@@ -11,7 +11,7 @@ use keys::TenantId;
 use storage::{Snapshot, Storage};
 
 use crate::attributes::{AttributeNames, dangling};
-use crate::catalog::{Tx, View, check_name};
+use crate::catalog::{Reader, Tx, View, check_name};
 use crate::layout::{self, ProductKey};
 use crate::model::{
     MAX_RELATED, Membership, OpResult, Price, Product, ProductInput, Status, Variant,
@@ -80,7 +80,22 @@ impl<S: Storage> Catalog<S> {
     /// Reads a product with its variants, categories and related products,
     /// from one scan of its keys.
     pub fn product(&self, tenant: TenantId, external_id: &str) -> Result<Option<Product>> {
-        let view = self.view(tenant)?;
+        self.read(tenant)?.product(external_id)
+    }
+
+    /// The products whose related block shows `shown`: what a change to
+    /// `shown` invalidates.
+    pub fn shown_by(&self, tenant: TenantId, shown: &str) -> Result<Vec<String>> {
+        self.read(tenant)?.shown_by(shown)
+    }
+}
+
+impl<Sn: Snapshot> Reader<Sn> {
+    /// Reads a product with its variants, categories and related products,
+    /// from one scan of its keys.
+    pub fn product(&self, external_id: &str) -> Result<Option<Product>> {
+        let view = &self.view;
+        let tenant = view.tenant();
         let Some(product) = view.product_id(external_id)? else {
             return Ok(None);
         };
@@ -100,7 +115,7 @@ impl<S: Storage> Catalog<S> {
                         v,
                         Variant {
                             external_id: variant.external_id,
-                            attributes: names.names(&view, &variant.attributes)?,
+                            attributes: names.names(view, &variant.attributes)?,
                             price: None,
                             stock: 0,
                             available: true,
@@ -139,7 +154,7 @@ impl<S: Storage> Catalog<S> {
         related.sort();
         Ok(Some(Product {
             status: status(header.status())?,
-            attributes: names.names(&view, &header.attributes)?,
+            attributes: names.names(view, &header.attributes)?,
             external_id: header.external_id,
             title: header.title,
             description: header.description,
@@ -151,8 +166,9 @@ impl<S: Storage> Catalog<S> {
 
     /// The products whose related block shows `shown`: what a change to
     /// `shown` invalidates.
-    pub fn shown_by(&self, tenant: TenantId, shown: &str) -> Result<Vec<String>> {
-        let view = self.view(tenant)?;
+    pub fn shown_by(&self, shown: &str) -> Result<Vec<String>> {
+        let view = &self.view;
+        let tenant = view.tenant();
         let product = view.require_product(shown)?;
         view.scan(&layout::related_rev_of(tenant, product))?
             .into_iter()

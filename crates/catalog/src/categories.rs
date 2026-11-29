@@ -6,7 +6,7 @@ use keys::TenantId;
 use storage::{KeyRange, Snapshot, Storage};
 
 use crate::attributes::dangling;
-use crate::catalog::{Tx, View, check_name};
+use crate::catalog::{Reader, Tx, View, check_name};
 use crate::layout::{self, ProductKey};
 use crate::model::{
     Category, CategoryInput, MAX_CATEGORY_DEPTH, Member, MemberCursor, MembersPage,
@@ -45,46 +45,24 @@ impl<S: Storage> Catalog<S> {
 
     /// The category with this external id.
     pub fn category(&self, tenant: TenantId, external_id: &str) -> Result<Option<Category>> {
-        let view = self.view(tenant)?;
-        match view.category_id(external_id)? {
-            Some(id) => Ok(Some(view.category(id)?)),
-            None => Ok(None),
-        }
+        self.read(tenant)?.category(external_id)
     }
 
     /// The category and its ancestors, from the root down.
     pub fn breadcrumb(&self, tenant: TenantId, external_id: &str) -> Result<Vec<Category>> {
-        let view = self.view(tenant)?;
-        let (_, category) = view.require_category(external_id)?;
-        category.path.iter().map(|&id| view.category(id)).collect()
+        self.read(tenant)?.breadcrumb(external_id)
     }
 
     /// The children of `parent`, or the roots for `None`, by rank.
     pub fn children(&self, tenant: TenantId, parent: Option<&str>) -> Result<Vec<Category>> {
-        let view = self.view(tenant)?;
-        let parent = match parent {
-            Some(parent) => view.require_category(parent)?.0,
-            None => 0,
-        };
-        view.scan(&layout::category_children(tenant, parent))?
-            .into_iter()
-            .map(|(key, _)| view.category(layout::decode_category_child(tenant, &key)?))
-            .collect()
+        self.read(tenant)?.children(parent)
     }
 
     /// The category and all of its descendants, each parent before its
     /// children. Siblings come in the order they were created, not by rank:
     /// this is the subtree as a set, for rollups, not a menu.
     pub fn subtree(&self, tenant: TenantId, external_id: &str) -> Result<Vec<Category>> {
-        let view = self.view(tenant)?;
-        let (_, category) = view.require_category(external_id)?;
-        view.scan(&layout::category_subtree(tenant, &category.path))?
-            .into_iter()
-            .map(|(key, _)| {
-                let path = layout::decode_category_tree(tenant, &key)?;
-                view.category(*path.last().expect("tree paths are not empty"))
-            })
-            .collect()
+        self.read(tenant)?.subtree(external_id)
     }
 
     /// Puts a product directly in a category at `rank`, or moves it to
@@ -113,7 +91,67 @@ impl<S: Storage> Catalog<S> {
         after: Option<MemberCursor>,
         limit: usize,
     ) -> Result<MembersPage> {
-        let view = self.view(tenant)?;
+        self.read(tenant)?.category_members(category, after, limit)
+    }
+}
+
+impl<Sn: Snapshot> Reader<Sn> {
+    /// The category with this external id.
+    pub fn category(&self, external_id: &str) -> Result<Option<Category>> {
+        let view = &self.view;
+        match view.category_id(external_id)? {
+            Some(id) => Ok(Some(view.category(id)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The category and its ancestors, from the root down.
+    pub fn breadcrumb(&self, external_id: &str) -> Result<Vec<Category>> {
+        let view = &self.view;
+        let (_, category) = view.require_category(external_id)?;
+        category.path.iter().map(|&id| view.category(id)).collect()
+    }
+
+    /// The children of `parent`, or the roots for `None`, by rank.
+    pub fn children(&self, parent: Option<&str>) -> Result<Vec<Category>> {
+        let view = &self.view;
+        let tenant = view.tenant();
+        let parent = match parent {
+            Some(parent) => view.require_category(parent)?.0,
+            None => 0,
+        };
+        view.scan(&layout::category_children(tenant, parent))?
+            .into_iter()
+            .map(|(key, _)| view.category(layout::decode_category_child(tenant, &key)?))
+            .collect()
+    }
+
+    /// The category and all of its descendants, each parent before its
+    /// children. Siblings come in the order they were created, not by rank:
+    /// this is the subtree as a set, for rollups, not a menu.
+    pub fn subtree(&self, external_id: &str) -> Result<Vec<Category>> {
+        let view = &self.view;
+        let tenant = view.tenant();
+        let (_, category) = view.require_category(external_id)?;
+        view.scan(&layout::category_subtree(tenant, &category.path))?
+            .into_iter()
+            .map(|(key, _)| {
+                let path = layout::decode_category_tree(tenant, &key)?;
+                view.category(*path.last().expect("tree paths are not empty"))
+            })
+            .collect()
+    }
+
+    /// Up to `limit` of the products directly in a category, by rank, from
+    /// just after `after`, or from the start for `None`.
+    pub fn category_members(
+        &self,
+        category: &str,
+        after: Option<MemberCursor>,
+        limit: usize,
+    ) -> Result<MembersPage> {
+        let view = &self.view;
+        let tenant = view.tenant();
         let (category, _) = view.require_category(category)?;
         let all = layout::category_members(tenant, category);
         let range = match after {

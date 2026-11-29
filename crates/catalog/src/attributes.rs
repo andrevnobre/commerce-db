@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use keys::TenantId;
 use storage::{Snapshot, Storage};
 
-use crate::catalog::{Tx, View, check_name};
+use crate::catalog::{Reader, Tx, View, check_name};
 use crate::model::{AttributeDef, AttributeKind, AttributeValue, Attributes, MAX_SCALE};
 use crate::record::RecordType;
 use crate::{Catalog, Error, Result, layout, stored};
@@ -43,7 +43,15 @@ impl<S: Storage> Catalog<S> {
 
     /// The attribute named `name`, with its enum values.
     pub fn attribute(&self, tenant: TenantId, name: &str) -> Result<Option<AttributeDef>> {
-        let view = self.view(tenant)?;
+        self.read(tenant)?.attribute(name)
+    }
+}
+
+impl<Sn: Snapshot> Reader<Sn> {
+    /// The attribute named `name`, with its enum values.
+    pub fn attribute(&self, name: &str) -> Result<Option<AttributeDef>> {
+        let view = &self.view;
+        let tenant = view.tenant();
         let Some((id, def)) = view.attribute(name)? else {
             return Ok(None);
         };
