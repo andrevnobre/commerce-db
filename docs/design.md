@@ -288,6 +288,10 @@ Generic structure, but with types the engine understands semantically:
 Knowing that `BOUGHT_WITH` is an incrementing counter lets the engine optimize
 it as such. A generic graph database cannot make that assumption.
 
+`VARIANT_OF` is the one type not stored as an edge: a variant's keys sit under
+its product's, so the layout itself is the edge
+([§14](#the-catalog-data-model)).
+
 Edges never cross tenants.
 
 ### A note on `BOUGHT_WITH` volume
@@ -1321,6 +1325,131 @@ ends up adequate at each.
 The closed query surface ([§7](#7-query-interface)) removes that failure mode.
 A finite set of known shapes means each shape gets a structure chosen by hand at
 registration time, with nothing choosing at runtime.
+
+### The catalog data model
+
+The primitives of [§6](#6-data-model) are laid out as keys by the `catalog`
+crate, which depends on `keys` and `storage` and is the only code that knows
+the layout. It covers the records, their indexes and a low-level API to read
+and write them. Typed writes with idempotency and the closure (#15, #12),
+shapes (#10), facet bitmaps and `BOUGHT_WITH` are built on it later. Nine
+decisions shape it:
+
+1. **Internal numeric ids, external ids at the edge.** Products, variants,
+   categories and attributes get a `u64` id, allocated per tenant, and an
+   index from the provider's id to it. An id appears in every edge and index
+   key that names the record, in both directions, so a 36-byte UUID in its place
+   would cost hundreds of megabytes across tens of millions of keys, and a
+   provider changing its ids would rewrite them all. Internal ids never leave
+   the engine: the API speaks external ids, at most 256 bytes, unique per
+   tenant and record type, so no client comes to depend on internal ones.
+   Reading by external id costs a second lookup, which materialized shapes
+   (#11) take off the hot path.
+2. **Record types are a pinned enum.** The second field of every key, after
+   the space, is the record type; it names the schema of the rest, since
+   fields carry no tags ([§13](#key-encoding)). The numbers are a
+   `#[repr(u64)]` enum, so the compiler rejects a duplicate, and two tests
+   pin them: one restates each number, the other each key's bytes. Changing
+   a number by mistake then fails a test; changing one on purpose means
+   editing the test, which shows in review. Retired numbers stay reserved.
+   Index entries are record types too. One enum covers every space.
+3. **Values are Protocol Buffers.** Serialization is a library
+   ([§13](#where-from-scratch-stops)); the criterion was schema evolution.
+   A positional format (`postcard`, `bincode`) breaks on the first added
+   field; Protobuf skips unknown fields and defaults missing ones, for about
+   a byte per field. Messages are declared in Rust with `prost`, with no
+   `.proto` file or `protoc`, and are private on-disk structs, separate from
+   the public types and from the wire messages of #13. There is no version
+   byte: a change Protobuf cannot absorb becomes a new record type. Maps are
+   ordered, so a value always encodes to the same bytes.
+4. **A product is a family of keys under its id.** Every product has at
+   least one variant, and price and stock live only on variants, so no read
+   resolves "the product's price unless a variant overrides it". After the
+   product id comes a pinned *part* field:
+
+   ```
+   (t, Product, p)                       header: title, status, attributes
+   (t, Product, p, Variant, v)           SKU, variant attributes
+   (t, Product, p, Variant, v, Price)    price
+   (t, Product, p, Variant, v, Stock)    stock
+   (t, Product, p, Category, c)          rank in category c
+   (t, Product, p, Related, q)           position of q in p's block
+   ```
+
+   One document would make every `set_price` and `adjust_stock` rewrite the
+   whole product and leave the closure to diff it
+   ([§7](#writes-are-typed-domain-operations)); separate record types per
+   part would scatter a product across the keyspace. The family keeps writes
+   small and states what changed, and one prefix scan reads the product, in
+   order. Variant ids are relative to the product, so a stock change names
+   the product to invalidate without a lookup. `VARIANT_OF` is therefore the
+   layout itself, not an edge record; its semantics in
+   [§6](#6-data-model) are unchanged. A price is an amount in minor units
+   and an ISO 4217 code, one per variant; stock is an `i64`, so that an
+   oversold count can be represented, whether or not the write path allows
+   it.
+5. **Attributes have a per-tenant schema.** An attribute is declared before
+   use with a type — enum, enum set, integer with a decimal scale, bool,
+   text — and its name is its external id. Enum values get ids too, stored
+   under the attribute, so a product stores `{attribute 3: value 7}`, a
+   label renames in one place, and the future facet bitmaps have a compact
+   key per value. Integers with a scale keep range filters exact. Schemas
+   only grow for now: removing an attribute or changing its type waits for
+   the facet index, the cheap way to find the products that use it. A
+   variant's attributes override its product's.
+6. **Categories: a record by id and two indexes.**
+
+   ```
+   (t, Category, c)                     record, with its path of ids
+   (t, CategoryTree, root, …, c)        subtree = prefix scan
+   (t, CategoryChildren, parent, rank, c)   menu order; roots under 0
+   ```
+
+   A breadcrumb is the record's path; a subtree is a prefix scan; children
+   come in rank order. Keeping the record under its id means its key never
+   changes. Ranks are not in the tree path, which would make reordering a
+   menu rewrite a subtree. A tree is at most 16 deep. The parent is fixed
+   by `put_category`; `move_category` rewrites the subtree in one batch and
+   refuses a move under the category itself or a descendant.
+7. **Edges are laid out per type, both directions from day one.**
+   `IN_CATEGORY` is the product's `Category` part plus
+   `(t, CategoryMembers, c, rank, p)`, which lists a category by rank, pages
+   by cursor, and answers which products a category change touches.
+   `RELATED_TO` is the product's `Related` part plus
+   `(t, RelatedToRev, q, p)`, which answers which blocks show `q`. A
+   block's order is in the value, since a block is small enough to sort on
+   read, which spares a second ordered copy. A generic edge table would have
+   needed that per-type copy anyway, and would keep edges away from the
+   product's scan. Only direct membership is stored: a product in a
+   subcategory gets no keys in its ancestors, which would make moving a
+   category rewrite all their memberships; rollups belong to shapes and
+   bitmaps. A block shows at most 100 products, never its own. The reverse
+   indexes come before the closure that reads them (#12), so that the two
+   directions agree from the first key written.
+8. **One writer per tenant.** Some writes read before they write —
+   allocating an id, finding the index entry a new rank replaces, moving a
+   subtree — and the storage layer has no compare-and-set. Each write takes
+   its tenant's lock, reads from a snapshot taken under it, and applies one
+   batch; the system space has its own lock. Tenants do not wait for each
+   other, and the storage layer already applies one batch at a time.
+   Optimistic transactions in storage would serve several writer processes,
+   which nothing needs yet; the storage file lock already rules out a second
+   process.
+9. **Ids come from persisted counters and are never reused.** A counter per
+   space and record type is written in the same batch as the record it
+   allocated, and cached in memory under the lock. "Largest id plus one"
+   would hand a deleted product's id to the next one, and a stale reference
+   would then name the wrong product. Variant ids come from a counter in the
+   product header, enum value ids from one in the attribute. Tenants are
+   allocated the same way in the system space, with
+   `(system, TenantByName, name)` as the name index.
+
+The tests pin the format, then check consistency: a checker derives the
+whole expected keyspace of a tenant from its primary records — product
+families, categories, attributes, counters — and compares it, key by key and
+value by value, with what is stored. It runs after every behavioural test
+and after every step of random operation sequences, failed ones included,
+which proves a refused write leaves nothing behind.
 
 ## 15. Behaviour under load
 
