@@ -14,9 +14,10 @@
 //! Writes arrive as requests of typed operations ([`WriteOp`]), applied by
 //! [`Catalog::apply`] atomically and at most once per idempotency key. The
 //! single-operation methods, such as [`Catalog::set_price`], are shortcuts
-//! for tests and for the engine's own use: they are atomic but neither
-//! idempotent nor, once it exists, followed by the invalidation closure
-//! (#12). Faceting indexes are built on top of this crate later.
+//! for tests and for the engine's own use: atomic but not idempotent. Every
+//! write, by either path, is reported to the catalog's [`Observer`] with the
+//! [`Tag`]s it changed, which is how materialized answers stay correct.
+//! Faceting indexes are built on top of this crate later.
 //! The layout and the decisions behind it are in `docs/design.md` §14, *The
 //! catalog data model*.
 
@@ -31,7 +32,7 @@ mod stored;
 mod tags;
 mod writes;
 
-pub use catalog::{Catalog, Clock, Reader, SystemClock};
+pub use catalog::{Catalog, Clock, Observer, Reader, SystemClock};
 pub use keys::TenantId;
 pub use model::*;
 pub use writes::Applied;

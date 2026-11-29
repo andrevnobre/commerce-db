@@ -218,26 +218,126 @@ fn each_tenant_has_its_own_budget_and_loses_its_least_recently_read() {
 }
 
 #[test]
-fn a_read_that_must_see_a_later_write_does_not_take_an_older_answer() {
+fn a_read_of_ones_own_write_takes_a_kept_answer_the_write_did_not_change() {
     let (engine, t, _) = engine(Budget::default());
     let kept = engine.answer::<GetProduct>(t, &"p2".into(), None).unwrap();
-    // A write that does not touch p2 still moves the version on.
+    // A write that does not touch p2 moves the version on; p2's kept page is
+    // still right, and is now known to be right at the write's version.
     let ack = engine
         .apply(
             t,
             &request("n", WriteOp::UpsertProduct(product("p3", "New", 100))),
         )
         .unwrap();
-    let fresh = engine
-        .answer::<GetProduct>(t, &"p2".into(), Some(ack.version))
-        .unwrap();
-    assert!(fresh.version >= ack.version);
     assert!(kept.version < ack.version);
-    // The fresher answer replaced the older one.
     let again = engine
         .answer::<GetProduct>(t, &"p2".into(), Some(ack.version))
         .unwrap();
-    assert!(Arc::ptr_eq(&fresh.output, &again.output));
+    assert!(Arc::ptr_eq(&kept.output, &again.output));
+    assert!(again.version >= ack.version);
+    assert_eq!(engine.stats().misses, 1);
+}
+
+#[test]
+fn a_write_through_the_catalog_directly_drops_what_it_changes() {
+    let (engine, t, _) = engine(Budget::default());
+    let before = list(&engine, t);
+    engine
+        .catalog()
+        .set_price(
+            t,
+            "p2-G",
+            &Price {
+                amount_minor: 500,
+                currency: "BRL".into(),
+            },
+        )
+        .unwrap();
+    let after = list(&engine, t);
+    assert!(!Arc::ptr_eq(&before, &after));
+    let card = &after.as_ref().as_ref().unwrap().products[1];
+    assert_eq!(card.price_from.as_ref().unwrap().amount_minor, 500);
+}
+
+#[test]
+fn every_write_runs_a_closure_and_reports_its_size() {
+    let (engine, t, _) = engine(Budget::default());
+    get(&engine, t, "p1");
+    list(&engine, t);
+    let before = engine.stats();
+    engine.catalog().adjust_stock(t, "p1-G", 1, false).unwrap();
+    engine
+        .catalog()
+        .define_attribute(t, "fit", AttributeKind::Text)
+        .unwrap();
+    let after = engine.stats();
+    assert_eq!(after.closures - before.closures, 2);
+    assert_eq!(after.invalidated - before.invalidated, 2);
+    assert_eq!(after.largest_closure, 2);
+}
+
+/// Each writer owns a product and checks, after each of its writes, that a
+/// read at the write's version shows it — while the others write and read
+/// the same listing.
+#[test]
+fn concurrent_writers_always_read_their_own_writes() {
+    let (engine, t, _) = engine(Budget::default());
+    let ids = ["p1", "p2", "q1", "q2"];
+    for (rank, id) in ids.iter().enumerate().skip(2) {
+        engine
+            .catalog()
+            .put_product(t, &product(id, "Cotton", 1990))
+            .unwrap();
+        engine
+            .catalog()
+            .link_category(t, id, "camisetas", rank as u64)
+            .unwrap();
+    }
+    thread::scope(|scope| {
+        for (w, id) in ids.into_iter().enumerate() {
+            let engine = &engine;
+            scope.spawn(move || {
+                for round in 0..50u64 {
+                    let amount = 1000 + round;
+                    let ack = engine
+                        .apply(
+                            t,
+                            &request(
+                                &format!("{w}-{round}"),
+                                WriteOp::SetPrice {
+                                    sku: format!("{id}-G"),
+                                    price: Price {
+                                        amount_minor: amount,
+                                        currency: "BRL".into(),
+                                    },
+                                },
+                            ),
+                        )
+                        .unwrap();
+                    let page = engine
+                        .answer::<GetProduct>(t, &id.into(), Some(ack.version))
+                        .unwrap();
+                    let shown = page.output.as_ref().as_ref().unwrap().price_from.clone();
+                    assert_eq!(shown.unwrap().amount_minor, amount, "{id} page");
+                    let listing = engine
+                        .answer::<ListCategoryPage>(t, &listing(), Some(ack.version))
+                        .unwrap();
+                    let card = listing
+                        .output
+                        .as_ref()
+                        .as_ref()
+                        .unwrap()
+                        .products
+                        .iter()
+                        .find(|card| card.id == id)
+                        .unwrap()
+                        .price_from
+                        .clone();
+                    assert_eq!(card.unwrap().amount_minor, amount, "{id} card");
+                }
+            });
+        }
+    });
 }
 
 #[test]

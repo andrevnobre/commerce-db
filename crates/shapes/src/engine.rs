@@ -1,10 +1,11 @@
 //! The engine: the catalog with its shapes' answers kept materialized.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use catalog::{Ack, Catalog, Request, TenantId, Version};
+use catalog::{Ack, Catalog, Observer, Request, Tag, TenantId, Version};
 use storage::Storage;
 
 use crate::store::{Answers, Inserted, Key, Output};
@@ -45,6 +46,15 @@ pub struct Stats {
     pub evicted: u64,
     /// Answers dropped because a write changed what they were made from.
     pub invalidated: u64,
+    /// Writes whose closure ran: every write to a tenant.
+    pub closures: u64,
+    /// The most answers one write dropped.
+    pub largest_closure: u64,
+    /// Time spent running closures, under the tenants' write locks.
+    pub closure_time: Duration,
+    /// Times a closure failed halfway and its tenant's answers were all
+    /// dropped.
+    pub cleared: u64,
 }
 
 /// The catalog, answering shapes from materialized answers.
@@ -52,15 +62,23 @@ pub struct Stats {
 /// An answer is computed on its first read and kept in memory until a write
 /// changes one of the tags it depends on, or the tenant's [`Budget`] pushes
 /// it out. Reads of the same answer that arrive while it is being computed
-/// wait for it rather than compute it again. Writes go through
-/// [`Engine::apply`], which drops the answers they change before it
-/// returns; a write that bypasses it, through [`Engine::catalog`], leaves
-/// answers stale.
+/// wait for it rather than compute it again.
+///
+/// The engine is the catalog's [`Observer`]: every write to a tenant, by
+/// any of the catalog's methods, drops the answers it changes — its
+/// closure — under the tenant's write lock, before the write returns. A
+/// read that starts after a write is acknowledged never gets an answer the
+/// write changed.
 ///
 /// The decisions behind this are in `docs/design.md` §14, *Materialized
-/// answers*.
+/// answers* and *The invalidation closure*.
 pub struct Engine<S> {
     catalog: Catalog<S>,
+    shared: Arc<Shared>,
+}
+
+/// What the engine shares with the catalog, as its observer.
+struct Shared {
     budget: Budget,
     tenants: Mutex<HashMap<TenantId, Arc<Tenant>>>,
     stats: Counters,
@@ -123,6 +141,10 @@ struct Counters {
     stale: AtomicU64,
     evicted: AtomicU64,
     invalidated: AtomicU64,
+    closures: AtomicU64,
+    largest_closure: AtomicU64,
+    closure_nanos: AtomicU64,
+    cleared: AtomicU64,
 }
 
 fn bump(counter: &AtomicU64, by: u64) {
@@ -135,45 +157,39 @@ impl<S: Storage> Engine<S> {
         Engine::with_budget(catalog, Budget::default())
     }
 
-    /// An engine over `catalog` that keeps at most `budget`.
-    pub fn with_budget(catalog: Catalog<S>, budget: Budget) -> Engine<S> {
-        Engine {
-            catalog,
+    /// An engine over `catalog` that keeps at most `budget`. The engine
+    /// becomes the catalog's observer, replacing any other.
+    pub fn with_budget(mut catalog: Catalog<S>, budget: Budget) -> Engine<S> {
+        let shared = Arc::new(Shared {
             budget,
             tenants: Mutex::new(HashMap::new()),
             stats: Counters::default(),
-        }
+        });
+        catalog.set_observer(Arc::clone(&shared) as Arc<dyn Observer>);
+        Engine { catalog, shared }
     }
 
-    /// The catalog underneath. Writes made through it directly do not drop
-    /// the answers they change: use it to read, to create tenants, or to
-    /// load data before any answer is read.
+    /// The catalog underneath. Writes through any of its methods drop the
+    /// answers they change.
     pub fn catalog(&self) -> &Catalog<S> {
         &self.catalog
     }
 
-    /// Applies a request, as [`Catalog::apply`], and drops the answers it
-    /// changes before returning: a read that starts after this returns
-    /// sees the request's writes.
+    /// Applies a request, as [`Catalog::apply`]. Once it returns, no read
+    /// gets an answer it changed.
     pub fn apply(&self, tenant: TenantId, request: &Request) -> Result<Ack> {
-        let applied = self.catalog.apply_tracked(tenant, request)?;
-        if !applied.changed.is_empty() {
-            let tenant = self.tenant(tenant);
-            let dropped = lock(&tenant.state)
-                .answers
-                .invalidate(&applied.changed, applied.ack.version);
-            bump(&self.stats.invalidated, dropped as u64);
-        }
-        Ok(applied.ack)
+        Ok(self.catalog.apply(tenant, request)?)
     }
 
     /// Answers shape `Sh` for `tenant`: from its materialized answer if one
     /// is kept, at `at_least` or later when given; otherwise computed from
     /// a fresh snapshot, and kept.
     ///
-    /// The version is the one the answer was computed at. A kept answer is
-    /// still correct at later versions — any write that changed it would
-    /// have dropped it — but is reported at the version it was made.
+    /// The version is the latest one the answer is known to be correct at:
+    /// for a kept answer, the last write to the tenant, since any write
+    /// that changed it would have dropped it. So a read that must see a
+    /// write it made just before is answered from a kept answer when the
+    /// write did not change it.
     pub fn answer<Sh: Shape>(
         &self,
         tenant: TenantId,
@@ -181,12 +197,12 @@ impl<S: Storage> Engine<S> {
         at_least: Option<Version>,
     ) -> Result<Answer<Arc<Sh::Output>>> {
         let key = Key::new::<Sh>(params);
-        let state = self.tenant(tenant);
+        let state = self.shared.tenant(tenant);
         let mut waited = false;
         let flight = loop {
             let mut guard = lock(&state.state);
             if let Some((output, version)) = guard.answers.get(&key, at_least) {
-                bump(&self.stats.hits, 1);
+                bump(&self.shared.stats.hits, 1);
                 return Ok(Answer {
                     output: downcast::<Sh>(output),
                     version,
@@ -197,7 +213,7 @@ impl<S: Storage> Engine<S> {
                 Some(flight) if !waited => {
                     let flight = Arc::clone(flight);
                     drop(guard);
-                    bump(&self.stats.coalesced, 1);
+                    bump(&self.shared.stats.coalesced, 1);
                     flight.wait();
                     waited = true;
                 }
@@ -216,7 +232,7 @@ impl<S: Storage> Engine<S> {
             key: &key,
             flight,
         };
-        bump(&self.stats.misses, 1);
+        bump(&self.shared.stats.misses, 1);
 
         let reader = self.catalog.read(tenant)?;
         if let Some(at_least) = at_least
@@ -235,10 +251,10 @@ impl<S: Storage> Engine<S> {
                 .insert(key.clone(), output.clone() as Output, version, tags);
         match inserted {
             Inserted::Stored { evicted } => {
-                bump(&self.stats.stored, 1);
-                bump(&self.stats.evicted, evicted as u64);
+                bump(&self.shared.stats.stored, 1);
+                bump(&self.shared.stats.evicted, evicted as u64);
             }
-            Inserted::Stale => bump(&self.stats.stale, 1),
+            Inserted::Stale => bump(&self.shared.stats.stale, 1),
             Inserted::Skipped => {}
         }
         Ok(Answer { output, version })
@@ -246,13 +262,13 @@ impl<S: Storage> Engine<S> {
 
     /// How many answers are kept for `tenant`.
     pub fn materialized(&self, tenant: TenantId) -> usize {
-        lock(&self.tenant(tenant).state).answers.len()
+        lock(&self.shared.tenant(tenant).state).answers.len()
     }
 
     /// What the engine has done since it started.
     pub fn stats(&self) -> Stats {
         let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        let counters = &self.stats;
+        let counters = &self.shared.stats;
         Stats {
             hits: read(&counters.hits),
             misses: read(&counters.misses),
@@ -261,9 +277,40 @@ impl<S: Storage> Engine<S> {
             stale: read(&counters.stale),
             evicted: read(&counters.evicted),
             invalidated: read(&counters.invalidated),
+            closures: read(&counters.closures),
+            largest_closure: read(&counters.largest_closure),
+            closure_time: Duration::from_nanos(read(&counters.closure_nanos)),
+            cleared: read(&counters.cleared),
         }
     }
+}
 
+impl Observer for Shared {
+    fn written(&self, tenant: TenantId, changed: &BTreeSet<Tag>, version: Version) {
+        let started = Instant::now();
+        let tenant = self.tenant(tenant);
+        let mut state = lock(&tenant.state);
+        // On a panic halfway, the answers drop everything before it goes on.
+        let dropped = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            state.answers.invalidate(changed, version)
+        })) {
+            Ok(dropped) => dropped as u64,
+            Err(panic) => {
+                bump(&self.stats.cleared, 1);
+                std::panic::resume_unwind(panic)
+            }
+        };
+        drop(state);
+        let stats = &self.stats;
+        bump(&stats.closures, 1);
+        bump(&stats.invalidated, dropped);
+        stats.largest_closure.fetch_max(dropped, Ordering::Relaxed);
+        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        bump(&stats.closure_nanos, nanos);
+    }
+}
+
+impl Shared {
     fn tenant(&self, tenant: TenantId) -> Arc<Tenant> {
         Arc::clone(lock(&self.tenants).entry(tenant).or_insert_with(|| {
             Arc::new(Tenant {

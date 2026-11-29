@@ -1,7 +1,7 @@
 //! The catalog handle, its write locks, and id allocation.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,9 +10,9 @@ use keys::{Space, TenantId};
 use prost::Message;
 use storage::{Bytes, Direction, KeyRange, SeqNo, Snapshot, Storage, WriteBatch};
 
-use crate::model::{MAX_NAME_LEN, Version};
+use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
-use crate::{Error, Result, layout, stored};
+use crate::{Error, Result, layout, stored, tags};
 
 /// The commerce data model over a [`Storage`].
 ///
@@ -23,13 +23,30 @@ use crate::{Error, Result, layout, stored};
 ///
 /// The storage must be used only through one `Catalog`: the locks and the
 /// cached id counters live here.
+///
+/// An [`Observer`] set with [`Catalog::set_observer`] hears of every write
+/// to a tenant, whichever method made it.
 pub struct Catalog<S> {
     storage: S,
     clock: Box<dyn Clock>,
+    observer: Option<Arc<dyn Observer>>,
     /// The system space's write lock and counters.
     system: Mutex<Counters>,
     /// Each tenant's write lock and counters, created on first write.
     tenants: Mutex<HashMap<TenantId, Arc<Mutex<Counters>>>>,
+}
+
+/// Hears of every write to a tenant's data, to keep what is derived from it
+/// — materialized answers — in step.
+///
+/// It is called after the write's batch is durable and before the write
+/// returns, under the tenant's write lock: in write order, one at a time
+/// per tenant, and never for a write that failed. It hears of every write,
+/// including those that changed nothing an answer shows, so the versions it
+/// sees are every version the tenant's data went through.
+pub trait Observer: Send + Sync {
+    /// The write at `version` to `tenant` changed `changed`.
+    fn written(&self, tenant: TenantId, changed: &BTreeSet<Tag>, version: Version);
 }
 
 /// Where the catalog gets the time: only to expire idempotency keys.
@@ -65,6 +82,7 @@ impl<S: Storage> Catalog<S> {
         Catalog {
             storage,
             clock: Box::new(clock),
+            observer: None,
             system: Mutex::new(Counters::default()),
             tenants: Mutex::new(HashMap::new()),
         }
@@ -77,6 +95,12 @@ impl<S: Storage> Catalog<S> {
             .now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs())
+    }
+
+    /// Makes `observer` hear of every write to a tenant from now on,
+    /// replacing any earlier one.
+    pub fn set_observer(&mut self, observer: Arc<dyn Observer>) {
+        self.observer = Some(observer);
     }
 
     /// The storage underneath.
@@ -143,16 +167,19 @@ impl<S: Storage> Catalog<S> {
         space: impl Into<Space>,
         op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
     ) -> Result<T> {
-        self.write_versioned(space, op).map(|(result, _)| result)
+        self.write_versioned(space, op)
+            .map(|written| written.result)
     }
 
     /// [`Catalog::write`], also returning the sequence number at which the
-    /// write is visible: its batch's, or the latest one if it wrote nothing.
+    /// write is visible — its batch's, or the latest one if it wrote
+    /// nothing — and, for a tenant, the tags of what it changed, which the
+    /// observer hears of before this returns.
     pub(crate) fn write_versioned<T>(
         &self,
         space: impl Into<Space>,
         op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
-    ) -> Result<(T, SeqNo)> {
+    ) -> Result<Written<T>> {
         let space = space.into();
         let lock = match space {
             Space::System => None,
@@ -174,6 +201,10 @@ impl<S: Storage> Catalog<S> {
             allocated: HashMap::new(),
         };
         let result = op(&mut tx)?;
+        let changed = match space {
+            Space::Tenant(_) => tags::changed(&tx.view)?,
+            Space::System => BTreeSet::new(),
+        };
         let Tx {
             view, allocated, ..
         } = tx;
@@ -191,9 +222,25 @@ impl<S: Storage> Catalog<S> {
             )?;
         }
         let seq = self.storage.write(batch)?;
+        // The counters first: an observer that panics must not leave them
+        // behind the ids the batch used.
         counters.0.extend(allocated);
-        Ok((result, seq))
+        if let (Space::Tenant(tenant), Some(observer)) = (space, &self.observer) {
+            observer.written(tenant, &changed, Version(seq));
+        }
+        Ok(Written {
+            result,
+            seq,
+            changed,
+        })
     }
+}
+
+/// A write's result, where it is visible, and what it changed.
+pub(crate) struct Written<T> {
+    pub(crate) result: T,
+    pub(crate) seq: SeqNo,
+    pub(crate) changed: BTreeSet<Tag>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

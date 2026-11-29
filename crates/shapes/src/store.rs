@@ -17,10 +17,19 @@
 //!   stored.
 //! - **Bounded.** At most the budget's answers per tenant; past it, the
 //!   least recently read goes.
+//!
+//! The writes are invalidated in order, one at a time per tenant (the
+//! catalog's observer runs under the tenant's write lock), so the version
+//! of the last one is a high-water mark: a kept answer is correct at least
+//! up to it, whatever version it was computed at. And if invalidating a
+//! write fails halfway, every answer of the tenant goes: one that should
+//! have been dropped may be left, and a retry of the write would be
+//! replayed without invalidating anything.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
 use catalog::{Tag, Version};
@@ -119,6 +128,12 @@ pub(crate) struct Answers {
     changed: HashMap<Tag, Version>,
     /// Every tag change at or before this version is forgotten.
     floor: Option<Version>,
+    /// The version of the last write invalidated: every kept answer is
+    /// correct at it.
+    through: Option<Version>,
+    /// Makes invalidating this tag panic halfway, to test the recovery.
+    #[cfg(test)]
+    pub(crate) fail_on: Option<Tag>,
 }
 
 impl Answers {
@@ -131,6 +146,9 @@ impl Answers {
             clock: 0,
             changed: HashMap::new(),
             floor: None,
+            through: None,
+            #[cfg(test)]
+            fail_on: None,
         }
     }
 
@@ -138,22 +156,26 @@ impl Answers {
         self.entries.len()
     }
 
-    /// The answer kept under `key` and its version, if there is one that is
-    /// at `at_least` or later.
+    /// The answer kept under `key` and the latest version it is known to be
+    /// correct at — the one it was computed at, or the last write
+    /// invalidated if that is later — if that is `at_least` or later.
     pub(crate) fn get(
         &mut self,
         key: &Key,
         at_least: Option<Version>,
     ) -> Option<(Output, Version)> {
         let entry = self.entries.get_mut(key)?;
-        if at_least.is_some_and(|at_least| entry.version < at_least) {
+        let version = self
+            .through
+            .map_or(entry.version, |through| through.max(entry.version));
+        if at_least.is_some_and(|at_least| version < at_least) {
             return None;
         }
         self.by_use.remove(&entry.used);
         self.clock += 1;
         entry.used = self.clock;
         self.by_use.insert(entry.used, key.clone());
-        Some((Arc::clone(&entry.output), entry.version))
+        Some((Arc::clone(&entry.output), version))
     }
 
     /// Keeps an answer computed at `version` that depends on `tags`, unless
@@ -207,12 +229,42 @@ impl Answers {
         Inserted::Stored { evicted }
     }
 
-    /// Drops every answer that depends on one of `tags`, which a write at
-    /// `version` changed, and remembers the change. Returns how many
-    /// answers it dropped.
+    /// Drops every answer that depends on one of `tags`, which the write at
+    /// `version` changed, and remembers the change. Called for every write,
+    /// in order. Returns how many answers it dropped.
+    ///
+    /// If it panics, it drops every answer before the panic goes on.
     pub(crate) fn invalidate(&mut self, tags: &BTreeSet<Tag>, version: Version) -> usize {
+        match panic::catch_unwind(AssertUnwindSafe(|| self.drop_dependents(tags, version))) {
+            Ok(dropped) => {
+                self.through = Some(self.through.map_or(version, |through| through.max(version)));
+                dropped
+            }
+            Err(panic) => {
+                self.clear(version);
+                panic::resume_unwind(panic)
+            }
+        }
+    }
+
+    /// Drops every answer, after a write at `version` whose changes are not
+    /// known: no answer computed before it is kept afterwards.
+    pub(crate) fn clear(&mut self, version: Version) {
+        self.entries.clear();
+        self.by_tag.clear();
+        self.by_use.clear();
+        self.changed.clear();
+        self.floor = Some(self.floor.map_or(version, |floor| floor.max(version)));
+        self.through = Some(self.through.map_or(version, |through| through.max(version)));
+    }
+
+    fn drop_dependents(&mut self, tags: &BTreeSet<Tag>, version: Version) -> usize {
         let mut dropped = 0;
         for tag in tags {
+            #[cfg(test)]
+            if self.fail_on.as_ref() == Some(tag) {
+                panic!("failing on {tag:?} as asked");
+            }
             let at = self.changed.entry(tag.clone()).or_insert(version);
             *at = (*at).max(version);
             for key in self.by_tag.remove(tag).unwrap_or_default() {
@@ -262,31 +314,37 @@ impl Answers {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests_support {
     use super::*;
 
     /// Versions without a catalog, through the bytes a client holds: a
     /// protobuf message with the sequence number in field 1.
-    fn v(seq: u8) -> Version {
+    pub(super) fn v(seq: u8) -> Version {
         assert!(seq < 0x80);
         Version::from_bytes(&[0x08, seq]).unwrap()
     }
 
-    fn key(id: &str) -> Key {
+    pub(super) fn key(id: &str) -> Key {
         Key::new::<crate::GetProduct>(&id.to_owned())
     }
 
-    fn card(id: &str) -> Tag {
+    pub(super) fn card(id: &str) -> Tag {
         Tag::ProductCard(id.into())
     }
 
-    fn tags<const N: usize>(tags: [Tag; N]) -> BTreeSet<Tag> {
+    pub(super) fn tags<const N: usize>(tags: [Tag; N]) -> BTreeSet<Tag> {
         BTreeSet::from(tags)
     }
 
-    fn output() -> Output {
+    pub(super) fn output() -> Output {
         Arc::new(())
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tests_support::*;
+    use super::*;
 
     #[test]
     fn keys_tell_shapes_apart_with_equal_params() {
@@ -387,5 +445,46 @@ mod tests {
             answers.insert(key("y"), output(), v(8), tags([card("new0")])),
             Inserted::Stale
         );
+    }
+}
+
+#[cfg(test)]
+mod closure_tests {
+    use super::tests_support::*;
+    use super::*;
+
+    #[test]
+    fn a_kept_answer_is_correct_up_to_the_last_write_invalidated() {
+        let mut answers = Answers::new(10);
+        answers.insert(key("p1"), output(), v(10), tags([card("p1")]));
+        answers.invalidate(&tags([card("p2")]), v(11));
+        answers.invalidate(&BTreeSet::new(), v(12));
+        let (_, version) = answers.get(&key("p1"), Some(v(12))).unwrap();
+        assert_eq!(version, v(12));
+        assert!(answers.get(&key("p1"), Some(v(13))).is_none());
+    }
+
+    #[test]
+    fn a_closure_that_fails_halfway_drops_every_answer_of_the_tenant() {
+        let mut answers = Answers::new(10);
+        answers.insert(key("a"), output(), v(10), tags([card("p1")]));
+        answers.insert(key("b"), output(), v(10), tags([card("p3")]));
+        answers.fail_on = Some(card("p2"));
+        let failed = panic::catch_unwind(AssertUnwindSafe(|| {
+            answers.invalidate(&tags([card("p1"), card("p2")]), v(11))
+        }));
+        assert!(failed.is_err());
+        assert_eq!(answers.len(), 0);
+        // Nothing computed before the failed write is kept afterwards, even
+        // for a tag it was not known to change.
+        answers.fail_on = None;
+        assert_eq!(
+            answers.insert(key("b"), output(), v(10), tags([card("p3")])),
+            Inserted::Stale
+        );
+        assert!(matches!(
+            answers.insert(key("b"), output(), v(11), tags([card("p3")])),
+            Inserted::Stored { .. }
+        ));
     }
 }

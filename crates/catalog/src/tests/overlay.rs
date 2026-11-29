@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
+use keys::Space;
 use proptest::prelude::*;
 use storage::{Bytes, KeyRange, MemoryStorage, Storage};
 
@@ -75,10 +76,12 @@ proptest! {
             base.iter().map(|(key, n)| (key.clone(), value(*n))).collect();
 
         // Assertions inside the write panic, which proptest reports and
-        // shrinks like a failed `prop_assert`.
+        // shrinks like a failed `prop_assert`. The keys are arbitrary
+        // bytes, not catalog keys, so the write goes to the system space:
+        // a tenant's write reads its keys as records to tell what changed.
         let catalog = Catalog::new(storage);
         catalog
-            .write(tenant(1), |tx| {
+            .write(Space::System, |tx| {
                 for write in &writes {
                     match write {
                         Write::Put(key, n) => {
@@ -115,7 +118,7 @@ proptest! {
 
         // And the batch it became leaves the storage as the model.
         let stored: BTreeMap<Vec<u8>, Bytes> = catalog
-            .view(tenant(1))
+            .view(Space::System)
             .unwrap()
             .scan(&KeyRange::all())
             .unwrap()

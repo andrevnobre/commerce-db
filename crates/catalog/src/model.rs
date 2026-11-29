@@ -244,8 +244,8 @@ pub struct Request {
 /// One typed change to a tenant's data.
 ///
 /// Every change to a tenant's catalog has an operation here, so that every
-/// change goes through [`Catalog::apply`](crate::Catalog::apply): idempotent,
-/// atomic, and — once it exists — followed by the invalidation closure.
+/// change can go through [`Catalog::apply`](crate::Catalog::apply):
+/// idempotent and atomic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOp {
     /// Creates or replaces a product, as [`Catalog::put_product`](crate::Catalog::put_product).

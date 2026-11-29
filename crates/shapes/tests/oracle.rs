@@ -12,7 +12,7 @@
 
 use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Link, Price, ProductInput,
-    Request, Status, TenantId, Unlink, VariantInput, WriteOp,
+    Request, Status, TenantId, Unlink, VariantInput, Version, WriteOp,
 };
 use proptest::prelude::*;
 use shapes::{
@@ -219,17 +219,27 @@ fn engine(budget: usize) -> (Engine<MemoryStorage>, TenantId) {
 }
 
 /// Every answer from the engine against the same answer from scratch.
-fn check_every_answer(engine: &Engine<MemoryStorage>, t: TenantId) -> Result<(), TestCaseError> {
+/// Every answer from the engine, at `at_least` when given, against the same
+/// answer from scratch.
+fn check_every_answer(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    at_least: Option<Version>,
+) -> Result<(), TestCaseError> {
     fn same<Sh: Shape>(
         engine: &Engine<MemoryStorage>,
         t: TenantId,
+        at_least: Option<Version>,
         params: Sh::Params,
     ) -> Result<(), TestCaseError>
     where
         Sh::Output: PartialEq + std::fmt::Debug,
         Sh::Params: std::fmt::Debug,
     {
-        let kept = engine.answer::<Sh>(t, &params, None).unwrap();
+        let kept = engine.answer::<Sh>(t, &params, at_least).unwrap();
+        if let Some(at_least) = at_least {
+            prop_assert!(kept.version >= at_least);
+        }
         let fresh = answer::<Sh, _>(engine.catalog(), t, &params, None).unwrap();
         prop_assert_eq!(
             kept.output.as_ref(),
@@ -244,10 +254,11 @@ fn check_every_answer(engine: &Engine<MemoryStorage>, t: TenantId) -> Result<(),
     }
 
     for product in PRODUCTS {
-        same::<GetProduct>(engine, t, product.into())?;
+        same::<GetProduct>(engine, t, at_least, product.into())?;
         same::<RelatedBlock>(
             engine,
             t,
+            at_least,
             RelatedParams {
                 product: product.into(),
                 limit: 2,
@@ -259,6 +270,7 @@ fn check_every_answer(engine: &Engine<MemoryStorage>, t: TenantId) -> Result<(),
             same::<ListCategoryPage>(
                 engine,
                 t,
+                at_least,
                 PageParams {
                     category: category.into(),
                     page,
@@ -270,21 +282,55 @@ fn check_every_answer(engine: &Engine<MemoryStorage>, t: TenantId) -> Result<(),
     Ok(())
 }
 
+/// Makes `op` through the catalog's single-operation method, if it has
+/// one this test uses; returns whether it did.
+fn write_directly(catalog: &Catalog<MemoryStorage>, t: TenantId, op: &WriteOp) -> bool {
+    let _ = match op {
+        WriteOp::UpsertProduct(input) => catalog.put_product(t, input).map(drop),
+        WriteOp::DeleteProduct { product } => catalog.delete_product(t, product),
+        WriteOp::SetPrice { sku, price } => catalog.set_price(t, sku, price),
+        WriteOp::AdjustStock {
+            sku,
+            delta,
+            allow_negative,
+        } => catalog
+            .adjust_stock(t, sku, *delta, *allow_negative)
+            .map(drop),
+        WriteOp::Link(Link::InCategory {
+            product,
+            category,
+            rank,
+        }) => catalog.link_category(t, product, category, *rank),
+        _ => return false,
+    };
+    true
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
     fn every_answer_equals_the_answer_from_scratch(
         budget in prop_oneof![Just(4usize), Just(10_000)],
-        requests in prop::collection::vec(prop::collection::vec(op(), 1..3), 1..40),
+        requests in prop::collection::vec(
+            (prop::collection::vec(op(), 1..3), any::<bool>()),
+            1..40,
+        ),
     ) {
         let (engine, t) = engine(budget);
-        check_every_answer(&engine, t)?;
-        for (i, ops) in requests.into_iter().enumerate() {
-            let request = Request { idempotency_key: format!("r{i}"), ops };
-            // A failed request changes nothing; the check proves that too.
-            let _ = engine.apply(t, &request);
-            check_every_answer(&engine, t)?;
+        check_every_answer(&engine, t, None)?;
+        for (i, (ops, direct)) in requests.into_iter().enumerate() {
+            // A failed write changes nothing; the check proves that too.
+            let at_least = match (direct, ops.as_slice()) {
+                // Through the catalog's own methods, which return no
+                // version: the closure must run for them all the same.
+                (true, [op]) if write_directly(engine.catalog(), t, op) => None,
+                _ => {
+                    let request = Request { idempotency_key: format!("r{i}"), ops };
+                    engine.apply(t, &request).ok().map(|ack| ack.version)
+                }
+            };
+            check_every_answer(&engine, t, at_least)?;
         }
         if budget > 100 {
             let stats = engine.stats();
