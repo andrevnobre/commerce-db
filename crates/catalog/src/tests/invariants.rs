@@ -1,0 +1,212 @@
+//! Checks that a tenant's keyspace is consistent.
+//!
+//! The primary records — product families, categories, attributes and their
+//! values, counters — determine every index entry: external id indexes, the
+//! category tree and children, category members, reverse related edges. The
+//! check derives the whole expected keyspace from the primary records and
+//! compares it with what is stored, key by key and value by value. A
+//! missing index entry, a stale one, or one with the wrong value fails it.
+
+use std::collections::BTreeMap;
+
+use keys::{Key, KeyReader, TenantId};
+use prost::Message;
+use storage::{Direction, KeyRange, Snapshot, Storage};
+
+use crate::layout::{self, ProductKey};
+use crate::model::{MAX_CATEGORY_DEPTH, MAX_RELATED};
+use crate::record::{Part, RecordType};
+use crate::{Catalog, stored};
+
+pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
+    let snapshot = catalog.storage().snapshot().unwrap();
+    let stored: BTreeMap<Vec<u8>, Vec<u8>> = snapshot
+        .scan(
+            &KeyRange::prefix(Key::tenant(t).finish()),
+            Direction::Forward,
+        )
+        .map(|pair| {
+            let (key, value) = pair.unwrap();
+            (key.to_vec(), value.to_vec())
+        })
+        .collect();
+    let get = |key: &[u8]| stored.get(key);
+
+    let mut expected = BTreeMap::new();
+    let mut derive = |key: Vec<u8>, value: Vec<u8>| {
+        assert!(
+            expected.insert(key.clone(), value).is_none(),
+            "two records derive {key:02X?}"
+        );
+    };
+    let mut max_ids: BTreeMap<RecordType, u64> = BTreeMap::new();
+    let mut related_counts: BTreeMap<u64, usize> = BTreeMap::new();
+
+    for (key, value) in &stored {
+        let mut reader = KeyReader::new(key);
+        reader.space().unwrap();
+        let record = RecordType::try_from(reader.u64().unwrap()).unwrap();
+        match record {
+            RecordType::IdCounter
+            | RecordType::Product
+            | RecordType::Category
+            | RecordType::Attribute => {
+                derive(key.clone(), value.clone());
+            }
+            _ => continue,
+        }
+        match record {
+            RecordType::Product => {
+                let p = reader.u64().unwrap();
+                bump(&mut max_ids, RecordType::Product, p);
+                let header = get(&ProductKey::Header.encode(t, p))
+                    .map(|value| stored::decode::<stored::ProductHeader>(value).unwrap())
+                    .unwrap_or_else(|| panic!("product {p} has parts but no header"));
+                match ProductKey::decode(t, p, key).unwrap() {
+                    ProductKey::Header => derive(
+                        layout::product_by_external_id(t, &header.external_id),
+                        stored::IdRef { id: p }.encode_to_vec(),
+                    ),
+                    ProductKey::Variant(v) => {
+                        assert!(
+                            v < header.next_variant,
+                            "variant {v} of {p} above the counter"
+                        );
+                        let variant: stored::Variant = stored::decode(value).unwrap();
+                        derive(
+                            layout::variant_by_external_id(t, &variant.external_id),
+                            stored::VariantRef {
+                                product: p,
+                                variant: v,
+                            }
+                            .encode_to_vec(),
+                        );
+                    }
+                    ProductKey::Price(v) | ProductKey::Stock(v) => assert!(
+                        get(&ProductKey::Variant(v).encode(t, p)).is_some(),
+                        "price or stock of missing variant {v} of {p}"
+                    ),
+                    ProductKey::Category(c) => {
+                        assert!(
+                            get(&layout::category(t, c)).is_some(),
+                            "{p} in missing category {c}"
+                        );
+                        let rank = stored::decode::<stored::Membership>(value).unwrap().rank;
+                        derive(layout::category_member(t, c, rank, p), Vec::new());
+                    }
+                    ProductKey::Related(q) => {
+                        assert_ne!(p, q, "product {p} related to itself");
+                        assert!(
+                            get(&ProductKey::Header.encode(t, q)).is_some(),
+                            "{p} shows missing product {q}"
+                        );
+                        *related_counts.entry(p).or_default() += 1;
+                        derive(layout::related_rev(t, q, p), Vec::new());
+                    }
+                }
+            }
+            RecordType::Category => {
+                let c = reader.u64().unwrap();
+                bump(&mut max_ids, RecordType::Category, c);
+                let category: stored::Category = stored::decode(value).unwrap();
+                let (&last, ancestors) = category.path.split_last().expect("empty path");
+                assert_eq!(last, c, "category {c} path ends elsewhere");
+                assert!(category.path.len() <= MAX_CATEGORY_DEPTH);
+                match ancestors.last() {
+                    None => assert_eq!(category.parent, 0, "root {c} has a parent"),
+                    Some(&parent) => {
+                        assert_eq!(
+                            category.parent, parent,
+                            "category {c} parent is not in its path"
+                        );
+                        let parent: stored::Category = stored::decode(
+                            get(&layout::category(t, parent)).expect("missing parent"),
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            parent.path, ancestors,
+                            "category {c} path disagrees with its parent's"
+                        );
+                    }
+                }
+                derive(layout::category_tree(t, &category.path), Vec::new());
+                derive(
+                    layout::category_child(t, category.parent, category.rank, c),
+                    Vec::new(),
+                );
+                derive(
+                    layout::category_by_external_id(t, &category.external_id),
+                    stored::IdRef { id: c }.encode_to_vec(),
+                );
+            }
+            RecordType::Attribute => {
+                let a = reader.u64().unwrap();
+                if reader.remaining().is_empty() {
+                    bump(&mut max_ids, RecordType::Attribute, a);
+                    let def: stored::Attribute = stored::decode(value).unwrap();
+                    derive(
+                        layout::attribute_by_name(t, &def.name),
+                        stored::IdRef { id: a }.encode_to_vec(),
+                    );
+                } else {
+                    assert_eq!(reader.u64().unwrap(), Part::Value.number());
+                    let v = reader.u64().unwrap();
+                    let def: stored::Attribute = stored::decode(
+                        get(&layout::attribute(t, a)).expect("value of missing attribute"),
+                    )
+                    .unwrap();
+                    assert!(
+                        v < def.next_value,
+                        "value {v} of attribute {a} above the counter"
+                    );
+                    let name: stored::Name = stored::decode(value).unwrap();
+                    derive(
+                        layout::attribute_value_by_name(t, a, &name.name),
+                        stored::IdRef { id: v }.encode_to_vec(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (record, max) in max_ids {
+        let counter = get(&layout::id_counter(t, record))
+            .map(|value| stored::decode::<stored::Counter>(value).unwrap().next)
+            .unwrap_or_else(|| panic!("{record:?} ids used without a counter"));
+        assert!(
+            max < counter,
+            "{record:?} id {max} is not below its counter {counter}"
+        );
+    }
+    for (product, count) in related_counts {
+        assert!(
+            count <= MAX_RELATED,
+            "product {product} shows {count} related"
+        );
+    }
+
+    if stored != expected {
+        let missing: Vec<_> = expected
+            .keys()
+            .filter(|key| !stored.contains_key(*key))
+            .collect();
+        let extra: Vec<_> = stored
+            .keys()
+            .filter(|key| !expected.contains_key(*key))
+            .collect();
+        let different: Vec<_> = expected
+            .iter()
+            .filter(|(key, value)| stored.get(*key).is_some_and(|stored| stored != *value))
+            .map(|(key, _)| key)
+            .collect();
+        panic!(
+            "keyspace of {t} is inconsistent\nmissing: {missing:02X?}\nextra: {extra:02X?}\nwrong value: {different:02X?}"
+        );
+    }
+}
+
+fn bump(max: &mut BTreeMap<RecordType, u64>, record: RecordType, id: u64) {
+    let entry = max.entry(record).or_default();
+    *entry = (*entry).max(id);
+}

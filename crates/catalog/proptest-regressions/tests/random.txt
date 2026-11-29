@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0ea61a2b5f87dcec71502d834f214e14f696afec650f54e8b4563fbc4d9387d2 # shrinks to ops = [PutCategory { category: 2, parent: None, rank: 0 }, PutCategory { category: 0, parent: None, rank: 0 }, MoveCategory { category: 2, parent: Some(0) }]
+cc 4cbdfcc61fabb7ee8e14faf7dbd7904616bcb6ae2443ef23e2baf126a31b1402 # shrinks to ops = [PutProduct { product: 0, sizes: [0] }, PutProduct { product: 2, sizes: [0] }, LinkRelated { product: 0, shown: 2, position: 0 }, DeleteProduct { product: 2 }]

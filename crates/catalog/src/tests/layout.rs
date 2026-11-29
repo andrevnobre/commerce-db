@@ -1,0 +1,269 @@
+//! Pins the on-disk format: record and part numbers, key bytes, value bytes.
+//!
+//! A failure here means a change to what is already on disk. If that is
+//! what you meant, it needs a new record type or tag instead (see
+//! `src/record.rs`), not an edit to these tests.
+
+use std::collections::BTreeMap;
+
+use prost::Message;
+
+use crate::layout::{self, ProductKey};
+use crate::record::{Part, RESERVED, RecordType};
+use crate::stored;
+
+use super::tenant;
+
+#[test]
+fn record_type_numbers_never_change() {
+    let pinned = [
+        (RecordType::Tenant, 1),
+        (RecordType::TenantByName, 2),
+        (RecordType::IdCounter, 3),
+        (RecordType::Product, 4),
+        (RecordType::ProductByExternalId, 5),
+        (RecordType::VariantByExternalId, 6),
+        (RecordType::Category, 7),
+        (RecordType::CategoryByExternalId, 8),
+        (RecordType::CategoryTree, 9),
+        (RecordType::CategoryChildren, 10),
+        (RecordType::CategoryMembers, 11),
+        (RecordType::RelatedToRev, 12),
+        (RecordType::Attribute, 13),
+        (RecordType::AttributeByName, 14),
+        (RecordType::AttributeValueByName, 15),
+    ];
+    assert_eq!(pinned.len(), RecordType::ALL.len());
+    for (record, number) in pinned {
+        assert_eq!(record.number(), number, "{record:?}");
+        assert_eq!(RecordType::try_from(number), Ok(record));
+    }
+}
+
+#[test]
+fn part_numbers_never_change() {
+    let pinned = [
+        (Part::Variant, 1),
+        (Part::Price, 2),
+        (Part::Stock, 3),
+        (Part::Category, 4),
+        (Part::Related, 5),
+        (Part::Value, 6),
+    ];
+    assert_eq!(pinned.len(), Part::ALL.len());
+    for (part, number) in pinned {
+        assert_eq!(part.number(), number, "{part:?}");
+        assert_eq!(Part::try_from(number), Ok(part));
+    }
+}
+
+#[test]
+fn reserved_numbers_are_not_reused() {
+    for &number in RESERVED {
+        assert!(
+            RecordType::try_from(number).is_err(),
+            "{number} is reserved"
+        );
+    }
+    assert!(RecordType::try_from(0).is_err());
+    assert!(Part::try_from(0).is_err());
+}
+
+#[test]
+fn keys_have_pinned_bytes() {
+    let t = tenant(7);
+    let cases: [(&str, Vec<u8>, &[u8]); 20] = [
+        ("tenant", layout::tenant(t), &[0x00, 0x01, 0x01, 0x01, 0x07]),
+        (
+            "tenant by name",
+            layout::tenant_by_name("acme"),
+            &[0x00, 0x01, 0x02, 0x61, 0x63, 0x6D, 0x65, 0x00, 0x01],
+        ),
+        (
+            "id counter",
+            layout::id_counter(t, RecordType::Product),
+            &[0x01, 0x07, 0x01, 0x03, 0x01, 0x04],
+        ),
+        (
+            "product header",
+            ProductKey::Header.encode(t, 42),
+            &[0x01, 0x07, 0x01, 0x04, 0x01, 0x2A],
+        ),
+        (
+            "variant",
+            ProductKey::Variant(3).encode(t, 42),
+            &[0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x01, 0x01, 0x03],
+        ),
+        (
+            "price",
+            ProductKey::Price(3).encode(t, 42),
+            &[
+                0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x01, 0x01, 0x03, 0x01, 0x02,
+            ],
+        ),
+        (
+            "stock",
+            ProductKey::Stock(3).encode(t, 42),
+            &[
+                0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x01, 0x01, 0x03, 0x01, 0x03,
+            ],
+        ),
+        (
+            "product in category",
+            ProductKey::Category(5).encode(t, 42),
+            &[0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x04, 0x01, 0x05],
+        ),
+        (
+            "related",
+            ProductKey::Related(9).encode(t, 42),
+            &[0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x05, 0x01, 0x09],
+        ),
+        (
+            "product by external id",
+            layout::product_by_external_id(t, "p"),
+            &[0x01, 0x07, 0x01, 0x05, 0x70, 0x00, 0x01],
+        ),
+        (
+            "variant by external id",
+            layout::variant_by_external_id(t, "s"),
+            &[0x01, 0x07, 0x01, 0x06, 0x73, 0x00, 0x01],
+        ),
+        (
+            "category",
+            layout::category(t, 5),
+            &[0x01, 0x07, 0x01, 0x07, 0x01, 0x05],
+        ),
+        (
+            "category by external id",
+            layout::category_by_external_id(t, "c"),
+            &[0x01, 0x07, 0x01, 0x08, 0x63, 0x00, 0x01],
+        ),
+        (
+            "category tree",
+            layout::category_tree(t, &[1, 7, 23]),
+            &[0x01, 0x07, 0x01, 0x09, 0x01, 0x01, 0x01, 0x07, 0x01, 0x17],
+        ),
+        (
+            "category child of a root",
+            layout::category_child(t, 0, 20, 23),
+            &[0x01, 0x07, 0x01, 0x0A, 0x00, 0x01, 0x14, 0x01, 0x17],
+        ),
+        (
+            "category member",
+            layout::category_member(t, 5, 10, 42),
+            &[0x01, 0x07, 0x01, 0x0B, 0x01, 0x05, 0x01, 0x0A, 0x01, 0x2A],
+        ),
+        (
+            "related, reverse",
+            layout::related_rev(t, 9, 42),
+            &[0x01, 0x07, 0x01, 0x0C, 0x01, 0x09, 0x01, 0x2A],
+        ),
+        (
+            "attribute",
+            layout::attribute(t, 3),
+            &[0x01, 0x07, 0x01, 0x0D, 0x01, 0x03],
+        ),
+        (
+            "attribute value",
+            layout::attribute_value(t, 3, 7),
+            &[0x01, 0x07, 0x01, 0x0D, 0x01, 0x03, 0x01, 0x06, 0x01, 0x07],
+        ),
+        (
+            "attribute value by name",
+            layout::attribute_value_by_name(t, 3, "M"),
+            &[0x01, 0x07, 0x01, 0x0F, 0x01, 0x03, 0x4D, 0x00, 0x01],
+        ),
+    ];
+    for (what, key, bytes) in cases {
+        assert_eq!(key, bytes, "{what}");
+    }
+    assert_eq!(
+        layout::attribute_by_name(t, "size"),
+        [0x01, 0x07, 0x01, 0x0E, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x01]
+    );
+}
+
+#[test]
+fn product_keys_read_back() {
+    let t = tenant(7);
+    for key in [
+        ProductKey::Header,
+        ProductKey::Variant(3),
+        ProductKey::Price(3),
+        ProductKey::Stock(300),
+        ProductKey::Category(5),
+        ProductKey::Related(1 << 40),
+    ] {
+        assert_eq!(ProductKey::decode(t, 42, &key.encode(t, 42)).unwrap(), key);
+    }
+    // Another product's key is not this product's.
+    assert!(ProductKey::decode(t, 4, &ProductKey::Header.encode(t, 42)).is_err());
+}
+
+#[test]
+fn a_product_family_sorts_header_first_then_variants_with_their_parts() {
+    let t = tenant(7);
+    let keys = [
+        ProductKey::Header,
+        ProductKey::Variant(1),
+        ProductKey::Price(1),
+        ProductKey::Stock(1),
+        ProductKey::Variant(2),
+        ProductKey::Price(2),
+        ProductKey::Category(1),
+        ProductKey::Related(1),
+    ]
+    .map(|key| key.encode(t, 42));
+    assert!(keys.is_sorted());
+    let family = layout::product_family(t, 42);
+    assert!(keys.iter().all(|key| family.contains(key)));
+    assert!(!family.contains(&ProductKey::Header.encode(t, 420)));
+    assert!(!family.contains(&ProductKey::Header.encode(t, 4)));
+}
+
+#[test]
+fn values_have_pinned_bytes() {
+    let header = stored::ProductHeader {
+        external_id: "p".into(),
+        status: stored::Status::Active.into(),
+        title: String::new(),
+        description: String::new(),
+        attributes: BTreeMap::from([(
+            3,
+            stored::AttributeValue {
+                value: Some(stored::Value::Enum(7)),
+            },
+        )]),
+        next_variant: 2,
+    };
+    assert_eq!(
+        header.encode_to_vec(),
+        [
+            0x0A, 0x01, 0x70, // external_id = "p"
+            0x10, 0x02, // status = Active
+            0x2A, 0x06, 0x08, 0x03, 0x12, 0x02, 0x08, 0x07, // attributes {3: Enum(7)}
+            0x30, 0x02, // next_variant = 2
+        ]
+    );
+
+    let category = stored::Category {
+        external_id: "c".into(),
+        name: String::new(),
+        slug: String::new(),
+        parent: 0,
+        rank: 20,
+        path: vec![1, 7, 23],
+    };
+    assert_eq!(
+        category.encode_to_vec(),
+        [
+            0x0A, 0x01, 0x63, // external_id = "c"
+            0x28, 0x14, // rank = 20
+            0x32, 0x03, 0x01, 0x07, 0x17, // path = [1, 7, 23], packed
+        ]
+    );
+
+    assert_eq!(stored::Stock { quantity: -1 }.encode_to_vec(), [0x08, 0x01]);
+    // An index entry with no content costs nothing.
+    assert!(stored::Membership { rank: 0 }.encode_to_vec().is_empty());
+}

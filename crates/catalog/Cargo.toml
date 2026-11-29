@@ -1,0 +1,22 @@
+[package]
+name = "catalog"
+version = "0.0.0"
+description = "The commerce data model — products, variants, categories, attributes and edges — on the storage layer"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keys = { path = "../keys" }
+prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
+storage = { path = "../storage" }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = "1.12.0"
+tempfile = "3.27.0"
