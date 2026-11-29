@@ -1521,8 +1521,9 @@ shape it:
    default. Every failure inside a request carries the index of the
    operation that failed.
 
-The request stops at the durable batch. Running the closure, and whether it
-runs under the tenant's lock, is left to #12; see the open questions.
+The request stops at the durable batch. The closure runs right after it,
+under the same lock, like every write's; see
+[The invalidation closure](#the-invalidation-closure).
 
 ### The built-in shapes
 
@@ -1642,19 +1643,64 @@ was made from. Eight decisions:
    its tags is returned to its reader but not kept. The memory is bounded:
    past 16,384 tags the older half is forgotten and becomes a floor, below
    which no answer is kept.
-8. **A kept answer reports the version it was computed at.** A read that
-   must see a later version computes a fresh answer, which replaces the
-   kept one. A kept answer is in fact correct up to the latest write whose
-   invalidation has run, but reporting that needs invalidations to run in
-   write order, which is #12's question.
+8. **A kept answer reports the version it was computed at** — superseded
+   by the closure's high-water mark, below.
 
-What is left to #12: `Engine::apply` invalidates after the batch is durable
-and before it returns, so a read that starts after the acknowledgement does
-not see a dropped answer, but it does so outside the tenant lock, so two
-writes' invalidations may run out of order. Running them under the lock,
-recomputing hot answers eagerly instead of dropping them, and what happens
-when the process fails between the write and its invalidation are the
-closure's to decide.
+### The invalidation closure
+
+A write's closure is every answer it makes stale, in every shape (#12).
+With tags it is a union: the tags the write changed, looked up in the
+index from tag to answers. What #12 decides is when and where that runs,
+so that no read after the acknowledgement sees an old value
+([§5.2](#52-correct-invalidation-by-construction-mechanism),
+[§8](#8-consistency-architecture)). Five decisions:
+
+1. **The closure hangs off the catalog, not off one entry point.** The
+   catalog takes an `Observer` and calls it for every write to a tenant,
+   from the single place every batch goes through, whichever method made
+   it: a request or a single-operation shortcut. The engine is that
+   observer. No write path can skip the closure, by construction rather
+   than by a rule each caller must remember — the argument of
+   [§9](#isolation-is-structural) and of deriving tags from keys. Every
+   tenant write now pays the tag translation, a few snapshot reads per
+   changed key, and a write whose keys are not catalog records fails
+   before its batch.
+2. **It runs under the tenant's write lock, after the batch is durable and
+   before the write returns.** So closures run in write order, one at a
+   time per tenant, and a read that starts after the acknowledgement never
+   gets an answer the write changed. Invalidating is in-memory work —
+   index lookups and removals — small next to the durable write it
+   follows, and the engine measures it (decision 5). The observer is
+   called for every write, including those that change nothing an answer
+   shows, and after the id counters are updated, so a panicking observer
+   cannot make ids be reused.
+3. **A kept answer is correct up to the tenant's last closure.** Because
+   closures run in order, the version of the last one is a high-water
+   mark: a kept answer that no closure dropped is correct at it, whatever
+   version it was computed at. Answers are reported at that version, so
+   read-your-writes — a read that must see the write its caller just
+   made — is served from a kept answer whenever the write did not change
+   it, instead of recomputing on every read after a write.
+4. **Drop, do not recompute — for now.** Recomputing the closure's answers
+   before the acknowledgement makes a write's latency proportional to its
+   closure (a price shown on 200 listings recomputes 200 pages);
+   recomputing hot ones after it in the background changes only the
+   latency of the first read after a write, never correctness, and that
+   read is already coalesced. Whether that first read is a problem is a
+   question for the benchmarks (#14), not something to build ahead of
+   them.
+5. **A closure that fails halfway drops every answer of its tenant.** If
+   the process dies after the write, the answers die with it: they live in
+   the same process, and after a restart everything is recomputed from the
+   storage, which has the write. The case that is left is a closure that
+   panics without killing the process: some answer it should have dropped
+   may remain, and the client's retry would find the stored outcome and
+   be replayed with no closure at all. So on a panic the tenant's answers
+   are all dropped, and no answer computed before that write is kept
+   afterwards, before the panic goes on. The engine reports, per write,
+   how many closures ran, the largest one, the time spent in them, and
+   how many times a tenant was cleared — what #14 needs to measure the
+   closure.
 
 ## 15. Behaviour under load
 
@@ -1855,12 +1901,12 @@ search quality against a dedicated search engine.
 - Where phase 2 meets the payment provider: how an order's payment state is
   updated from provider callbacks without reintroducing the reconciliation jobs
   this project exists to remove ([§4](#4-scope-and-non-goals))
-- Whether the invalidation closure runs under the tenant's write lock, so
-  that closures apply in write order and a kept answer can report the
-  latest version it is correct at, and what happens when it fails after
-  the write is durable: a retry would find the stored outcome and replay it
-  without the closure ever having run ([§14](#the-write-path),
-  [§14](#materialized-answers))
+- Whether hot answers should be recomputed after a write rather than only
+  dropped, once the benchmarks show what the first read after a write
+  costs ([§14](#the-invalidation-closure))
+- How the closure reaches answers held elsewhere — replicas, an edge
+  cache, a provider's CDN through the invalidation stream — where they do
+  not die with the process ([§14](#the-invalidation-closure))
 - Whether the answer budget should count bytes rather than answers, and
   whether a cap over all tenants is needed on top of the per-tenant ones
   ([§14](#materialized-answers))

@@ -13,10 +13,10 @@
 //!    [`GC_PER_WRITE`] expired keys.
 //!
 //! Only successes are kept: a failed request changed nothing, so running it
-//! again cannot apply anything twice. [`Catalog::apply_tracked`] also says
-//! what the request changed, as [`Tag`]s, read from the batch before it is
-//! applied ([`crate::tags`]). The invalidation closure (#12) comes after the
-//! batch; whether it runs under the lock is for #12 to decide.
+//! again cannot apply anything twice. Like every write, a request reports
+//! what it changed, as [`Tag`]s, to the catalog's
+//! [`Observer`](crate::Observer) before it returns, under the lock;
+//! [`Catalog::apply_tracked`] returns them too.
 
 use std::collections::BTreeSet;
 
@@ -29,7 +29,7 @@ use crate::model::{
     Ack, AttributeKind, AttributeValue, Attributes, IDEMPOTENCY_WINDOW, Link, OpResult, Request,
     Status, Tag, Unlink, Version, WriteOp,
 };
-use crate::{Catalog, Error, Result, attributes, categories, layout, products, stored, tags};
+use crate::{Catalog, Error, Result, attributes, categories, layout, products, stored};
 
 /// Most expired idempotency keys one request removes. A request adds one
 /// key, so collection keeps up and catches up after a burst.
@@ -66,7 +66,7 @@ impl<S: Storage> Catalog<S> {
         let window = IDEMPOTENCY_WINDOW.as_secs();
         let id = request.idempotency_key.as_str();
 
-        let ((results, changed, replayed), seq) = self.write_versioned(tenant, |tx| {
+        let written = self.write_versioned(tenant, |tx| {
             let tenant = tx.view.tenant();
             let key = layout::idempotency(tenant, id);
             if let Some(record) = tx.view.get::<stored::IdempotencyRecord>(&key)? {
@@ -79,7 +79,7 @@ impl<S: Storage> Catalog<S> {
                         .iter()
                         .map(op_result)
                         .collect::<Result<_>>()?;
-                    return Ok((results, BTreeSet::new(), true));
+                    return Ok((results, true));
                 }
                 // Expired: the request applies again, and its new outcome
                 // replaces this one.
@@ -95,7 +95,6 @@ impl<S: Storage> Catalog<S> {
                 results.push(result);
             }
 
-            let changed = tags::changed(&tx.view)?;
             if let Some(oldest_valid) = now.checked_sub(window) {
                 collect_expired(tx, oldest_valid + 1)?;
             }
@@ -111,16 +110,16 @@ impl<S: Storage> Catalog<S> {
                 },
             )?;
             tx.put_empty(layout::idempotency_by_time(tenant, now, id))?;
-            Ok((results, changed, false))
+            Ok((results, false))
         })?;
-
+        let (results, replayed) = written.result;
         Ok(Applied {
             ack: Ack {
                 results,
-                version: Version(seq),
+                version: Version(written.seq),
                 replayed,
             },
-            changed,
+            changed: written.changed,
         })
     }
 }
