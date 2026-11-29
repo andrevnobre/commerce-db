@@ -79,6 +79,15 @@ memory or from a directory:
 cargo run --release -p server -- --listen 127.0.0.1:50051 [--dir PATH]
 ```
 
+From Go, through the [SDK](sdk/go):
+
+```go
+conn, _ := commercedb.Dial("127.0.0.1:50051")
+store := conn.Store("loja-demo")
+_ = store.SetPrice(ctx, "CB-M", commercedb.BRL(49_90))
+page, _ := store.GetProduct(ctx, "camiseta-basica") // sees the new price
+```
+
 To measure write-to-visible latency ([§17](docs/design.md#the-write-to-visible-probe)):
 
 ```sh

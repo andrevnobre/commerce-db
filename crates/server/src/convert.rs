@@ -208,34 +208,24 @@ fn write_op(op: proto::WriteOp) -> Result<WriteOp, String> {
             from: op.from,
             to: op.to,
         },
-        Op::Link(link) => {
-            use proto::link::Edge;
-            WriteOp::Link(match link.edge.ok_or("link has no edge")? {
-                Edge::InCategory(edge) => Link::InCategory {
-                    product: edge.product,
-                    category: edge.category,
-                    rank: edge.rank,
-                },
-                Edge::RelatedTo(edge) => Link::RelatedTo {
-                    product: edge.product,
-                    shown: edge.shown,
-                    position: edge.position,
-                },
-            })
-        }
-        Op::Unlink(unlink) => {
-            use proto::unlink::Edge;
-            WriteOp::Unlink(match unlink.edge.ok_or("unlink has no edge")? {
-                Edge::InCategory(edge) => Unlink::InCategory {
-                    product: edge.product,
-                    category: edge.category,
-                },
-                Edge::RelatedTo(edge) => Unlink::RelatedTo {
-                    product: edge.product,
-                    shown: edge.shown,
-                },
-            })
-        }
+        Op::LinkCategory(op) => WriteOp::Link(Link::InCategory {
+            product: op.product,
+            category: op.category,
+            rank: op.rank,
+        }),
+        Op::UnlinkCategory(op) => WriteOp::Unlink(Unlink::InCategory {
+            product: op.product,
+            category: op.category,
+        }),
+        Op::LinkRelated(op) => WriteOp::Link(Link::RelatedTo {
+            product: op.product,
+            shown: op.shown,
+            position: op.position,
+        }),
+        Op::UnlinkRelated(op) => WriteOp::Unlink(Unlink::RelatedTo {
+            product: op.product,
+            shown: op.shown,
+        }),
     })
 }
 

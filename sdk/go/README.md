@@ -1,0 +1,40 @@
+# commerce-db Go SDK
+
+```sh
+go get github.com/andrevnobre/commerce-db/sdk/go
+```
+
+```go
+conn, err := commercedb.Dial("127.0.0.1:50051")
+defer conn.Close()
+store := conn.Store("loja-demo")
+
+// One write: idempotent, retried safely on UNAVAILABLE.
+err = store.SetPrice(ctx, "CB-M", commercedb.BRL(49_90))
+
+// A read through the same Store sees that write.
+page, err := store.GetProduct(ctx, "camiseta-basica")
+
+// Several operations, atomically, keyed by the order they belong to:
+// sending it again applies nothing and returns the same results.
+ack, err := store.Apply(ctx, "pedido-1001",
+	commercedb.AdjustStock("CB-M", -1),
+	commercedb.AdjustStock("CB-G", -2))
+
+// Errors say what to do next, and what failed.
+var e *commercedb.Error
+if errors.As(err, &e) && e.InsufficientStock != nil {
+	fmt.Println(e.InsufficientStock.SKU, "has", e.InsufficientStock.Stock)
+}
+```
+
+- `commercedb` is the SDK; `commercev1` is the code generated from
+  [`commerce.proto`](../../crates/server/proto/commerce/v1/commerce.proto),
+  for anything the SDK does not cover.
+- After changing the contract, run `buf generate` here; CI checks that the
+  committed code matches.
+- `go test ./...` runs the SDK's tests against an in-memory fake; with
+  `COMMERCEDB_ADDR` set to a running server, it also runs them end to end.
+
+What the SDK adds over the generated code, and why, is in
+[`docs/design.md`](../../docs/design.md) §14, *Client libraries*.

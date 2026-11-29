@@ -77,12 +77,10 @@ fn product(id: &str, amount: u64) -> Op {
 }
 
 fn in_category(product: &str, category: &str) -> Op {
-    Op::Link(proto::Link {
-        edge: Some(proto::link::Edge::InCategory(proto::InCategory {
-            product: product.into(),
-            category: category.into(),
-            rank: 0,
-        })),
+    Op::LinkCategory(proto::LinkCategory {
+        product: product.into(),
+        category: category.into(),
+        rank: 0,
     })
 }
 
@@ -136,12 +134,10 @@ async fn storefront() -> (Clients, Vec<u8>) {
                     delta: 5,
                     allow_negative: false,
                 }),
-                Op::Link(proto::Link {
-                    edge: Some(proto::link::Edge::RelatedTo(proto::RelatedTo {
-                        product: "p1".into(),
-                        shown: "p2".into(),
-                        position: 0,
-                    })),
+                Op::LinkRelated(proto::LinkRelated {
+                    product: "p1".into(),
+                    shown: "p2".into(),
+                    position: 0,
                 }),
             ],
         ))

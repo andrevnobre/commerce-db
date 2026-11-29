@@ -1,0 +1,17 @@
+# Generates ./commercev1 from the server's contract. Run `buf generate`
+# here after changing crates/server/proto; CI fails if the result differs
+# from what is committed. Tool versions are pinned in .github/workflows/ci.yml.
+version: v2
+inputs:
+  - directory: ../../crates/server/proto
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt:
+      - module=github.com/andrevnobre/commerce-db/sdk/go
+      - Mcommerce/v1/commerce.proto=github.com/andrevnobre/commerce-db/sdk/go/commercev1;commercev1
+  - local: protoc-gen-go-grpc
+    out: .
+    opt:
+      - module=github.com/andrevnobre/commerce-db/sdk/go
+      - Mcommerce/v1/commerce.proto=github.com/andrevnobre/commerce-db/sdk/go/commercev1;commercev1
