@@ -476,9 +476,10 @@ year.
 
 ### Wire protocol
 
-gRPC with typed request/response. The ICP integrates from generated code, not
-from a human at a REPL, so a typed surface is more productive than a textual
-one at request time.
+gRPC with typed request/response. The ICP integrates from code, not from a
+human at a REPL, so a typed surface is more productive than a textual one at
+request time. That code is a client library per language, built on the
+generated code ([§14](#client-libraries)).
 
 **Streaming is designed into the protocol from the start, implemented in v2.**
 Because the engine already computes the invalidation closure, it can push
@@ -1711,8 +1712,8 @@ decisions:
 1. **One typed method per built-in shape.** `GetProduct`,
    `ListCategoryPage` and `RelatedBlock`, each with its own request and
    response, rather than one generic `Answer(shape, params)`. The callers
-   integrate from generated code ([§7](#wire-protocol)), and a method per
-   shape is what makes that code typed; tracing and metrics per method work
+   integrate from typed code ([§7](#wire-protocol)), and a method per
+   shape is what makes the generated code, and the SDKs over it, typed; tracing and metrics per method work
    unchanged. Shapes registered through the DSL cannot each have a method;
    they will need a generic call beside these, decided with the DSL.
 2. **Services follow the callers of [§7](#how-applications-connect).**
@@ -1765,6 +1766,55 @@ What this version leaves out: credentials (the transport is open,
 the blocking pool cannot be cancelled halfway; bulk import, a client
 stream of its own ([§7](#bulk-import-is-a-separate-path)); and the
 inspection API.
+
+### Client libraries
+
+Writing clients against the server in Rust and in Go (#34) showed that the
+generated code alone is a poor way in: a hundred lines to connect, load a
+product, read it back and sell a unit. Some of that weight is gRPC's —
+channels, `oneof` wrappers, pointers for optional fields — and some was
+ours. Five decisions:
+
+1. **The protocol stays small; ergonomics live in client libraries.** The
+   wire contract carries the guarantees — atomic requests, idempotency
+   keys, versions — and changes rarely, under the rules of a stored
+   format. Convenience belongs to an SDK per language, where it can change
+   freely. This revises [§7](#wire-protocol)'s premise that providers
+   integrate from generated code: they integrate through an SDK, and the
+   generated code is the escape hatch underneath it.
+2. **Links are flat operations.** `LinkCategory`, `UnlinkCategory`,
+   `LinkRelated` and `UnlinkRelated` replace `Link` and `Unlink`, each a
+   `oneof` of edges: three levels of nesting for "put this product in that
+   category". A breaking change to `commerce.v1`, made while nothing
+   depends on it; the old field numbers and names are reserved.
+3. **No single-operation RPCs.** Every write goes through `Apply`, so every
+   write is a request with a key, a version and one code path on the
+   server. `SetPrice(sku, price)` exists, in the SDK, as one line over
+   `Apply`.
+4. **The SDK makes the guarantees free, not optional.** In the Go SDK
+   (`sdk/go`, the first, for the providers' most likely language):
+   - one connection serves many stores, and a `Store` names its tenant
+     once;
+   - a write without a key gets a random one, and the SDK's own retries on
+     `UNAVAILABLE` resend it, so a write applies at most once however the
+     network fails — the caller passes its own key, such as an order id,
+     to cover its own retries;
+   - a `Store` remembers the newest version it has seen and sends it with
+     every read, so read-your-writes needs no code. It is on by default:
+     on one node a fresh snapshot always sees an acknowledged write, so it
+     costs nothing, and where it will cost — replicas — it is the
+     guarantee [§10](#read-your-writes-is-the-failure-mode-users-actually-notice)
+     says users notice. Keeping the newest version means comparing two,
+     which the protocol does not offer; the SDK reads the sequence number
+     inside the token, which it may because it ships with the server, and
+     other clients must not;
+   - errors arrive typed: the code, whether a retry can help, the failed
+     operation's index, and an oversell's stock.
+5. **SDKs live in this repository and run in its CI.** `sdk/<language>`,
+   with the generated code committed — Go expects it, so `go get` works —
+   and CI checks it against the contract, then runs the SDK's tests
+   against a real server. Go first; TypeScript is the likely next one.
+   Other languages use the generated code.
 
 ## 15. Behaviour under load
 
@@ -2041,6 +2091,9 @@ share a sync, is what that number asks for.
   ([§14](#the-wire-protocol))
 - Whether calls honour deadlines, which needs the engine's work to be
   cancellable or bounded ([§14](#the-wire-protocol))
+- Whether versions should be comparable in the contract, so that clients
+  other than the SDKs can keep the newest of several
+  ([§14](#client-libraries))
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))
