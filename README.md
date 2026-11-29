@@ -5,8 +5,10 @@ stock or availability is visible on every read surface — product page,
 category listings, facets, search — within milliseconds, with no sync
 pipeline to operate.
 
-> **Status:** early. The design is written; implementation has just started
-> with the storage layer (milestone M0). Nothing here is usable yet.
+> **Status:** early. The design is written, and the storage layer is done
+> (milestone M0): a write-ahead log with crash recovery, log rewriting, and
+> order-preserving keys, tested against crashes at every byte of the log.
+> Next is the commerce core (M1). Nothing here is usable yet.
 
 ## The problem
 
@@ -66,6 +68,14 @@ Requires [rustup](https://rustup.rs); the toolchain version is pinned in
 cargo build
 cargo test
 ```
+
+## Contributing
+
+Pull requests are welcome. For anything larger than a small fix, open an
+issue first, so the approach can be agreed before the code is written: the
+design is still moving, and [the design document](docs/design.md) records
+why things are the way they are. Run `cargo fmt`, `cargo clippy` and
+`cargo test` before opening a pull request; CI runs all three.
 
 ## Licence
 
