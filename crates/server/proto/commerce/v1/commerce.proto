@@ -1,0 +1,412 @@
+// The commerce-db wire protocol, version 1.
+//
+// The rules of a stored format apply: a field number is never changed or
+// reused (retired ones are `reserved`), and a field never changes type. An
+// incompatible change is a new package, commerce.v2, served beside this
+// one for a while.
+//
+// Every request names its tenant. A version is opaque bytes: keep the one
+// a write's Ack returns and pass it back as `at_least` to read your write.
+// The decisions behind this file are in docs/design.md §14, "The wire
+// protocol".
+
+syntax = "proto3";
+
+package commerce.v1;
+
+// ---- Reads: the built-in shapes ---------------------------------------------
+
+// The built-in read shapes, one method each.
+service Storefront {
+  // A product page. No `product` when the product does not exist or is
+  // not shown (draft or archived).
+  rpc GetProduct(GetProductRequest) returns (GetProductResponse);
+  // One page of the products directly in a category, by rank, counting
+  // only products a storefront shows.
+  rpc ListCategoryPage(ListCategoryPageRequest) returns (ListCategoryPageResponse);
+  // The first products of a product's related block.
+  rpc RelatedBlock(RelatedBlockRequest) returns (RelatedBlockResponse);
+}
+
+message GetProductRequest {
+  string tenant = 1;
+  // The product's external id.
+  string product = 2;
+  // Fails with UNAVAILABLE rather than answer from before this version.
+  bytes at_least = 3;
+}
+
+message GetProductResponse {
+  optional ProductView product = 1;
+  // The version the answer is correct at.
+  bytes version = 2;
+}
+
+message ListCategoryPageRequest {
+  string tenant = 1;
+  string category = 2;
+  // From 0.
+  uint32 page = 3;
+  // 1 to 100.
+  uint32 size = 4;
+  bytes at_least = 5;
+}
+
+message ListCategoryPageResponse {
+  // Absent when the category does not exist.
+  optional CategoryPage page = 1;
+  bytes version = 2;
+}
+
+message RelatedBlockRequest {
+  string tenant = 1;
+  string product = 2;
+  // 1 to 100.
+  uint32 limit = 3;
+  bytes at_least = 4;
+}
+
+message RelatedBlockResponse {
+  // Absent when the product does not exist or is not shown.
+  optional RelatedProducts related = 1;
+  bytes version = 2;
+}
+
+message RelatedProducts {
+  repeated ProductCard products = 1;
+}
+
+message ProductView {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  map<string, AttributeValue> attributes = 4;
+  repeated VariantView variants = 5;
+  // One breadcrumb, root first, per category the product is directly in.
+  repeated Breadcrumb breadcrumbs = 6;
+  // The lowest price among the variants that can be bought, or among all
+  // priced variants if none can.
+  optional Price price_from = 7;
+  bool purchasable = 8;
+}
+
+message VariantView {
+  string sku = 1;
+  // The product's attributes with the variant's own over them.
+  map<string, AttributeValue> attributes = 2;
+  optional Price price = 3;
+  int64 stock = 4;
+  bool available = 5;
+  // Offered, in stock and priced.
+  bool purchasable = 6;
+}
+
+message ProductCard {
+  string id = 1;
+  string title = 2;
+  optional Price price_from = 3;
+  bool purchasable = 4;
+}
+
+message CategoryPage {
+  // Root first, ending with the category.
+  repeated CategoryRef breadcrumb = 1;
+  repeated ProductCard products = 2;
+  bool has_next = 3;
+}
+
+message Breadcrumb {
+  repeated CategoryRef categories = 1;
+}
+
+message CategoryRef {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+}
+
+message Price {
+  // In the currency's minor unit: 1990 is BRL 19.90.
+  uint64 amount_minor = 1;
+  // ISO 4217.
+  string currency = 2;
+}
+
+message AttributeValue {
+  oneof value {
+    // An enum attribute: a declared value's name.
+    string enum = 1;
+    // An enum set: declared values' names.
+    EnumSet enum_set = 2;
+    // An integer attribute, scaled: the value is integer / 10^scale.
+    sint64 integer = 3;
+    bool bool = 4;
+    string text = 5;
+  }
+}
+
+message EnumSet {
+  repeated string values = 1;
+}
+
+// ---- Writes -----------------------------------------------------------------
+
+// Typed writes, applied atomically and at most once per idempotency key.
+service Writes {
+  // Applies every operation or none. A retry with the same key and
+  // operations returns the original results with `replayed` set; with the
+  // same key and other operations, ALREADY_EXISTS. The Ack is sent after
+  // every answer the request changed has been dropped.
+  rpc Apply(ApplyRequest) returns (Ack);
+}
+
+message ApplyRequest {
+  string tenant = 1;
+  // Unique per intended change, and sent again unchanged on a retry.
+  string idempotency_key = 2;
+  // Applied in order; each sees what the earlier ones wrote.
+  repeated WriteOp ops = 3;
+}
+
+message WriteOp {
+  oneof op {
+    ProductInput upsert_product = 1;
+    DeleteProduct delete_product = 2;
+    SetPrice set_price = 3;
+    AdjustStock adjust_stock = 4;
+    SetAvailability set_availability = 5;
+    CategoryInput put_category = 6;
+    MoveCategory move_category = 7;
+    DeleteCategory delete_category = 8;
+    DefineAttribute define_attribute = 9;
+    AddEnumValue add_enum_value = 10;
+    RenameEnumValue rename_enum_value = 11;
+    Link link = 12;
+    Unlink unlink = 13;
+  }
+}
+
+message ProductInput {
+  string external_id = 1;
+  Status status = 2;
+  string title = 3;
+  string description = 4;
+  map<string, AttributeValue> attributes = 5;
+  // At least one.
+  repeated VariantInput variants = 6;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_DRAFT = 1;
+  STATUS_ACTIVE = 2;
+  STATUS_ARCHIVED = 3;
+}
+
+message VariantInput {
+  string external_id = 1;
+  map<string, AttributeValue> attributes = 2;
+  // Absent keeps the current price.
+  optional Price price = 3;
+}
+
+message DeleteProduct {
+  string product = 1;
+}
+
+message SetPrice {
+  string sku = 1;
+  Price price = 2;
+}
+
+message AdjustStock {
+  string sku = 1;
+  // Negative to remove.
+  int64 delta = 2;
+  // Whether a decrease may take the stock below zero; if not, such a
+  // decrease fails the request with FAILED_PRECONDITION.
+  bool allow_negative = 3;
+}
+
+message SetAvailability {
+  string sku = 1;
+  bool available = 2;
+}
+
+message CategoryInput {
+  string external_id = 1;
+  string name = 2;
+  string slug = 3;
+  // Absent for a root. Fixed once created: MoveCategory changes it.
+  optional string parent = 4;
+  uint64 rank = 5;
+}
+
+message MoveCategory {
+  string category = 1;
+  // Absent makes it a root.
+  optional string parent = 2;
+}
+
+message DeleteCategory {
+  string category = 1;
+}
+
+message DefineAttribute {
+  string name = 1;
+  AttributeKind kind = 2;
+  // For KIND_INTEGER: decimal places, at most 18.
+  uint32 scale = 3;
+}
+
+enum AttributeKind {
+  ATTRIBUTE_KIND_UNSPECIFIED = 0;
+  ATTRIBUTE_KIND_ENUM = 1;
+  ATTRIBUTE_KIND_ENUM_SET = 2;
+  ATTRIBUTE_KIND_INTEGER = 3;
+  ATTRIBUTE_KIND_BOOL = 4;
+  ATTRIBUTE_KIND_TEXT = 5;
+}
+
+message AddEnumValue {
+  string attribute = 1;
+  string value = 2;
+}
+
+message RenameEnumValue {
+  string attribute = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message Link {
+  oneof edge {
+    InCategory in_category = 1;
+    RelatedTo related_to = 2;
+  }
+}
+
+message Unlink {
+  oneof edge {
+    InCategory in_category = 1;
+    RelatedTo related_to = 2;
+  }
+}
+
+// In a Link, rank is the product's rank in the category; in an Unlink it
+// is ignored.
+message InCategory {
+  string product = 1;
+  string category = 2;
+  uint64 rank = 3;
+}
+
+// In a Link, position is the shown product's place in the block; in an
+// Unlink it is ignored.
+message RelatedTo {
+  string product = 1;
+  string shown = 2;
+  uint64 position = 3;
+}
+
+message Ack {
+  // One per operation, in request order.
+  repeated OpResult results = 1;
+  // Pass it as `at_least` to read this write.
+  bytes version = 2;
+  // A retry's answer: nothing was applied this time.
+  bool replayed = 3;
+}
+
+message OpResult {
+  oneof result {
+    // Applied, nothing to report.
+    Done done = 1;
+    // An upsert created the record.
+    Done created = 2;
+    // An upsert replaced the record.
+    Done updated = 3;
+    // The stock after an adjustment.
+    sint64 stock = 4;
+    // Whether an unlink removed an edge.
+    bool unlinked = 5;
+  }
+}
+
+message Done {}
+
+// Sent in a failed call's status details, as google.rpc.Status would carry
+// it: which operation of a request failed, and why in a machine-readable
+// form.
+message ErrorDetail {
+  // The failed operation's index in the request, when one failed.
+  optional uint32 op_index = 1;
+  oneof reason {
+    InsufficientStock insufficient_stock = 2;
+  }
+}
+
+message InsufficientStock {
+  string sku = 1;
+  // Before the decrease.
+  int64 stock = 2;
+}
+
+// ---- Invalidations ----------------------------------------------------------
+
+// What every write changed, as it happens: what a provider needs to purge
+// its own cache or CDN. Defined now so the protocol does not change shape
+// when it is served; until then Subscribe answers UNIMPLEMENTED.
+service Invalidations {
+  rpc Subscribe(SubscribeRequest) returns (stream Invalidation);
+}
+
+message SubscribeRequest {
+  string tenant = 1;
+  // Resume after this version; empty for from now on.
+  bytes after = 2;
+}
+
+message Invalidation {
+  // The write's version. Invalidations arrive in version order.
+  bytes version = 1;
+  // What the write changed: any answer or cache entry depending on one of
+  // these is stale from this version on.
+  repeated Tag tags = 2;
+  // Set when the stream cannot say what changed — the subscriber fell
+  // behind, or the engine lost track: drop everything of the tenant.
+  bool reset = 3;
+}
+
+// A part of a tenant's data that answers depend on, named by external id.
+message Tag {
+  oneof kind {
+    // Whatever a product page shows of the product.
+    string product = 1;
+    // What a product card shows, and whether the product is shown.
+    string product_card = 2;
+    // Which products a product's related block shows.
+    string related = 3;
+    // A category as a breadcrumb shows it.
+    string category = 4;
+    // Which products are directly in a category, and their ranks.
+    string category_members = 5;
+    // An attribute's definition and enum value names.
+    string attribute = 6;
+  }
+}
+
+// ---- Administration ---------------------------------------------------------
+
+// Until the control plane exists (docs/design.md §12), tenants are
+// created here. Unauthenticated, like everything in this version.
+service Admin {
+  // ALREADY_EXISTS if the name is taken.
+  rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
+}
+
+message CreateTenantRequest {
+  string name = 1;
+}
+
+message CreateTenantResponse {}
