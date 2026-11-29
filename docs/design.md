@@ -1524,6 +1524,50 @@ shape it:
 The request stops at the durable batch. Running the closure, and whether it
 runs under the tenant's lock, is left to #12; see the open questions.
 
+### The built-in shapes
+
+The first three shapes of [§7](#closed-at-request-time-open-at-deploy-time)
+— `get_product`, `list_category_page`, `related_block` — are written by hand
+in the `shapes` crate, before any DSL, so that materialization (#11) and the
+closure (#12) are built against something concrete and the DSL later has a
+known target. Seven decisions shape them:
+
+1. **A crate above the catalog's public API.** `shapes` depends on
+   `catalog`, never on its layout. What the catalog had to add is a
+   `Reader`: one snapshot of one tenant, with every read method on it.
+2. **Every answer is read from one snapshot.** A listing reads the members,
+   then each product; with a snapshot per read, a write landing in between
+   shows up half-applied. Reading through one `Reader` rules that out, and
+   gives each answer the version it reflects.
+3. **Shapes are Rust types.** A `Shape` has a name, a parameter type and an
+   output type, and evaluates against a `Reader`. Dispatch by name, for the
+   wire (#13), can be added over them.
+4. **Answers are storefront projections.** A variant's attributes come
+   merged over the product's. A variant is *purchasable* when it is
+   available, in stock and priced. A card's `price_from` is the lowest price
+   among purchasable variants, or among all priced ones when none is, so a
+   sold-out product still shows a price. A product page carries a
+   breadcrumb per category. These rules live in one place instead of in
+   every storefront, and they tell the dependency functions of #11 which
+   fields an answer uses.
+5. **Only active products are shown.** A draft or archived product has no
+   page, no place in a listing and no place in a related block; to a
+   storefront it is the same as a missing one, and both answer `None`.
+   Admin views read through the catalog.
+6. **Listings page by number, among visible products, over direct
+   members.** Page numbers keep parameters bounded, so each page can be one
+   materialized result in #11; a cursor would make the parameter space
+   unbounded. Visibility is applied before the offset, so pages are full
+   and stable. The cost is walking past earlier members on every call,
+   which materialization takes off the read path. Products of subcategories
+   are not listed, as membership is direct; a rollup would belong to the
+   facet index.
+7. **The minimum version is in the contract now.** Every answer takes an
+   optional version from an earlier acknowledgement and fails with
+   `NotYetVisible` if its snapshot does not see it. A fresh snapshot on a
+   single node always does; materialized answers and replicas may lag, and
+   the contract does not change when they arrive.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone

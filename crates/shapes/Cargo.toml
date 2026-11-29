@@ -1,0 +1,17 @@
+[package]
+name = "shapes"
+version = "0.0.0"
+description = "The built-in read shapes: get_product, list_category_page, related_block"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+catalog = { path = "../catalog" }
+storage = { path = "../storage" }
+thiserror = "2.0.21"

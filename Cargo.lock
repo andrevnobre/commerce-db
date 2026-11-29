@@ -456,6 +456,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shapes"
+version = "0.0.0"
+dependencies = [
+ "catalog",
+ "storage",
+ "thiserror",
+]
+
+[[package]]
 name = "storage"
 version = "0.0.0"
 dependencies = [
