@@ -181,9 +181,14 @@ message WriteOp {
     DefineAttribute define_attribute = 9;
     AddEnumValue add_enum_value = 10;
     RenameEnumValue rename_enum_value = 11;
-    Link link = 12;
-    Unlink unlink = 13;
+    LinkCategory link_category = 14;
+    UnlinkCategory unlink_category = 15;
+    LinkRelated link_related = 16;
+    UnlinkRelated unlink_related = 17;
   }
+  // Link and Unlink, each a oneof of edges, before links were flattened.
+  reserved 12, 13;
+  reserved "link", "unlink";
 }
 
 message ProductInput {
@@ -279,34 +284,31 @@ message RenameEnumValue {
   string to = 3;
 }
 
-message Link {
-  oneof edge {
-    InCategory in_category = 1;
-    RelatedTo related_to = 2;
-  }
-}
-
-message Unlink {
-  oneof edge {
-    InCategory in_category = 1;
-    RelatedTo related_to = 2;
-  }
-}
-
-// In a Link, rank is the product's rank in the category; in an Unlink it
-// is ignored.
-message InCategory {
+// Puts a product directly in a category, or moves it to a new rank there.
+message LinkCategory {
   string product = 1;
   string category = 2;
+  // Lower comes first.
   uint64 rank = 3;
 }
 
-// In a Link, position is the shown product's place in the block; in an
-// Unlink it is ignored.
-message RelatedTo {
+// Takes a product out of a category. The result says whether it was in it.
+message UnlinkCategory {
+  string product = 1;
+  string category = 2;
+}
+
+// Shows `shown` in `product`'s related block, or moves it to a new place.
+message LinkRelated {
   string product = 1;
   string shown = 2;
   uint64 position = 3;
+}
+
+// Stops showing `shown` in `product`'s related block.
+message UnlinkRelated {
+  string product = 1;
+  string shown = 2;
 }
 
 message Ack {
