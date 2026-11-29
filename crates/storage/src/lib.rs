@@ -32,6 +32,7 @@
 
 mod batch;
 mod error;
+mod fault;
 mod log_storage;
 mod memory;
 mod range;

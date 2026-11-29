@@ -1035,6 +1035,10 @@ it:
    the prefix takes every value it hid with it, and nothing can come back on
    replay. Picking files by how much of them is dead would rewrite less, but
    deletions would then have to outlive every older file, tracked per key.
+   Of that prefix, only the compacted file the index uses and the segments
+   after what it covers are read. Files it covers that a failed rewrite left
+   behind are removed unread: a deletion has no location to tell its copies
+   apart, so each copy would look live.
 3. **One compacted file, committed by a rename.** The live records go to
    `compacted-<X>.wal`, where X is the last sequence number the prefix
    covers, also stored in its header. It is written under a temporary name,
@@ -1125,6 +1129,57 @@ it:
 Property tests check the three laws against a model of tuples: byte order is
 tuple order, keys read back, and a key starts with exactly the encodings of
 its prefixes.
+
+### Testing against crashes
+
+M0 is done when a crash at any byte of the log recovers to a consistent
+state, and the storage layer agrees with the in-memory model under property
+tests ([roadmap](roadmap.md)). Consistent means: every acknowledged batch is
+back, whole, and nothing after a batch that is missing; the batch in flight
+at the crash may be either way. Six decisions shape the tests:
+
+1. **A crash is a cut log.** Every write syncs before it returns, and a
+   segment is complete before the next is created, so the log on disk at any
+   instant is a prefix of what was appended: cutting it at a byte is the
+   crash at the moment it was that long. A second variant fills the torn
+   record with zeros, as a file system can after the file grew but before
+   its data landed. Below the length the log had at the last rewrite, a cut
+   describes no instant that existed, since the compacted file kept only what
+   was live then, so cuts start there. A file system that loses unsynced
+   writes in any order, simulated beneath every call, is the stronger test;
+   it waits for M3, when the LSM rewrites the I/O anyway.
+2. **Faults at named steps, from the code itself.** Each step that can fail
+   in a way worth testing calls `fault::inject` with its name: writing and
+   syncing a record, creating a segment, and each step of a rewrite. Outside
+   tests the call compiles to nothing; a test arms one step on its own
+   thread. A failed step is not a crash, since what was written before it
+   stays, so the hand-built states of an interrupted rewrite stay too: they
+   cover the temporary file a crash leaves and an error removes.
+3. **A failed sync is tested now.** The fatal path of
+   [the write-ahead log](#the-write-ahead-log) was reachable by no test
+   before: a write whose sync fails is `Failed`, so is every write after it,
+   even an empty one, the rewrite refuses to start, and after reopening the
+   unacknowledged batch may be there or not.
+4. **Generated histories against the model.** Proptest generates sequences
+   of writes, reads, scans, snapshots, rewrites, reopenings, crashes and
+   faults, applied to the storage and to `MemoryStorage`, and shrinks a
+   failing one to the shortest history that still fails. A crash cuts the log
+   at a generated point and rolls the model back to the batches that end
+   before it. It replaces the two hand-rolled random tests, which ran one
+   fixed history and could not shrink.
+5. **Every byte of a fixed log, and generated cuts of many.** A log of
+   several segments, with and without a rewrite, is cut at every byte, with
+   both variants; the generated histories add cuts in logs of every shape.
+   Recovery syncs, so the cuts run on several threads.
+6. **Failures are kept.** Proptest saves each failing case under
+   `proptest-regressions/`, committed, and replays it first. Cases default
+   to 64 per run; `PROPTEST_CASES` sets more.
+
+The generated histories found three bugs that the tests written by hand had
+missed: an empty write returned `Ok` on a failed log; after a rewrite dropped
+the last batch, reopening put snapshots before that acknowledged batch; and a
+rewrite after one that failed to remove its old files copied their deletions
+a second time, leaving a compacted file that recovery refused.
 
 ### Where "from scratch" stops
 

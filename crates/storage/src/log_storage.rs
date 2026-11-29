@@ -46,6 +46,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, Rw
 
 use bytes::Bytes;
 
+use crate::fault::{self, Point};
 use crate::wal::{self, CompactedWriter, SegmentId, ValueLocation, Wal};
 use crate::{Direction, Error, KeyRange, Op, Result, SeqNo, Snapshot, Storage, WriteBatch};
 
@@ -261,6 +262,11 @@ impl LogStorage {
             // is kept.
             index.apply(&dir, batch.seq, &batch.ops, locations, batch.seq)
         })?;
+        // A rewrite drops batches with nothing live in them, so the last batch
+        // replayed can be older than the last one acknowledged. Snapshots
+        // must still be at or after every acknowledged write.
+        debug_assert!(index.last_seq <= wal.last_seq());
+        index.last_seq = wal.last_seq();
         Ok(LogStorage {
             shared: Arc::new(Shared {
                 dir,
@@ -319,9 +325,30 @@ impl LogStorage {
         // Otherwise an `output` already on disk is from a rewrite that failed
         // before the index used it; it is complete, and is simply replaced.
 
+        // Read only the compacted file the index uses and the segments after
+        // what it covers. What it covers is in it or dead, so files it covers
+        // that a failed rewrite left behind are removed but never read: a
+        // deletion has no location, so its copy there would look live too,
+        // and the batch would be copied twice.
+        let covered = {
+            let index = shared.read_index()?;
+            prefix
+                .iter()
+                .filter(|id| index.segments.contains_key(id))
+                .filter_map(|id| match id {
+                    SegmentId::Compacted(through) => Some(*through),
+                    SegmentId::Log(_) => None,
+                })
+                .max()
+        };
+        let sources = prefix.iter().filter(|id| match id {
+            SegmentId::Compacted(through) => Some(*through) == covered,
+            SegmentId::Log(first) => covered.is_none_or(|covered| *first > covered),
+        });
+
         let mut writer = CompactedWriter::create(&shared.dir, through)?;
         let mut moves = Vec::new();
-        for id in &prefix {
+        for id in sources {
             for batch in wal::read_segment(&shared.dir, *id)? {
                 let locations = wal::value_locations(batch.position, &batch.ops);
                 let live: Vec<_> = {
@@ -355,6 +382,7 @@ impl LogStorage {
         }
 
         let file = writer.commit()?;
+        fault::inject(Point::CompactSwap)?;
         // The compacted file is now the log's prefix. Until the last chunk is
         // switched, some versions point into it and some into the old files;
         // both hold the same bytes, and both stay open.
@@ -368,6 +396,7 @@ impl LogStorage {
                 index.relocate(key, *seq, *from, *to);
             }
         }
+        fault::inject(Point::CompactRetire)?;
         self.retire(&prefix)?;
         Ok(Some(through))
     }
@@ -462,6 +491,9 @@ impl Storage for LogStorage {
     fn write(&self, batch: WriteBatch) -> Result<SeqNo> {
         let shared = &self.shared;
         let mut wal = shared.writer.lock().map_err(poisoned)?;
+        // Even an empty batch reports a failed log: its caller may be asking
+        // whether writes are still accepted.
+        wal.check()?;
         if batch.is_empty() {
             return Ok(wal.last_seq());
         }
@@ -633,5 +665,9 @@ impl Iterator for Scan<'_> {
     }
 }
 
+#[cfg(test)]
+mod crash_tests;
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod tests;

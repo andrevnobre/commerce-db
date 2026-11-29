@@ -7,9 +7,10 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::fault::{self, Point};
 use crate::{Error, Result, SeqNo};
 
 /// One file of the log.
@@ -188,7 +189,10 @@ pub(crate) fn remove_all(dir: &Path, paths: &[PathBuf]) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if index > 0 {
+            fault::inject(Point::RemoveFile)?;
+        }
         match fs::remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -213,8 +217,7 @@ pub(crate) fn create(dir: &Path, first: SeqNo) -> Result<File> {
         .append(true)
         .create_new(true)
         .open(&path)?;
-    let written = file
-        .write_all(&header(id))
+    let written = fault::write_all(Point::SegmentHeader, &mut file, &header(id))
         .and_then(|()| file.sync_data())
         .and_then(|()| sync_dir(dir));
     match written {

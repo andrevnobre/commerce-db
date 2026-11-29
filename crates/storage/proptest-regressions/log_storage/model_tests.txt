@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 073e38988904f5eb8f700c31e4678770532ee984d0849be67d065633f4800ee5 # shrinks to actions = [Fault(WalSync), Write([])]
+cc 880acdb399d3f522c1f7d58dd93330209ad8ecaaeef26a559baddaf9b18ce5d5 # shrinks to actions = [Write([(0, Some(21))]), Write([(0, None), (0, Some(8))]), Write([(0, None), (0, None)]), Write([(0, None)]), Write([(0, Some(24)), (0, Some(24)), (0, None)]), Write([(0, None)]), Write([(0, None), (0, Some(0))]), Write([(0, None), (0, None), (0, None)]), Write([(0, Some(21))]), Write([(0, Some(5)), (0, Some(13))]), ReadSnapshot { which: 3191630346722, reverse: true }, Write([(4, None), (2, None)]), Write([(11, Some(13)), (3, Some(34)), (9, Some(1))]), Tear(58869), Compact]
+cc f1a0a9af68d4ea071f19729fe5e28b7755db3fc54ce6be34350e377245ac20b5 # shrinks to actions = [Fault(WalSync), Reopen, Fault(WalSync), Fault(WalWrite)]
+cc 79345d2019233661c784065c8afd4d73d032fd66cc212f3d4f66639d672b6c09 # shrinks to actions = [Write([(0, Some(0))]), Write([]), TakeSnapshot, Write([(0, Some(13)), (0, Some(15))]), Write([(0, Some(39))]), Write([(0, Some(25)), (0, Some(11))]), Write([(0, None), (0, Some(0)), (0, Some(36))]), Write([(0, Some(2)), (0, Some(33)), (0, None)]), Write([(0, Some(6)), (0, Some(21))]), Fault(CompactDirSync), Write([(0, Some(19)), (0, Some(1)), (0, Some(16))]), Compact]
