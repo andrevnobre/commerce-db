@@ -4,6 +4,7 @@ mod layout;
 mod overlay;
 mod random;
 mod requests;
+mod tags;
 
 use std::collections::BTreeSet;
 

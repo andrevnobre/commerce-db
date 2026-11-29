@@ -28,11 +28,13 @@ mod model;
 mod products;
 mod record;
 mod stored;
+mod tags;
 mod writes;
 
 pub use catalog::{Catalog, Clock, Reader, SystemClock};
 pub use keys::TenantId;
 pub use model::*;
+pub use writes::Applied;
 
 /// What can go wrong reading or writing the catalog.
 #[derive(Debug, thiserror::Error)]

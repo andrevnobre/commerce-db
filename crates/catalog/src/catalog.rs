@@ -259,6 +259,19 @@ impl<Sn: Snapshot> View<Sn> {
         }
     }
 
+    /// The writes not yet applied, in key order: a value to put, or `None`
+    /// to delete.
+    pub(crate) fn pending(&self) -> impl Iterator<Item = (&[u8], Option<&Bytes>)> {
+        self.pending
+            .iter()
+            .map(|(key, value)| (key.as_slice(), value.as_ref()))
+    }
+
+    /// The value of `key` before the pending writes.
+    pub(crate) fn before(&self, key: &[u8]) -> Result<Option<Bytes>> {
+        Ok(self.snapshot.get(key)?)
+    }
+
     pub(crate) fn get<M: Message + Default>(&self, key: &[u8]) -> Result<Option<M>> {
         self.raw(key)?
             .map(|value| stored::decode(&value))

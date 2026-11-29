@@ -323,6 +323,76 @@ pub(crate) fn decode_idempotency_by_time(tenant: TenantId, key: &[u8]) -> Result
     Ok((created_at, idempotency_key))
 }
 
+// ---- Any key ----------------------------------------------------------------
+
+/// A key of a tenant's space, as far as telling what a write changed needs:
+/// records nothing reads for an answer are [`TenantKey::Other`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TenantKey {
+    /// A key in product `p`'s family.
+    Product(u64, ProductKey),
+    /// `(t, ProductByExternalId, id)`
+    ProductByExternalId(String),
+    /// `(t, Category, c)`
+    Category(u64),
+    /// `(t, CategoryByExternalId, id)`
+    CategoryByExternalId(String),
+    /// `(t, CategoryMembers, c, rank, p)`
+    CategoryMember(u64),
+    /// `(t, Attribute, a)`
+    Attribute(u64),
+    /// `(t, Attribute, a, Value, v)`
+    AttributeValue(u64),
+    /// Anything else: indexes the records above already cover, the
+    /// category tree, counters and idempotency records.
+    Other,
+}
+
+impl TenantKey {
+    /// Reads any key of `tenant`'s space.
+    pub(crate) fn decode(tenant: TenantId, key: &[u8]) -> Result<TenantKey> {
+        let mut reader = KeyReader::new(key);
+        if reader.space()? != Space::Tenant(tenant) {
+            return Err(corrupt_key("outside its tenant", key));
+        }
+        let record = RecordType::try_from(reader.u64()?)
+            .map_err(|_| corrupt_key("unknown record type", key))?;
+        let decoded = match record {
+            RecordType::Product => {
+                let product = reader.u64()?;
+                return Ok(TenantKey::Product(
+                    product,
+                    ProductKey::decode(tenant, product, key)?,
+                ));
+            }
+            RecordType::ProductByExternalId => TenantKey::ProductByExternalId(reader.str()?),
+            RecordType::Category => TenantKey::Category(reader.u64()?),
+            RecordType::CategoryByExternalId => TenantKey::CategoryByExternalId(reader.str()?),
+            RecordType::CategoryMembers => {
+                let (category, _rank, _product) = (reader.u64()?, reader.u64()?, reader.u64()?);
+                TenantKey::CategoryMember(category)
+            }
+            RecordType::Attribute => {
+                let attribute = reader.u64()?;
+                if reader.remaining().is_empty() {
+                    TenantKey::Attribute(attribute)
+                } else {
+                    match part(&mut reader, key)? {
+                        Part::Value => {
+                            reader.u64()?;
+                            TenantKey::AttributeValue(attribute)
+                        }
+                        _ => return Err(corrupt_key("unexpected attribute part", key)),
+                    }
+                }
+            }
+            _ => return Ok(TenantKey::Other),
+        };
+        reader.finish()?;
+        Ok(decoded)
+    }
+}
+
 // ---- Reading ----------------------------------------------------------------
 
 /// A reader positioned after the space and record type of `key`, which must

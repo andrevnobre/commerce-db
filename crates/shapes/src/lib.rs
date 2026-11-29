@@ -16,16 +16,28 @@
 //! bought is decided here, and only active products appear. Every answer
 //! is read from one snapshot, and carries the [`Version`] it was read at.
 //!
-//! Answers are computed on each call for now. Keeping them materialized,
-//! and knowing which writes affect them, comes next (issues #11 and #12).
+//! While it computes an answer, a shape declares what the answer depends
+//! on, as [`Tag`]s ([`Deps`]); a write reports the tags it changed
+//! ([`Catalog::apply_tracked`]). [`Engine`] keeps answers materialized on
+//! that basis: it computes an answer on its first read, keeps it in memory,
+//! and drops it when a write changes one of its tags. [`answer`] computes an
+//! answer without keeping it. The decisions behind this are in
+//! `docs/design.md` §14, *Materialized answers*.
 
+mod engine;
 mod get_product;
 mod list_category_page;
 mod related_block;
+mod store;
 mod view;
 
-use catalog::{Catalog, Reader, TenantId, Version};
+use std::collections::BTreeSet;
+use std::hash::Hash;
+
+use catalog::{Catalog, Reader, Tag, TenantId, Version};
 use storage::{Snapshot, Storage};
+
+pub use engine::{Budget, Engine, Stats};
 
 pub use get_product::GetProduct;
 pub use list_category_page::{CategoryPage, ListCategoryPage, MAX_PAGE_SIZE, PageParams};
@@ -33,16 +45,43 @@ pub use related_block::{MAX_RELATED_LIMIT, RelatedBlock, RelatedParams};
 pub use view::{CategoryRef, ProductCard, ProductView, VariantView};
 
 /// A read with a name, typed parameters and a typed answer.
-pub trait Shape {
+pub trait Shape: 'static {
     /// The name clients call it by.
     const NAME: &'static str;
-    /// What a call passes.
-    type Params;
+    /// What a call passes. Materialized answers are kept by it.
+    type Params: Clone + Eq + Hash + Send + Sync + 'static;
     /// What it answers.
-    type Output;
+    type Output: Send + Sync + 'static;
 
-    /// Computes the answer from one snapshot of the catalog.
-    fn evaluate<Sn: Snapshot>(reader: &Reader<Sn>, params: &Self::Params) -> Result<Self::Output>;
+    /// Computes the answer from one snapshot of the catalog, adding to
+    /// `deps` every tag the answer depends on.
+    ///
+    /// The tags must cover everything the answer is made from, including
+    /// what decided that something is *not* in it: a product skipped as
+    /// hidden, a product that does not exist. A missing tag leaves a
+    /// materialized answer stale until something else drops it; the
+    /// engine's oracle test is what catches one.
+    fn evaluate<Sn: Snapshot>(
+        reader: &Reader<Sn>,
+        params: &Self::Params,
+        deps: &mut Deps,
+    ) -> Result<Self::Output>;
+}
+
+/// The tags an answer depends on, collected while it is computed.
+#[derive(Debug, Default)]
+pub struct Deps(BTreeSet<Tag>);
+
+impl Deps {
+    /// Records that the answer depends on `tag`.
+    pub fn add(&mut self, tag: Tag) {
+        self.0.insert(tag);
+    }
+
+    /// The tags recorded so far.
+    pub fn tags(&self) -> &BTreeSet<Tag> {
+        &self.0
+    }
 }
 
 /// A shape's answer and the version it reflects: it sees every write
@@ -85,10 +124,21 @@ pub fn answer_from<Sh: Shape, Sn: Snapshot>(
     {
         return Err(Error::NotYetVisible);
     }
+    let (output, _) = evaluate::<Sh, _>(reader, params)?;
     Ok(Answer {
-        output: Sh::evaluate(reader, params)?,
+        output,
         version: reader.version(),
     })
+}
+
+/// Computes shape `Sh` and the tags its answer depends on.
+fn evaluate<Sh: Shape, Sn: Snapshot>(
+    reader: &Reader<Sn>,
+    params: &Sh::Params,
+) -> Result<(Sh::Output, BTreeSet<Tag>)> {
+    let mut deps = Deps::default();
+    let output = Sh::evaluate(reader, params, &mut deps)?;
+    Ok((output, deps.0))
 }
 
 /// What can go wrong answering a shape.

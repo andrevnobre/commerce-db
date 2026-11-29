@@ -1,10 +1,10 @@
 //! The projections the shapes answer with, and the storefront rules that
 //! build them.
 
-use catalog::{Attributes, Category, Price, Product, Reader, Status, Variant};
+use catalog::{Attributes, Category, Price, Product, Reader, Status, Tag, Variant};
 use storage::Snapshot;
 
-use crate::Result;
+use crate::{Deps, Result};
 
 /// A category as a link: what a breadcrumb or a heading shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,21 +121,38 @@ pub(crate) fn card(product: &Product) -> ProductCard {
     }
 }
 
+/// A category's breadcrumb, root first; it depends on every category in it.
+pub(crate) fn breadcrumb<Sn: Snapshot>(
+    reader: &Reader<Sn>,
+    category: &str,
+    deps: &mut Deps,
+) -> Result<Vec<CategoryRef>> {
+    let chain = reader.breadcrumb(category)?;
+    for category in &chain {
+        deps.add(Tag::Category(category.external_id.clone()));
+    }
+    Ok(chain.into_iter().map(CategoryRef::from).collect())
+}
+
 pub(crate) fn product_view<Sn: Snapshot>(
     reader: &Reader<Sn>,
     product: Product,
+    deps: &mut Deps,
 ) -> Result<ProductView> {
     let breadcrumbs = product
         .categories
         .iter()
-        .map(|membership| {
-            Ok(reader
-                .breadcrumb(&membership.category)?
-                .into_iter()
-                .map(CategoryRef::from)
-                .collect())
-        })
+        .map(|membership| breadcrumb(reader, &membership.category, deps))
         .collect::<Result<_>>()?;
+    // Attribute values are stored as ids: renaming an enum value changes
+    // the names shown.
+    let attributes = product
+        .attributes
+        .keys()
+        .chain(product.variants.iter().flat_map(|v| v.attributes.keys()));
+    for name in attributes {
+        deps.add(Tag::Attribute(name.clone()));
+    }
     let ProductCard {
         price_from,
         purchasable: any_purchasable,

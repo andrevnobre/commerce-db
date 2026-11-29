@@ -1,0 +1,319 @@
+//! Materialized answers: kept, dropped by the writes that change them, kept
+//! through the writes that do not, bounded per tenant, and computed once
+//! for concurrent reads.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use catalog::{
+    AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Link, Price, ProductInput,
+    Reader, Request, Status, Tag, TenantId, VariantInput, WriteOp,
+};
+use shapes::{
+    Budget, Deps, Engine, GetProduct, ListCategoryPage, PageParams, RelatedBlock, RelatedParams,
+    Shape, Stats,
+};
+use storage::{MemoryStorage, Snapshot};
+
+fn product(id: &str, description: &str, price: u64) -> ProductInput {
+    ProductInput {
+        external_id: id.into(),
+        status: Status::Active,
+        title: format!("T-shirt {id}"),
+        description: description.into(),
+        attributes: Attributes::from([("size".into(), AttributeValue::Enum("G".into()))]),
+        variants: vec![VariantInput {
+            external_id: format!("{id}-G"),
+            attributes: Attributes::new(),
+            price: Some(Price {
+                amount_minor: price,
+                currency: "BRL".into(),
+            }),
+        }],
+    }
+}
+
+/// Tenants "acme" and "zeta", each with size G, category camisetas, and
+/// p1 and p2 in it.
+fn engine(budget: Budget) -> (Engine<MemoryStorage>, TenantId, TenantId) {
+    let catalog = Catalog::new(MemoryStorage::new());
+    let mut tenants = Vec::new();
+    for name in ["acme", "zeta"] {
+        let t = catalog.create_tenant(name).unwrap();
+        catalog
+            .define_attribute(t, "size", AttributeKind::Enum)
+            .unwrap();
+        catalog.add_enum_value(t, "size", "G").unwrap();
+        catalog
+            .put_category(
+                t,
+                &CategoryInput {
+                    external_id: "camisetas".into(),
+                    name: "Camisetas".into(),
+                    slug: "camisetas".into(),
+                    parent: None,
+                    rank: 0,
+                },
+            )
+            .unwrap();
+        for (rank, id) in ["p1", "p2"].into_iter().enumerate() {
+            catalog
+                .put_product(t, &product(id, "Cotton", 1990))
+                .unwrap();
+            catalog
+                .link_category(t, id, "camisetas", rank as u64)
+                .unwrap();
+        }
+        tenants.push(t);
+    }
+    (Engine::with_budget(catalog, budget), tenants[0], tenants[1])
+}
+
+fn request(key: &str, op: WriteOp) -> Request {
+    Request {
+        idempotency_key: key.into(),
+        ops: vec![op],
+    }
+}
+
+fn listing() -> PageParams {
+    PageParams {
+        category: "camisetas".into(),
+        page: 0,
+        size: 10,
+    }
+}
+
+fn get(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    id: &str,
+) -> Arc<<GetProduct as Shape>::Output> {
+    engine
+        .answer::<GetProduct>(t, &id.into(), None)
+        .unwrap()
+        .output
+}
+
+fn list(engine: &Engine<MemoryStorage>, t: TenantId) -> Arc<<ListCategoryPage as Shape>::Output> {
+    engine
+        .answer::<ListCategoryPage>(t, &listing(), None)
+        .unwrap()
+        .output
+}
+
+#[test]
+fn a_second_read_is_answered_from_the_kept_answer() {
+    let (engine, t, _) = engine(Budget::default());
+    let first = get(&engine, t, "p1");
+    let second = get(&engine, t, "p1");
+    assert!(Arc::ptr_eq(&first, &second));
+    let stats = engine.stats();
+    assert_eq!((stats.misses, stats.hits, stats.stored), (1, 1, 1));
+}
+
+#[test]
+fn a_write_drops_the_answers_it_changes_and_keeps_the_others() {
+    let (engine, t, _) = engine(Budget::default());
+    get(&engine, t, "p1");
+    get(&engine, t, "p2");
+    list(&engine, t);
+    assert_eq!(engine.materialized(t), 3);
+
+    // A new description: p1's page changes; the listing shows no
+    // descriptions, and p2 is not touched.
+    engine
+        .apply(
+            t,
+            &request("d", WriteOp::UpsertProduct(product("p1", "Linen", 1990))),
+        )
+        .unwrap();
+    assert_eq!(engine.materialized(t), 2);
+    assert_eq!(
+        get(&engine, t, "p1").as_ref().as_ref().unwrap().description,
+        "Linen"
+    );
+
+    // A new price: p1's page and the listing that shows its card.
+    engine
+        .apply(
+            t,
+            &request(
+                "p",
+                WriteOp::SetPrice {
+                    sku: "p1-G".into(),
+                    price: Price {
+                        amount_minor: 990,
+                        currency: "BRL".into(),
+                    },
+                },
+            ),
+        )
+        .unwrap();
+    assert_eq!(engine.materialized(t), 1); // p2's page
+    let page = list(&engine, t);
+    let card = &page.as_ref().as_ref().unwrap().products[0];
+    assert_eq!(card.price_from.as_ref().unwrap().amount_minor, 990);
+    assert_eq!(engine.stats().invalidated, 3);
+}
+
+#[test]
+fn a_retry_drops_nothing() {
+    let (engine, t, _) = engine(Budget::default());
+    let set = request(
+        "once",
+        WriteOp::AdjustStock {
+            sku: "p1-G".into(),
+            delta: 1,
+            allow_negative: false,
+        },
+    );
+    engine.apply(t, &set).unwrap();
+    get(&engine, t, "p1");
+    assert!(engine.apply(t, &set).unwrap().replayed);
+    assert_eq!(engine.materialized(t), 1);
+}
+
+#[test]
+fn a_write_to_one_tenant_leaves_the_other_alone() {
+    let (engine, acme, zeta) = engine(Budget::default());
+    get(&engine, zeta, "p1");
+    engine
+        .apply(
+            acme,
+            &request(
+                "x",
+                WriteOp::DeleteProduct {
+                    product: "p1".into(),
+                },
+            ),
+        )
+        .unwrap();
+    assert!(get(&engine, acme, "p1").is_none());
+    assert!(get(&engine, zeta, "p1").is_some());
+    assert_eq!(engine.stats().invalidated, 0);
+}
+
+#[test]
+fn each_tenant_has_its_own_budget_and_loses_its_least_recently_read() {
+    let (engine, acme, zeta) = engine(Budget {
+        answers_per_tenant: 2,
+    });
+    get(&engine, zeta, "p1");
+    get(&engine, acme, "p1");
+    get(&engine, acme, "p2");
+    get(&engine, acme, "p1"); // p1 is now read more recently than p2
+    list(&engine, acme); // pushes out p2
+    assert_eq!(engine.materialized(acme), 2);
+    assert_eq!(engine.materialized(zeta), 1);
+    let before = engine.stats();
+    get(&engine, acme, "p1");
+    get(&engine, acme, "p2");
+    let after = engine.stats();
+    assert_eq!(after.hits - before.hits, 1);
+    assert_eq!(after.misses - before.misses, 1);
+    assert!(after.evicted >= 1);
+}
+
+#[test]
+fn a_read_that_must_see_a_later_write_does_not_take_an_older_answer() {
+    let (engine, t, _) = engine(Budget::default());
+    let kept = engine.answer::<GetProduct>(t, &"p2".into(), None).unwrap();
+    // A write that does not touch p2 still moves the version on.
+    let ack = engine
+        .apply(
+            t,
+            &request("n", WriteOp::UpsertProduct(product("p3", "New", 100))),
+        )
+        .unwrap();
+    let fresh = engine
+        .answer::<GetProduct>(t, &"p2".into(), Some(ack.version))
+        .unwrap();
+    assert!(fresh.version >= ack.version);
+    assert!(kept.version < ack.version);
+    // The fresher answer replaced the older one.
+    let again = engine
+        .answer::<GetProduct>(t, &"p2".into(), Some(ack.version))
+        .unwrap();
+    assert!(Arc::ptr_eq(&fresh.output, &again.output));
+}
+
+#[test]
+fn the_related_block_follows_the_shown_products() {
+    let (engine, t, _) = engine(Budget::default());
+    engine
+        .apply(
+            t,
+            &request(
+                "r",
+                WriteOp::Link(Link::RelatedTo {
+                    product: "p1".into(),
+                    shown: "p2".into(),
+                    position: 0,
+                }),
+            ),
+        )
+        .unwrap();
+    let params = RelatedParams {
+        product: "p1".into(),
+        limit: 5,
+    };
+    let block = engine.answer::<RelatedBlock>(t, &params, None).unwrap();
+    assert_eq!(block.output.as_ref().as_ref().unwrap().len(), 1);
+    let mut hidden = product("p2", "Cotton", 1990);
+    hidden.status = Status::Draft;
+    engine
+        .apply(t, &request("h", WriteOp::UpsertProduct(hidden)))
+        .unwrap();
+    let block = engine.answer::<RelatedBlock>(t, &params, None).unwrap();
+    assert!(block.output.as_ref().as_ref().unwrap().is_empty());
+}
+
+/// A shape that takes a while and counts its evaluations.
+struct Slow;
+
+static SLOW_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+impl Shape for Slow {
+    const NAME: &'static str = "slow";
+    type Params = String;
+    type Output = Option<String>;
+
+    fn evaluate<Sn: Snapshot>(
+        reader: &Reader<Sn>,
+        product: &String,
+        deps: &mut Deps,
+    ) -> shapes::Result<Self::Output> {
+        SLOW_RUNS.fetch_add(1, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(100));
+        deps.add(Tag::ProductCard(product.clone()));
+        Ok(reader.product(product)?.map(|product| product.title))
+    }
+}
+
+#[test]
+fn concurrent_reads_of_one_answer_compute_it_once() {
+    let (engine, t, _) = engine(Budget::default());
+    let answers: Vec<_> = thread::scope(|scope| {
+        let readers: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| engine.answer::<Slow>(t, &"p1".into(), None).unwrap()))
+            .collect();
+        readers
+            .into_iter()
+            .map(|reader| reader.join().unwrap())
+            .collect()
+    });
+    assert_eq!(SLOW_RUNS.load(Ordering::SeqCst), 1);
+    assert!(
+        answers
+            .iter()
+            .all(|a| Arc::ptr_eq(&a.output, &answers[0].output))
+    );
+    let Stats { misses, hits, .. } = engine.stats();
+    assert_eq!(misses, 1);
+    // The others read the kept answer: those that arrived while it was
+    // computed waited for it first, and those that arrived late did not.
+    assert_eq!(hits, 7);
+}

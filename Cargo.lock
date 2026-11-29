@@ -460,6 +460,7 @@ name = "shapes"
 version = "0.0.0"
 dependencies = [
  "catalog",
+ "proptest",
  "storage",
  "thiserror",
 ]

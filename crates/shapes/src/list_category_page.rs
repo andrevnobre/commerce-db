@@ -1,10 +1,10 @@
 //! `list_category_page`: one page of a category listing.
 
-use catalog::Reader;
+use catalog::{Reader, Tag};
 use storage::Snapshot;
 
 use crate::view::{self, CategoryRef, ProductCard};
-use crate::{Error, Result, Shape};
+use crate::{Deps, Error, Result, Shape};
 
 /// Largest page a listing serves.
 pub const MAX_PAGE_SIZE: u32 = 100;
@@ -53,13 +53,18 @@ impl Shape for ListCategoryPage {
     /// `None` when the category does not exist.
     type Output = Option<CategoryPage>;
 
-    fn evaluate<Sn: Snapshot>(reader: &Reader<Sn>, params: &PageParams) -> Result<Self::Output> {
+    fn evaluate<Sn: Snapshot>(
+        reader: &Reader<Sn>,
+        params: &PageParams,
+        deps: &mut Deps,
+    ) -> Result<Self::Output> {
         if params.size == 0 || params.size > MAX_PAGE_SIZE {
             return Err(Error::Invalid(format!(
                 "page size must be 1 to {MAX_PAGE_SIZE}, got {}",
                 params.size
             )));
         }
+        deps.add(Tag::Category(params.category.clone()));
         if reader.category(&params.category)?.is_none() {
             return Ok(None);
         }
@@ -70,9 +75,14 @@ impl Shape for ListCategoryPage {
         let mut products = Vec::with_capacity(size);
         let mut has_next = false;
         let mut after = None;
+        // Every product walked past counts: hiding one shifts the pages
+        // after it, so the page depends on the cards (which carry the
+        // status) of all of them, not only of those it shows.
+        deps.add(Tag::CategoryMembers(params.category.clone()));
         'walk: loop {
             let batch = reader.category_members(&params.category, after, BATCH)?;
             for member in batch.members {
+                deps.add(Tag::ProductCard(member.product.clone()));
                 let Some(product) = reader.product(&member.product)? else {
                     continue;
                 };
@@ -94,11 +104,7 @@ impl Shape for ListCategoryPage {
             }
         }
 
-        let breadcrumb = reader
-            .breadcrumb(&params.category)?
-            .into_iter()
-            .map(CategoryRef::from)
-            .collect();
+        let breadcrumb = view::breadcrumb(reader, &params.category, deps)?;
         Ok(Some(CategoryPage {
             breadcrumb,
             products,
