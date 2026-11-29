@@ -5,6 +5,9 @@
 //! data model*).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use storage::SeqNo;
 
 /// Longest external id, tenant name, attribute name or enum value name, in
 /// bytes.
@@ -151,6 +154,8 @@ pub struct Variant {
     pub price: Option<Price>,
     /// Units in stock. Negative when oversold, if the write path allows it.
     pub stock: i64,
+    /// Whether the merchant offers it for sale, whatever its stock.
+    pub available: bool,
 }
 
 /// A product's place in a category.
@@ -219,4 +224,194 @@ pub struct MembersPage {
 pub struct MemberCursor {
     pub(crate) rank: u64,
     pub(crate) product: u64,
+}
+
+/// How long a request's outcome is kept for retries: a retry with the same
+/// idempotency key within this window returns the original outcome; after
+/// it, the request is applied again.
+pub const IDEMPOTENCY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A request: typed operations applied together or not at all, once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Chosen by the client, unique in the tenant for each intended change,
+    /// and sent again unchanged on a retry. 1 to [`MAX_NAME_LEN`] bytes.
+    pub idempotency_key: String,
+    /// Applied in order; each sees what the earlier ones wrote.
+    pub ops: Vec<WriteOp>,
+}
+
+/// One typed change to a tenant's data.
+///
+/// Every change to a tenant's catalog has an operation here, so that every
+/// change goes through [`Catalog::apply`](crate::Catalog::apply): idempotent,
+/// atomic, and — once it exists — followed by the invalidation closure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOp {
+    /// Creates or replaces a product, as [`Catalog::put_product`](crate::Catalog::put_product).
+    UpsertProduct(ProductInput),
+    /// Deletes a product with its variants and edges.
+    DeleteProduct {
+        /// The product's external id.
+        product: String,
+    },
+    /// Sets a variant's price.
+    SetPrice {
+        /// The variant's external id.
+        sku: String,
+        /// The new price.
+        price: Price,
+    },
+    /// Adds `delta` to a variant's stock.
+    AdjustStock {
+        /// The variant's external id.
+        sku: String,
+        /// Units to add; negative to remove.
+        delta: i64,
+        /// Whether a decrease may take the stock below zero. When `false`,
+        /// such a decrease fails the whole request with
+        /// [`Error::InsufficientStock`](crate::Error::InsufficientStock).
+        /// Increases always apply.
+        allow_negative: bool,
+    },
+    /// Offers a variant for sale, or withdraws it, whatever its stock.
+    SetAvailability {
+        /// The variant's external id.
+        sku: String,
+        /// Whether it is for sale.
+        available: bool,
+    },
+    /// Creates a category or updates its name, slug and rank.
+    PutCategory(CategoryInput),
+    /// Moves a category with its subtree; `None` makes it a root.
+    MoveCategory {
+        /// The category's external id.
+        category: String,
+        /// The new parent's external id.
+        parent: Option<String>,
+    },
+    /// Deletes a category that has no children.
+    DeleteCategory {
+        /// The category's external id.
+        category: String,
+    },
+    /// Declares an attribute.
+    DefineAttribute {
+        /// The attribute's name.
+        name: String,
+        /// Its type.
+        kind: AttributeKind,
+    },
+    /// Adds a value to an enum or enum set attribute.
+    AddEnumValue {
+        /// The attribute's name.
+        attribute: String,
+        /// The new value.
+        value: String,
+    },
+    /// Renames an enum value.
+    RenameEnumValue {
+        /// The attribute's name.
+        attribute: String,
+        /// The current name.
+        from: String,
+        /// The new name.
+        to: String,
+    },
+    /// Creates an edge, or moves it to a new rank or position.
+    Link(Link),
+    /// Removes an edge.
+    Unlink(Unlink),
+}
+
+/// An edge to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// `IN_CATEGORY`: puts a product directly in a category.
+    InCategory {
+        /// The product's external id.
+        product: String,
+        /// The category's external id.
+        category: String,
+        /// The product's rank in the category.
+        rank: u64,
+    },
+    /// `RELATED_TO`: shows a product in another's related block.
+    RelatedTo {
+        /// The product whose block shows `shown`.
+        product: String,
+        /// The product shown.
+        shown: String,
+        /// Its place in the block.
+        position: u64,
+    },
+}
+
+/// An edge to remove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unlink {
+    /// `IN_CATEGORY`.
+    InCategory {
+        /// The product's external id.
+        product: String,
+        /// The category's external id.
+        category: String,
+    },
+    /// `RELATED_TO`.
+    RelatedTo {
+        /// The product whose block shows `shown`.
+        product: String,
+        /// The product shown.
+        shown: String,
+    },
+}
+
+/// What one operation did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpResult {
+    /// The operation applied and has nothing to report.
+    Done,
+    /// An upsert created the record.
+    Created,
+    /// An upsert replaced an existing record.
+    Updated,
+    /// The variant's stock after an adjustment.
+    Stock(i64),
+    /// Whether an unlink removed an edge.
+    Unlinked(bool),
+}
+
+/// The acknowledgement of an applied request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ack {
+    /// One result per operation, in request order.
+    pub results: Vec<OpResult>,
+    /// A version at which the request's writes are visible. Present it to a
+    /// later read to see them. Comparable only with versions of the same
+    /// tenant.
+    pub version: Version,
+    /// Whether this is a retry's answer: the request had already been
+    /// applied, and nothing was applied this time.
+    pub replayed: bool,
+}
+
+/// An opaque point in a tenant's history. Clients keep it as bytes
+/// ([`Version::to_bytes`]) and hand it back unchanged; what it holds may
+/// change without breaking them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Version(pub(crate) SeqNo);
+
+impl Version {
+    /// The version as bytes for a client to hold.
+    pub fn to_bytes(self) -> Vec<u8> {
+        use prost::Message;
+        crate::stored::VersionToken { seq: self.0.get() }.encode_to_vec()
+    }
+
+    /// A version from bytes made by [`Version::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> crate::Result<Version> {
+        let token: crate::stored::VersionToken = crate::stored::decode(bytes)
+            .map_err(|_| crate::Error::Invalid("not a version".into()))?;
+        Ok(Version(SeqNo::new(token.seq)))
+    }
 }

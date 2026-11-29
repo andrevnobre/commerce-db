@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 0ea61a2b5f87dcec71502d834f214e14f696afec650f54e8b4563fbc4d9387d2 # shrinks to ops = [PutCategory { category: 2, parent: None, rank: 0 }, PutCategory { category: 0, parent: None, rank: 0 }, MoveCategory { category: 2, parent: Some(0) }]
 cc 4cbdfcc61fabb7ee8e14faf7dbd7904616bcb6ae2443ef23e2baf126a31b1402 # shrinks to ops = [PutProduct { product: 0, sizes: [0] }, PutProduct { product: 2, sizes: [0] }, LinkRelated { product: 0, shown: 2, position: 0 }, DeleteProduct { product: 2 }]
+cc 8ba6888e1815405086b5267ceb77589aeac3f779b0c2e6c6f62ce38e94324b58 # shrinks to steps = [Apply([PutProduct { product: 1, sizes: [0] }]), Apply([PutProduct { product: 2, sizes: [0] }]), Apply([LinkRelated { product: 2, shown: 1, position: 0 }, DeleteProduct { product: 1 }])]

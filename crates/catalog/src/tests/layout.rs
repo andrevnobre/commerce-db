@@ -32,6 +32,8 @@ fn record_type_numbers_never_change() {
         (RecordType::Attribute, 13),
         (RecordType::AttributeByName, 14),
         (RecordType::AttributeValueByName, 15),
+        (RecordType::Idempotency, 16),
+        (RecordType::IdempotencyByTime, 17),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {
@@ -49,6 +51,7 @@ fn part_numbers_never_change() {
         (Part::Category, 4),
         (Part::Related, 5),
         (Part::Value, 6),
+        (Part::Availability, 7),
     ];
     assert_eq!(pinned.len(), Part::ALL.len());
     for (part, number) in pinned {
@@ -178,6 +181,20 @@ fn keys_have_pinned_bytes() {
         assert_eq!(key, bytes, "{what}");
     }
     assert_eq!(
+        ProductKey::Availability(3).encode(t, 42),
+        [
+            0x01, 0x07, 0x01, 0x04, 0x01, 0x2A, 0x01, 0x01, 0x01, 0x03, 0x01, 0x07
+        ]
+    );
+    assert_eq!(
+        layout::idempotency(t, "k"),
+        [0x01, 0x07, 0x01, 0x10, 0x6B, 0x00, 0x01]
+    );
+    assert_eq!(
+        layout::idempotency_by_time(t, 300, "k"),
+        [0x01, 0x07, 0x01, 0x11, 0x02, 0x01, 0x2C, 0x6B, 0x00, 0x01]
+    );
+    assert_eq!(
         layout::attribute_by_name(t, "size"),
         [0x01, 0x07, 0x01, 0x0E, 0x73, 0x69, 0x7A, 0x65, 0x00, 0x01]
     );
@@ -191,6 +208,7 @@ fn product_keys_read_back() {
         ProductKey::Variant(3),
         ProductKey::Price(3),
         ProductKey::Stock(300),
+        ProductKey::Availability(3),
         ProductKey::Category(5),
         ProductKey::Related(1 << 40),
     ] {

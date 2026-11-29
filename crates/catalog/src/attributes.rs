@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use keys::TenantId;
 use storage::{Snapshot, Storage};
 
-use crate::catalog::{View, check_name};
+use crate::catalog::{Tx, View, check_name};
 use crate::model::{AttributeDef, AttributeKind, AttributeValue, Attributes, MAX_SCALE};
 use crate::record::RecordType;
 use crate::{Catalog, Error, Result, layout, stored};
@@ -21,75 +21,13 @@ impl<S: Storage> Catalog<S> {
         name: &str,
         kind: AttributeKind,
     ) -> Result<()> {
-        check_name("attribute name", name)?;
-        if let AttributeKind::Integer { scale } = kind
-            && scale > MAX_SCALE
-        {
-            return Err(Error::Invalid(format!(
-                "scale {scale} is above {MAX_SCALE}"
-            )));
-        }
-        self.write(tenant, |tx| {
-            if let Some((_, existing)) = tx.view.attribute(name)? {
-                return if kind_of(&existing)? == kind {
-                    Ok(())
-                } else {
-                    Err(Error::Invalid(format!(
-                        "attribute {name:?} is already {:?}; attribute types cannot change",
-                        kind_of(&existing)?
-                    )))
-                };
-            }
-            let id = tx.allocate(RecordType::Attribute)?;
-            let (stored_kind, scale) = match kind {
-                AttributeKind::Enum => (stored::AttributeKind::Enum, 0),
-                AttributeKind::EnumSet => (stored::AttributeKind::EnumSet, 0),
-                AttributeKind::Integer { scale } => (stored::AttributeKind::Integer, scale),
-                AttributeKind::Bool => (stored::AttributeKind::Bool, 0),
-                AttributeKind::Text => (stored::AttributeKind::Text, 0),
-            };
-            tx.put(
-                layout::attribute(tenant, id),
-                &stored::Attribute {
-                    name: name.to_owned(),
-                    kind: stored_kind.into(),
-                    scale,
-                    next_value: 1,
-                },
-            )?;
-            tx.put(
-                layout::attribute_by_name(tenant, name),
-                &stored::IdRef { id },
-            )
-        })
+        self.write(tenant, |tx| define_attribute(tx, name, kind))
     }
 
     /// Adds a value to an enum or enum set attribute. Adding one that exists
     /// does nothing.
     pub fn add_enum_value(&self, tenant: TenantId, attribute: &str, value: &str) -> Result<()> {
-        check_name("enum value", value)?;
-        self.write(tenant, |tx| {
-            let (id, mut def) = tx.view.enum_attribute(attribute)?;
-            if tx
-                .view
-                .exists(&layout::attribute_value_by_name(tenant, id, value))?
-            {
-                return Ok(());
-            }
-            let value_id = def.next_value;
-            def.next_value += 1;
-            tx.put(layout::attribute(tenant, id), &def)?;
-            tx.put(
-                layout::attribute_value(tenant, id, value_id),
-                &stored::Name {
-                    name: value.to_owned(),
-                },
-            )?;
-            tx.put(
-                layout::attribute_value_by_name(tenant, id, value),
-                &stored::IdRef { id: value_id },
-            )
-        })
+        self.write(tenant, |tx| add_enum_value(tx, attribute, value))
     }
 
     /// Renames an enum value. Products keep it: they store its id.
@@ -100,30 +38,7 @@ impl<S: Storage> Catalog<S> {
         from: &str,
         to: &str,
     ) -> Result<()> {
-        check_name("enum value", to)?;
-        self.write(tenant, |tx| {
-            let (id, _) = tx.view.enum_attribute(attribute)?;
-            let value_id = tx.view.enum_value(id, attribute, from)?;
-            if tx
-                .view
-                .exists(&layout::attribute_value_by_name(tenant, id, to))?
-            {
-                return Err(Error::AlreadyExists(format!(
-                    "value {to:?} of attribute {attribute:?}"
-                )));
-            }
-            tx.delete(layout::attribute_value_by_name(tenant, id, from))?;
-            tx.put(
-                layout::attribute_value_by_name(tenant, id, to),
-                &stored::IdRef { id: value_id },
-            )?;
-            tx.put(
-                layout::attribute_value(tenant, id, value_id),
-                &stored::Name {
-                    name: to.to_owned(),
-                },
-            )
-        })
+        self.write(tenant, |tx| rename_enum_value(tx, attribute, from, to))
     }
 
     /// The attribute named `name`, with its enum values.
@@ -143,6 +58,113 @@ impl<S: Storage> Catalog<S> {
             values,
         }))
     }
+}
+
+pub(crate) fn define_attribute<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    name: &str,
+    kind: AttributeKind,
+) -> Result<()> {
+    let tenant = tx.view.tenant();
+    check_name("attribute name", name)?;
+    if let AttributeKind::Integer { scale } = kind
+        && scale > MAX_SCALE
+    {
+        return Err(Error::Invalid(format!(
+            "scale {scale} is above {MAX_SCALE}"
+        )));
+    }
+    if let Some((_, existing)) = tx.view.attribute(name)? {
+        return if kind_of(&existing)? == kind {
+            Ok(())
+        } else {
+            Err(Error::Invalid(format!(
+                "attribute {name:?} is already {:?}; attribute types cannot change",
+                kind_of(&existing)?
+            )))
+        };
+    }
+    let id = tx.allocate(RecordType::Attribute)?;
+    let (stored_kind, scale) = match kind {
+        AttributeKind::Enum => (stored::AttributeKind::Enum, 0),
+        AttributeKind::EnumSet => (stored::AttributeKind::EnumSet, 0),
+        AttributeKind::Integer { scale } => (stored::AttributeKind::Integer, scale),
+        AttributeKind::Bool => (stored::AttributeKind::Bool, 0),
+        AttributeKind::Text => (stored::AttributeKind::Text, 0),
+    };
+    tx.put(
+        layout::attribute(tenant, id),
+        &stored::Attribute {
+            name: name.to_owned(),
+            kind: stored_kind.into(),
+            scale,
+            next_value: 1,
+        },
+    )?;
+    tx.put(
+        layout::attribute_by_name(tenant, name),
+        &stored::IdRef { id },
+    )
+}
+
+pub(crate) fn add_enum_value<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    attribute: &str,
+    value: &str,
+) -> Result<()> {
+    let tenant = tx.view.tenant();
+    check_name("enum value", value)?;
+    let (id, mut def) = tx.view.enum_attribute(attribute)?;
+    if tx
+        .view
+        .exists(&layout::attribute_value_by_name(tenant, id, value))?
+    {
+        return Ok(());
+    }
+    let value_id = def.next_value;
+    def.next_value += 1;
+    tx.put(layout::attribute(tenant, id), &def)?;
+    tx.put(
+        layout::attribute_value(tenant, id, value_id),
+        &stored::Name {
+            name: value.to_owned(),
+        },
+    )?;
+    tx.put(
+        layout::attribute_value_by_name(tenant, id, value),
+        &stored::IdRef { id: value_id },
+    )
+}
+
+pub(crate) fn rename_enum_value<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    attribute: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let tenant = tx.view.tenant();
+    check_name("enum value", to)?;
+    let (id, _) = tx.view.enum_attribute(attribute)?;
+    let value_id = tx.view.enum_value(id, attribute, from)?;
+    if tx
+        .view
+        .exists(&layout::attribute_value_by_name(tenant, id, to))?
+    {
+        return Err(Error::AlreadyExists(format!(
+            "value {to:?} of attribute {attribute:?}"
+        )));
+    }
+    tx.delete(layout::attribute_value_by_name(tenant, id, from))?;
+    tx.put(
+        layout::attribute_value_by_name(tenant, id, to),
+        &stored::IdRef { id: value_id },
+    )?;
+    tx.put(
+        layout::attribute_value(tenant, id, value_id),
+        &stored::Name {
+            name: to.to_owned(),
+        },
+    )
 }
 
 fn kind_of(def: &stored::Attribute) -> Result<AttributeKind> {

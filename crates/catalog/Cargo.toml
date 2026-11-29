@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 keys = { path = "../keys" }
 prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
+sha2 = "0.11.2"
 storage = { path = "../storage" }
 thiserror = "2.0.21"
 

@@ -6,7 +6,7 @@ use keys::TenantId;
 use storage::{KeyRange, Snapshot, Storage};
 
 use crate::attributes::dangling;
-use crate::catalog::{View, check_name};
+use crate::catalog::{Tx, View, check_name};
 use crate::layout::{self, ProductKey};
 use crate::model::{
     Category, CategoryInput, MAX_CATEGORY_DEPTH, Member, MemberCursor, MembersPage,
@@ -21,54 +21,7 @@ impl<S: Storage> Catalog<S> {
     /// fails, and [`Catalog::move_category`] moves it instead, because a
     /// move rewrites the whole subtree.
     pub fn put_category(&self, tenant: TenantId, input: &CategoryInput) -> Result<()> {
-        check_name("category id", &input.external_id)?;
-        self.write(tenant, |tx| {
-            let parent = match &input.parent {
-                Some(parent) => Some(tx.view.require_category(parent)?),
-                None => None,
-            };
-            let parent_id = parent.as_ref().map_or(0, |(id, _)| *id);
-
-            if let Some(id) = tx.view.category_id(&input.external_id)? {
-                let mut category = tx.view.category_record(id)?;
-                if category.parent != parent_id {
-                    return Err(Error::Invalid(format!(
-                        "category {:?} has another parent; move_category moves it",
-                        input.external_id
-                    )));
-                }
-                if category.rank != input.rank {
-                    tx.delete(layout::category_child(tenant, parent_id, category.rank, id))?;
-                    tx.put_empty(layout::category_child(tenant, parent_id, input.rank, id))?;
-                }
-                category.name.clone_from(&input.name);
-                category.slug.clone_from(&input.slug);
-                category.rank = input.rank;
-                return tx.put(layout::category(tenant, id), &category);
-            }
-
-            let id = tx.allocate(RecordType::Category)?;
-            let mut path = parent.map_or_else(Vec::new, |(_, parent)| parent.path);
-            path.push(id);
-            check_depth(&input.external_id, path.len())?;
-            tx.put_empty(layout::category_tree(tenant, &path))?;
-            tx.put_empty(layout::category_child(tenant, parent_id, input.rank, id))?;
-            tx.put(
-                layout::category_by_external_id(tenant, &input.external_id),
-                &stored::IdRef { id },
-            )?;
-            tx.put(
-                layout::category(tenant, id),
-                &stored::Category {
-                    external_id: input.external_id.clone(),
-                    name: input.name.clone(),
-                    slug: input.slug.clone(),
-                    parent: parent_id,
-                    rank: input.rank,
-                    path,
-                },
-            )
-        })
+        self.write(tenant, |tx| put_category(tx, input))
     }
 
     /// Moves a category, with its subtree, under `parent`, or to the roots
@@ -81,82 +34,13 @@ impl<S: Storage> Catalog<S> {
         external_id: &str,
         parent: Option<&str>,
     ) -> Result<()> {
-        self.write(tenant, |tx| {
-            let (id, category) = tx.view.require_category(external_id)?;
-            let (parent_id, base) = match parent {
-                Some(parent) => {
-                    let (parent_id, parent) = tx.view.require_category(parent)?;
-                    if parent.path.contains(&id) {
-                        return Err(Error::Invalid(format!(
-                            "category {external_id:?} cannot move under itself or its descendant"
-                        )));
-                    }
-                    (parent_id, parent.path)
-                }
-                None => (0, Vec::new()),
-            };
-            if parent_id == category.parent {
-                return Ok(());
-            }
-
-            // Every path in the subtree starts with the old path; replace
-            // that start, which ends with `id`, by `base` followed by `id`.
-            let old = category.path.len() - 1;
-            let subtree = tx
-                .view
-                .scan(&layout::category_subtree(tenant, &category.path))?
-                .into_iter()
-                .map(|(key, _)| layout::decode_category_tree(tenant, &key))
-                .collect::<Result<Vec<_>>>()?;
-            let deepest = subtree.iter().map(Vec::len).max().unwrap_or(0);
-            check_depth(external_id, deepest - old + base.len())?;
-            for path in subtree {
-                let moved: Vec<u64> = base.iter().chain(&path[old..]).copied().collect();
-                let member = *path.last().expect("tree paths are not empty");
-                let mut record = tx.view.category_record(member)?;
-                if member == id {
-                    record.parent = parent_id;
-                }
-                record.path.clone_from(&moved);
-                tx.delete(layout::category_tree(tenant, &path))?;
-                tx.put_empty(layout::category_tree(tenant, &moved))?;
-                tx.put(layout::category(tenant, member), &record)?;
-            }
-            tx.delete(layout::category_child(
-                tenant,
-                category.parent,
-                category.rank,
-                id,
-            ))?;
-            tx.put_empty(layout::category_child(tenant, parent_id, category.rank, id))
-        })
+        self.write(tenant, |tx| move_category(tx, external_id, parent))
     }
 
     /// Deletes a category that has no children, removing its products from
     /// it. The products themselves stay.
     pub fn delete_category(&self, tenant: TenantId, external_id: &str) -> Result<()> {
-        self.write(tenant, |tx| {
-            let (id, category) = tx.view.require_category(external_id)?;
-            if !tx.view.is_empty(&layout::category_children(tenant, id))? {
-                return Err(Error::Invalid(format!(
-                    "category {external_id:?} has children"
-                )));
-            }
-            for (key, _) in tx.view.scan(&layout::category_members(tenant, id))? {
-                let (_, product) = layout::decode_category_member(tenant, &key)?;
-                tx.delete(ProductKey::Category(id).encode(tenant, product))?;
-                tx.delete(key.to_vec())?;
-            }
-            tx.delete(layout::category_tree(tenant, &category.path))?;
-            tx.delete(layout::category_child(
-                tenant,
-                category.parent,
-                category.rank,
-                id,
-            ))?;
-            tx.delete(layout::category_by_external_id(tenant, external_id))?;
-            tx.delete(layout::category(tenant, id))
-        })
+        self.write(tenant, |tx| delete_category(tx, external_id))
     }
 
     /// The category with this external id.
@@ -212,31 +96,12 @@ impl<S: Storage> Catalog<S> {
         category: &str,
         rank: u64,
     ) -> Result<()> {
-        self.write(tenant, |tx| {
-            let product = tx.view.require_product(product)?;
-            let (category, _) = tx.view.require_category(category)?;
-            let forward = ProductKey::Category(category).encode(tenant, product);
-            if let Some(old) = tx.view.get::<stored::Membership>(&forward)? {
-                tx.delete(layout::category_member(tenant, category, old.rank, product))?;
-            }
-            tx.put(forward, &stored::Membership { rank })?;
-            tx.put_empty(layout::category_member(tenant, category, rank, product))
-        })
+        self.write(tenant, |tx| link_category(tx, product, category, rank))
     }
 
     /// Takes a product out of a category. Returns whether it was in it.
     pub fn unlink_category(&self, tenant: TenantId, product: &str, category: &str) -> Result<bool> {
-        self.write(tenant, |tx| {
-            let product = tx.view.require_product(product)?;
-            let (category, _) = tx.view.require_category(category)?;
-            let forward = ProductKey::Category(category).encode(tenant, product);
-            let Some(old) = tx.view.get::<stored::Membership>(&forward)? else {
-                return Ok(false);
-            };
-            tx.delete(forward)?;
-            tx.delete(layout::category_member(tenant, category, old.rank, product))?;
-            Ok(true)
-        })
+        self.write(tenant, |tx| unlink_category(tx, product, category))
     }
 
     /// Up to `limit` of the products directly in a category, by rank, from
@@ -276,6 +141,169 @@ impl<S: Storage> Catalog<S> {
         };
         Ok(MembersPage { members, next })
     }
+}
+
+pub(crate) fn put_category<Sn: Snapshot>(tx: &mut Tx<'_, Sn>, input: &CategoryInput) -> Result<()> {
+    let tenant = tx.view.tenant();
+    check_name("category id", &input.external_id)?;
+    let parent = match &input.parent {
+        Some(parent) => Some(tx.view.require_category(parent)?),
+        None => None,
+    };
+    let parent_id = parent.as_ref().map_or(0, |(id, _)| *id);
+
+    if let Some(id) = tx.view.category_id(&input.external_id)? {
+        let mut category = tx.view.category_record(id)?;
+        if category.parent != parent_id {
+            return Err(Error::Invalid(format!(
+                "category {:?} has another parent; move_category moves it",
+                input.external_id
+            )));
+        }
+        if category.rank != input.rank {
+            tx.delete(layout::category_child(tenant, parent_id, category.rank, id))?;
+            tx.put_empty(layout::category_child(tenant, parent_id, input.rank, id))?;
+        }
+        category.name.clone_from(&input.name);
+        category.slug.clone_from(&input.slug);
+        category.rank = input.rank;
+        return tx.put(layout::category(tenant, id), &category);
+    }
+
+    let id = tx.allocate(RecordType::Category)?;
+    let mut path = parent.map_or_else(Vec::new, |(_, parent)| parent.path);
+    path.push(id);
+    check_depth(&input.external_id, path.len())?;
+    tx.put_empty(layout::category_tree(tenant, &path))?;
+    tx.put_empty(layout::category_child(tenant, parent_id, input.rank, id))?;
+    tx.put(
+        layout::category_by_external_id(tenant, &input.external_id),
+        &stored::IdRef { id },
+    )?;
+    tx.put(
+        layout::category(tenant, id),
+        &stored::Category {
+            external_id: input.external_id.clone(),
+            name: input.name.clone(),
+            slug: input.slug.clone(),
+            parent: parent_id,
+            rank: input.rank,
+            path,
+        },
+    )
+}
+
+pub(crate) fn move_category<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    external_id: &str,
+    parent: Option<&str>,
+) -> Result<()> {
+    let tenant = tx.view.tenant();
+    let (id, category) = tx.view.require_category(external_id)?;
+    let (parent_id, base) = match parent {
+        Some(parent) => {
+            let (parent_id, parent) = tx.view.require_category(parent)?;
+            if parent.path.contains(&id) {
+                return Err(Error::Invalid(format!(
+                    "category {external_id:?} cannot move under itself or its descendant"
+                )));
+            }
+            (parent_id, parent.path)
+        }
+        None => (0, Vec::new()),
+    };
+    if parent_id == category.parent {
+        return Ok(());
+    }
+
+    // Every path in the subtree starts with the old path; replace
+    // that start, which ends with `id`, by `base` followed by `id`.
+    let old = category.path.len() - 1;
+    let subtree = tx
+        .view
+        .scan(&layout::category_subtree(tenant, &category.path))?
+        .into_iter()
+        .map(|(key, _)| layout::decode_category_tree(tenant, &key))
+        .collect::<Result<Vec<_>>>()?;
+    let deepest = subtree.iter().map(Vec::len).max().unwrap_or(0);
+    check_depth(external_id, deepest - old + base.len())?;
+    for path in subtree {
+        let moved: Vec<u64> = base.iter().chain(&path[old..]).copied().collect();
+        let member = *path.last().expect("tree paths are not empty");
+        let mut record = tx.view.category_record(member)?;
+        if member == id {
+            record.parent = parent_id;
+        }
+        record.path.clone_from(&moved);
+        tx.delete(layout::category_tree(tenant, &path))?;
+        tx.put_empty(layout::category_tree(tenant, &moved))?;
+        tx.put(layout::category(tenant, member), &record)?;
+    }
+    tx.delete(layout::category_child(
+        tenant,
+        category.parent,
+        category.rank,
+        id,
+    ))?;
+    tx.put_empty(layout::category_child(tenant, parent_id, category.rank, id))
+}
+
+pub(crate) fn delete_category<Sn: Snapshot>(tx: &mut Tx<'_, Sn>, external_id: &str) -> Result<()> {
+    let tenant = tx.view.tenant();
+    let (id, category) = tx.view.require_category(external_id)?;
+    if !tx.view.is_empty(&layout::category_children(tenant, id))? {
+        return Err(Error::Invalid(format!(
+            "category {external_id:?} has children"
+        )));
+    }
+    for (key, _) in tx.view.scan(&layout::category_members(tenant, id))? {
+        let (_, product) = layout::decode_category_member(tenant, &key)?;
+        tx.delete(ProductKey::Category(id).encode(tenant, product))?;
+        tx.delete(key.to_vec())?;
+    }
+    tx.delete(layout::category_tree(tenant, &category.path))?;
+    tx.delete(layout::category_child(
+        tenant,
+        category.parent,
+        category.rank,
+        id,
+    ))?;
+    tx.delete(layout::category_by_external_id(tenant, external_id))?;
+    tx.delete(layout::category(tenant, id))
+}
+
+pub(crate) fn link_category<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    product: &str,
+    category: &str,
+    rank: u64,
+) -> Result<()> {
+    let tenant = tx.view.tenant();
+    let product = tx.view.require_product(product)?;
+    let (category, _) = tx.view.require_category(category)?;
+    let forward = ProductKey::Category(category).encode(tenant, product);
+    if let Some(old) = tx.view.get::<stored::Membership>(&forward)? {
+        tx.delete(layout::category_member(tenant, category, old.rank, product))?;
+    }
+    tx.put(forward, &stored::Membership { rank })?;
+    tx.put_empty(layout::category_member(tenant, category, rank, product))
+}
+
+pub(crate) fn unlink_category<Sn: Snapshot>(
+    tx: &mut Tx<'_, Sn>,
+    product: &str,
+    category: &str,
+) -> Result<bool> {
+    let tenant = tx.view.tenant();
+    let product = tx.view.require_product(product)?;
+    let (category, _) = tx.view.require_category(category)?;
+    let forward = ProductKey::Category(category).encode(tenant, product);
+    let Some(old) = tx.view.get::<stored::Membership>(&forward)? else {
+        return Ok(false);
+    };
+    tx.delete(forward)?;
+    tx.delete(layout::category_member(tenant, category, old.rank, product))?;
+    Ok(true)
 }
 
 fn check_depth(external_id: &str, depth: usize) -> Result<()> {

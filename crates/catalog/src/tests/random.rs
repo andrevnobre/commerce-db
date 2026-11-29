@@ -1,12 +1,16 @@
-//! Random sequences of operations over a few products and categories, with
+//! Random sequences of requests over a few products and categories, with
 //! the keyspace checked after every step.
 //!
 //! The universe is small on purpose, so that sequences keep hitting the same
 //! records: relinking, moving a category that has products, deleting a
-//! product others show. Operations that fail are part of the test too: a
-//! failed write must leave nothing behind, which the check after it proves.
+//! product others show. A request holds one to three operations, so later
+//! operations depend on earlier ones in the same batch. Failures are part of
+//! the test too: a failed request must leave nothing behind, which the check
+//! after it proves. And a retry of an earlier successful request must change
+//! nothing at all.
 
 use proptest::prelude::*;
+use storage::{Direction, KeyRange, Snapshot, Storage};
 
 use super::*;
 
@@ -27,6 +31,12 @@ enum Op {
         product: usize,
         size: usize,
         delta: i64,
+        allow_negative: bool,
+    },
+    SetAvailability {
+        product: usize,
+        size: usize,
+        available: bool,
     },
     PutCategory {
         category: usize,
@@ -64,17 +74,30 @@ enum Op {
     },
 }
 
+#[derive(Debug, Clone)]
+enum Step {
+    /// A new request.
+    Apply(Vec<Op>),
+    /// A retry of an earlier successful request, picked by index modulo
+    /// how many there are.
+    Retry(usize),
+}
+
 fn op() -> impl Strategy<Value = Op> {
     let product = 0..PRODUCTS.len();
+    let size = 0..SIZES.len();
     let category = 0..CATEGORIES.len();
     let parent = proptest::option::of(0..CATEGORIES.len());
     let rank = 0..4u64;
     prop_oneof![
-        3 => (product.clone(), proptest::collection::vec(0..SIZES.len(), 0..4))
+        3 => (product.clone(), proptest::collection::vec(size.clone(), 0..4))
             .prop_map(|(product, sizes)| Op::PutProduct { product, sizes }),
         1 => product.clone().prop_map(|product| Op::DeleteProduct { product }),
-        1 => (product.clone(), 0..SIZES.len(), -3..4i64)
-            .prop_map(|(product, size, delta)| Op::AdjustStock { product, size, delta }),
+        2 => (product.clone(), size.clone(), -3..4i64, any::<bool>()).prop_map(
+            |(product, size, delta, allow_negative)| Op::AdjustStock { product, size, delta, allow_negative }
+        ),
+        1 => (product.clone(), size.clone(), any::<bool>())
+            .prop_map(|(product, size, available)| Op::SetAvailability { product, size, available }),
         2 => (category.clone(), parent.clone(), rank.clone())
             .prop_map(|(category, parent, rank)| Op::PutCategory { category, parent, rank }),
         2 => (category.clone(), parent)
@@ -88,67 +111,163 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(product, shown, position)| Op::LinkRelated { product, shown, position }),
         1 => (product.clone(), product)
             .prop_map(|(product, shown)| Op::UnlinkRelated { product, shown }),
-        1 => (0..SIZES.len(), 0..SIZES.len()).prop_map(|(from, to)| Op::RenameSize { from, to }),
+        1 => (size.clone(), size).prop_map(|(from, to)| Op::RenameSize { from, to }),
     ]
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        5 => proptest::collection::vec(op(), 1..4).prop_map(Step::Apply),
+        1 => any::<usize>().prop_map(Step::Retry),
+    ]
+}
+
+/// The operation `op` names, given the current size names. Returns the
+/// rename it makes, if any, so the caller can track names once it applies.
+fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) {
+    let sku = |product: usize, size: usize| format!("{}-{}", PRODUCTS[product], sizes[size]);
+    let op = match op {
+        Op::PutProduct {
+            product,
+            sizes: chosen,
+        } => {
+            let chosen: Vec<&str> = chosen.iter().map(|&s| sizes[s].as_str()).collect();
+            WriteOp::UpsertProduct(tshirt(PRODUCTS[*product], &chosen))
+        }
+        Op::DeleteProduct { product } => WriteOp::DeleteProduct {
+            product: PRODUCTS[*product].into(),
+        },
+        &Op::AdjustStock {
+            product,
+            size,
+            delta,
+            allow_negative,
+        } => WriteOp::AdjustStock {
+            sku: sku(product, size),
+            delta,
+            allow_negative,
+        },
+        &Op::SetAvailability {
+            product,
+            size,
+            available,
+        } => WriteOp::SetAvailability {
+            sku: sku(product, size),
+            available,
+        },
+        Op::PutCategory {
+            category,
+            parent,
+            rank,
+        } => WriteOp::PutCategory(CategoryInput {
+            external_id: CATEGORIES[*category].into(),
+            name: String::new(),
+            slug: String::new(),
+            parent: parent.map(|p| CATEGORIES[p].into()),
+            rank: *rank,
+        }),
+        Op::MoveCategory { category, parent } => WriteOp::MoveCategory {
+            category: CATEGORIES[*category].into(),
+            parent: parent.map(|p| CATEGORIES[p].into()),
+        },
+        Op::DeleteCategory { category } => WriteOp::DeleteCategory {
+            category: CATEGORIES[*category].into(),
+        },
+        Op::LinkCategory {
+            product,
+            category,
+            rank,
+        } => WriteOp::Link(Link::InCategory {
+            product: PRODUCTS[*product].into(),
+            category: CATEGORIES[*category].into(),
+            rank: *rank,
+        }),
+        Op::UnlinkCategory { product, category } => WriteOp::Unlink(Unlink::InCategory {
+            product: PRODUCTS[*product].into(),
+            category: CATEGORIES[*category].into(),
+        }),
+        Op::LinkRelated {
+            product,
+            shown,
+            position,
+        } => WriteOp::Link(Link::RelatedTo {
+            product: PRODUCTS[*product].into(),
+            shown: PRODUCTS[*shown].into(),
+            position: *position,
+        }),
+        Op::UnlinkRelated { product, shown } => WriteOp::Unlink(Unlink::RelatedTo {
+            product: PRODUCTS[*product].into(),
+            shown: PRODUCTS[*shown].into(),
+        }),
+        Op::RenameSize { from, to } => {
+            let renamed = format!("{}'", sizes[*to]);
+            let op = WriteOp::RenameEnumValue {
+                attribute: "size".into(),
+                from: sizes[*from].clone(),
+                to: renamed.clone(),
+            };
+            return (op, Some((*from, renamed)));
+        }
+    };
+    (op, None)
+}
+
+fn everything(catalog: &Catalog<MemoryStorage>) -> Vec<(storage::Bytes, storage::Bytes)> {
+    catalog
+        .storage()
+        .snapshot()
+        .unwrap()
+        .scan(&KeyRange::all(), Direction::Forward)
+        .map(Result::unwrap)
+        .collect()
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn random_operations_keep_the_keyspace_consistent(ops in proptest::collection::vec(op(), 1..40)) {
+    fn random_requests_keep_the_keyspace_consistent(steps in proptest::collection::vec(step(), 1..30)) {
         let catalog = Catalog::new(MemoryStorage::new());
         let t = catalog.create_tenant("acme").unwrap();
         schema(&catalog, t);
         // Size names change under RenameSize; track the current ones.
         let mut sizes = SIZES.map(String::from);
-        for op in ops {
-            // Errors are expected (missing records, cycles, depth); the
-            // check below proves that a failed write changed nothing.
-            let _ = match &op {
-                Op::PutProduct { product, sizes: chosen } => {
-                    let chosen: Vec<&str> = chosen.iter().map(|&s| sizes[s].as_str()).collect();
-                    catalog.put_product(t, &tshirt(PRODUCTS[*product], &chosen)).map(drop)
-                }
-                Op::DeleteProduct { product } => catalog.delete_product(t, PRODUCTS[*product]),
-                Op::AdjustStock { product, size, delta } => catalog
-                    .adjust_stock(t, &format!("{}-{}", PRODUCTS[*product], sizes[*size]), *delta)
-                    .map(drop),
-                Op::PutCategory { category, parent, rank } => catalog.put_category(
-                    t,
-                    &CategoryInput {
-                        external_id: CATEGORIES[*category].into(),
-                        name: String::new(),
-                        slug: String::new(),
-                        parent: parent.map(|p| CATEGORIES[p].into()),
-                        rank: *rank,
-                    },
-                ),
-                Op::MoveCategory { category, parent } => {
-                    catalog.move_category(t, CATEGORIES[*category], parent.map(|p| CATEGORIES[p]))
-                }
-                Op::DeleteCategory { category } => catalog.delete_category(t, CATEGORIES[*category]),
-                Op::LinkCategory { product, category, rank } => {
-                    catalog.link_category(t, PRODUCTS[*product], CATEGORIES[*category], *rank)
-                }
-                Op::UnlinkCategory { product, category } => catalog
-                    .unlink_category(t, PRODUCTS[*product], CATEGORIES[*category])
-                    .map(drop),
-                Op::LinkRelated { product, shown, position } => {
-                    catalog.link_related(t, PRODUCTS[*product], PRODUCTS[*shown], *position)
-                }
-                Op::UnlinkRelated { product, shown } => catalog
-                    .unlink_related(t, PRODUCTS[*product], PRODUCTS[*shown])
-                    .map(drop),
-                Op::RenameSize { from, to } => {
-                    let renamed = format!("{}'", sizes[*to]);
-                    let result = catalog.rename_enum_value(t, "size", &sizes[*from], &renamed);
-                    if result.is_ok() {
-                        sizes[*from] = renamed;
+        let mut applied: Vec<(Request, Ack)> = Vec::new();
+        for (n, step) in steps.into_iter().enumerate() {
+            match step {
+                Step::Apply(ops) => {
+                    let mut renames = Vec::new();
+                    let ops = ops
+                        .iter()
+                        .map(|op| {
+                            let (op, rename) = write_op(op, &sizes);
+                            renames.extend(rename);
+                            op
+                        })
+                        .collect();
+                    let request = Request { idempotency_key: format!("k{n}"), ops };
+                    // Errors are expected: missing records, cycles, depth,
+                    // stock. check() proves a failed request changed nothing.
+                    if let Ok(ack) = catalog.apply(t, &request) {
+                        for (size, renamed) in renames {
+                            sizes[size] = renamed;
+                        }
+                        prop_assert!(!ack.replayed);
+                        applied.push((request, ack));
                     }
-                    result
                 }
-            };
+                Step::Retry(pick) => {
+                    if applied.is_empty() {
+                        continue;
+                    }
+                    let (request, ack) = &applied[pick % applied.len()];
+                    let before = everything(&catalog);
+                    let retry = catalog.apply(t, request).unwrap();
+                    prop_assert!(retry.replayed);
+                    prop_assert_eq!(&retry.results, &ack.results);
+                    prop_assert_eq!(everything(&catalog), before);
+                }
+            }
             check(&catalog, t);
         }
     }

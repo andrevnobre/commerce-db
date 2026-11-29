@@ -1,7 +1,9 @@
 mod behaviour;
 mod invariants;
 mod layout;
+mod overlay;
 mod random;
+mod requests;
 
 use std::collections::BTreeSet;
 

@@ -47,6 +47,10 @@ pub(crate) enum RecordType {
     AttributeByName = 14,
     /// `(t, AttributeValueByName, a, name)` → enum value id.
     AttributeValueByName = 15,
+    /// `(t, Idempotency, key)` → the outcome of the request with that key.
+    Idempotency = 16,
+    /// `(t, IdempotencyByTime, created at, key)` → empty. Finds expired keys.
+    IdempotencyByTime = 17,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -68,6 +72,8 @@ pub(crate) enum Part {
     Related = 5,
     /// `(t, Attribute, a, Value, v)` → the enum value's name.
     Value = 6,
+    /// `(t, Product, p, Variant, v, Availability)` → whether it is for sale.
+    Availability = 7,
 }
 
 /// Numbers once used and retired. Never assign them again.
@@ -78,7 +84,7 @@ pub(crate) enum Part {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 15] = [
+    pub(crate) const ALL: [RecordType; 17] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -94,6 +100,8 @@ impl RecordType {
         RecordType::Attribute,
         RecordType::AttributeByName,
         RecordType::AttributeValueByName,
+        RecordType::Idempotency,
+        RecordType::IdempotencyByTime,
     ];
 
     pub(crate) const fn number(self) -> u64 {
@@ -113,13 +121,14 @@ impl TryFrom<u64> for RecordType {
 }
 
 impl Part {
-    pub(crate) const ALL: [Part; 6] = [
+    pub(crate) const ALL: [Part; 7] = [
         Part::Variant,
         Part::Price,
         Part::Stock,
         Part::Category,
         Part::Related,
         Part::Value,
+        Part::Availability,
     ];
 
     pub(crate) const fn number(self) -> u64 {
