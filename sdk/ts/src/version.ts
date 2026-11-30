@@ -31,6 +31,14 @@ export class Version {
     return sequence(this.bytes) > sequence(other.bytes);
   }
 
+  /**
+   * The version for people to read — in logs, on a page — such as `v1042`.
+   * Not for parsing: what a version holds may change.
+   */
+  toString(): string {
+    return this.isZero ? "v0" : `v${sequence(this.bytes)}`;
+  }
+
   /** The newer of two versions. */
   static newest(a: Version, b: Version): Version {
     return b.isAfter(a) ? b : a;

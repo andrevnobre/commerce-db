@@ -88,6 +88,9 @@ _ = store.SetPrice(ctx, "CB-M", commercedb.BRL(49_90))
 page, _ := store.GetProduct(ctx, "camiseta-basica") // sees the new price
 ```
 
+To browse, change and inspect a catalog in a browser, run the
+[demo store](apps/demo-store).
+
 To measure write-to-visible latency ([§17](docs/design.md#the-write-to-visible-probe)):
 
 ```sh

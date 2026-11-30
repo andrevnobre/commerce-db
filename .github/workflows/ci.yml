@@ -91,3 +91,22 @@ jobs:
       - run: npm test
         env:
           COMMERCEDB_ADDR: 127.0.0.1:50051
+
+  demo-store:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/demo-store
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            apps/demo-store/package-lock.json
+            sdk/ts/package-lock.json
+      - run: npm ci
+      - run: npm run sdk
+      - run: npm run typecheck
+      - run: npx next build

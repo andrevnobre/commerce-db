@@ -1870,6 +1870,31 @@ queries ([§7](#inspection-replaces-the-ad-hoc-query)), as an
    its own role. The SDKs put it on a separate `Inspector`, so code that
    only reads shapes never sees it.
 
+### The demo store
+
+An example application (`apps/demo-store`, #37) shows the engine's promise
+on screen, in the stack a storefront developer recognises: Next.js on
+Node, through the TypeScript SDK. Four decisions:
+
+1. **Three areas in one app.** Store (what a shopper sees, through the
+   shapes), Manage (forms over typed writes) and Inspect (the inspection
+   API) side by side, so a price changed in one tab is visible in the next
+   page of another, and the write's closure is visible in the third.
+2. **Read-your-writes across requests by cookie.** A `Store` in the SDK
+   lives for one request; the version of each visitor's latest write goes
+   in a cookie and is sent as `atLeast` with every read — the session
+   consistency of [§10](#read-your-writes-is-the-failure-mode-users-actually-notice)
+   done the way a real storefront would.
+3. **Navigation comes from inspection, for now.** The shapes answer about
+   a product or a category, never which ones exist, so the category menu
+   takes the ids from the inspection API and each parent from the
+   listing's breadcrumb, which the engine keeps. A storefront would use a
+   menu shape, which does not exist yet; the app says so.
+4. **Manage reads through inspection, not the shapes.** Editing needs what
+   the shapes hide — drafts, stock per variant, ranks — which
+   `GetRecord` returns. Each form is one request; the page reports its
+   results and version, or the error's code and message.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -2148,6 +2173,9 @@ share a sync, is what that number asks for.
 - Whether versions should be comparable in the contract, so that clients
   other than the SDKs can keep the newest of several
   ([§14](#client-libraries))
+- Whether a category tree belongs among the built-in shapes, as the menu a
+  storefront needs and the demo store builds from inspection
+  ([§14](#the-demo-store))
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))

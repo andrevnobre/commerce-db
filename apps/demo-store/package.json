@@ -1,0 +1,31 @@
+{
+  "name": "demo-store",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A demo store on commerce-db: browse, manage and inspect a catalog",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "sdk": "npm --prefix ../../sdk/ts ci && npm --prefix ../../sdk/ts run build",
+    "predev": "npm run sdk",
+    "dev": "next dev",
+    "prebuild": "npm run sdk",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "seed": "node scripts/seed.ts"
+  },
+  "dependencies": {
+    "@commerce-db/sdk": "file:../../sdk/ts",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}

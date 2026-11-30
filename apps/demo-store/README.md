@@ -1,0 +1,35 @@
+# Demo store
+
+A Next.js app on commerce-db, in three areas:
+
+- **Store** — what a shopper sees: categories, listings, product pages and
+  related blocks, each read through a built-in shape, with the version it
+  is correct at and a link to what it is made of.
+- **Manage** — forms over typed writes: products and variants, prices,
+  stock, availability, categories, links, attributes. Each form is one
+  atomic, idempotent request; the page shows its Ack or its error.
+- **Inspect** — the engine's inspection API: hit rate, each write's
+  closure as it happens, every stored key of a record, and the tags an
+  answer depends on.
+
+Change a price in Manage, and Store shows it on the next page — while
+Inspect shows the write dropping exactly the answers that showed the old
+price.
+
+## Running it
+
+```sh
+cargo run --release -p server                  # commerce-db on 127.0.0.1:50051
+cd apps/demo-store
+npm install
+npm run seed -- loja-demo                      # optional: a store with 24 products
+npm run dev                                    # http://localhost:3000
+```
+
+`COMMERCEDB_ADDR` points it at another server. `npm run dev` and
+`npm run build` build the [TypeScript SDK](../../sdk/ts) first.
+
+The browser talks to Next, and Next to commerce-db through the SDK: the
+browser never talks to the engine (`docs/design.md` §7). Each visitor's
+latest write version is kept in a cookie and sent with every read, so a
+page loaded after a write always shows it.
