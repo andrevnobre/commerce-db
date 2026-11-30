@@ -9,7 +9,7 @@
 
 import "server-only";
 
-import { connect, Version, type Conn, type ReadOptions, type Store } from "@commerce-db/sdk";
+import { Code, CommerceDbError, connect, Version, type Conn, type ReadOptions, type Store } from "@commerce-db/sdk";
 import { cookies } from "next/headers";
 
 const shared = globalThis as { commerceDb?: Conn };
@@ -27,9 +27,32 @@ export function store(tenant: string): Store {
 const cookieName = (tenant: string) => `cdb-version-${encodeURIComponent(tenant)}`;
 
 /** Read options that see this visitor's latest write to `tenant`. */
-export async function seenByVisitor(tenant: string): Promise<ReadOptions> {
+async function seenByVisitor(tenant: string): Promise<ReadOptions> {
   const value = (await cookies()).get(cookieName(tenant))?.value;
   return value ? { atLeast: new Version(Buffer.from(value, "base64url")) } : {};
+}
+
+/**
+ * Runs `read` so that it sees this visitor's latest write.
+ *
+ * On one node an acknowledged write is always visible, so a read that the
+ * server says cannot see the visitor's version yet is holding a version
+ * from another database — a restored or recreated one, say. Versions do
+ * not carry the identity of the database that issued them (an open
+ * question in docs/design.md), so the read is made again without the
+ * requirement rather than failing forever.
+ */
+export async function readAsVisitor<T>(tenant: string, read: (options: ReadOptions) => Promise<T>): Promise<T> {
+  const options = await seenByVisitor(tenant);
+  try {
+    return await read(options);
+  } catch (error) {
+    if (options.atLeast && error instanceof CommerceDbError && error.code === Code.Unavailable) {
+      console.warn(`ignoring a version from another database for ${tenant}: ${error.message}`);
+      return read({});
+    }
+    throw error;
+  }
 }
 
 /** Remembers a write's version for this visitor. Only in server actions. */

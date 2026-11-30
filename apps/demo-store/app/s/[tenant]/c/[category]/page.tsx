@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 
 import { Cards } from "@/components/Cards";
 import { AnswerFooter } from "@/components/format";
-import { seenByVisitor, store } from "@/lib/db";
+import { readAsVisitor, store } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,9 @@ export default async function CategoryPage({
   const [tenant, category] = [decodeURIComponent(t), decodeURIComponent(c)];
   const page = Math.max(0, Number((await searchParams).page ?? 0) || 0);
   const s = store(tenant);
-  const listing = await s.listCategoryPage(category, { page, size: SIZE, ...(await seenByVisitor(tenant)) });
+  const listing = await readAsVisitor(tenant, (options) =>
+    s.listCategoryPage(category, { page, size: SIZE, ...options }),
+  );
   if (!listing) notFound();
   const base = `/s/${encodeURIComponent(tenant)}`;
   const self = `${base}/c/${encodeURIComponent(category)}`;

@@ -2,7 +2,7 @@ import "server-only";
 
 import type { RecordKind, RecordSummary } from "@commerce-db/sdk";
 
-import { conn, seenByVisitor, store } from "./db";
+import { conn, readAsVisitor, store } from "./db";
 
 /** Every record of a kind, following pages. */
 export async function allRecords(tenant: string, kind: RecordKind): Promise<RecordSummary[]> {
@@ -32,11 +32,10 @@ export interface CategoryNode {
 export async function categoryTree(tenant: string): Promise<CategoryNode[]> {
   const categories = await allRecords(tenant, "category");
   const s = store(tenant);
-  const options = await seenByVisitor(tenant);
   const nodes = new Map<string, CategoryNode & { parent?: string }>();
   await Promise.all(
     categories.map(async (c) => {
-      const page = await s.listCategoryPage(c.id, { size: 1, ...options });
+      const page = await readAsVisitor(tenant, (options) => s.listCategoryPage(c.id, { size: 1, ...options }));
       const parent = page?.breadcrumb.at(-2)?.id;
       nodes.set(c.id, { id: c.id, name: c.label, children: [], ...(parent && { parent }) });
     }),
