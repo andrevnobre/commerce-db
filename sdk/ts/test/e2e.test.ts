@@ -82,8 +82,15 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     assert.ok((await inspector.listTenants()).includes(tenant));
     const products = await inspector.listRecords(tenant, "product");
     assert.deepEqual(products.records.map((r) => r.id), ["camiseta-basica", "camiseta-listrada"]);
-    const keys = await inspector.getRecord(tenant, "product", "camiseta-basica");
-    assert.ok(keys?.some((e) => e.key.endsWith("Stock)") && e.value.includes("quantity: 9")));
+    const detail = await inspector.getRecord(tenant, "product", "camiseta-basica");
+    assert.ok(detail?.entries.some((e) => e.key.endsWith("Stock)") && e.value.includes("quantity: 9")));
+    assert.deepEqual(detail?.product?.variants[0], {
+      sku: "CB-M",
+      attributes: {},
+      price: { amountMinor: 3990, currency: "BRL" },
+      stock: 9,
+      available: true,
+    });
     assert.equal(await inspector.getRecord(tenant, "product", "nope"), undefined);
     const explained = await inspector.explain(tenant, { getProduct: "camiseta-basica" });
     assert.ok(explained.tags.some((t) => t.kind === "product" && t.id === "camiseta-basica"));

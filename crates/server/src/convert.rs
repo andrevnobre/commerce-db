@@ -298,6 +298,74 @@ pub(crate) fn record_kind(kind: i32) -> Result<catalog::RecordKind, Failure> {
     }
 }
 
+pub(crate) fn record(record: Record) -> proto::get_record_response::Record {
+    use proto::get_record_response::Record as Wire;
+    match record {
+        Record::Product(p) => Wire::Product(proto::ProductRecord {
+            id: p.external_id,
+            status: match p.status {
+                catalog::Status::Draft => proto::Status::Draft,
+                catalog::Status::Active => proto::Status::Active,
+                catalog::Status::Archived => proto::Status::Archived,
+            } as i32,
+            title: p.title,
+            description: p.description,
+            attributes: attributes(&p.attributes),
+            variants: p
+                .variants
+                .iter()
+                .map(|v| proto::VariantRecord {
+                    sku: v.external_id.clone(),
+                    attributes: attributes(&v.attributes),
+                    price: v.price.as_ref().map(price),
+                    stock: v.stock,
+                    available: v.available,
+                })
+                .collect(),
+            categories: p
+                .categories
+                .into_iter()
+                .map(|m| proto::Membership {
+                    category: m.category,
+                    rank: m.rank,
+                })
+                .collect(),
+            related: p.related,
+        }),
+        Record::Category(c) => Wire::Category(proto::CategoryRecord {
+            id: c.external_id,
+            name: c.name,
+            slug: c.slug,
+            parent: c.parent,
+            rank: c.rank,
+            depth: u32::try_from(c.depth).unwrap_or(u32::MAX),
+        }),
+        Record::Attribute(a) => {
+            use proto::AttributeKind as Kind;
+            let (kind, scale) = match a.kind {
+                AttributeKind::Enum => (Kind::Enum, 0),
+                AttributeKind::EnumSet => (Kind::EnumSet, 0),
+                AttributeKind::Integer { scale } => (Kind::Integer, scale),
+                AttributeKind::Bool => (Kind::Bool, 0),
+                AttributeKind::Text => (Kind::Text, 0),
+            };
+            Wire::Attribute(proto::AttributeRecord {
+                name: a.name,
+                kind: kind as i32,
+                scale,
+                values: a.values,
+            })
+        }
+    }
+}
+
+/// A record as the catalog holds it.
+pub(crate) enum Record {
+    Product(catalog::Product),
+    Category(catalog::Category),
+    Attribute(catalog::AttributeDef),
+}
+
 pub(crate) fn tag(tag: &catalog::Tag) -> proto::Tag {
     use proto::tag::Kind;
     let kind = match tag {

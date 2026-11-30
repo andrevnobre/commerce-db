@@ -356,14 +356,30 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         );
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
-            let entries = service
+            let reader = service
                 .engine
                 .catalog()
                 .read(tenant)
-                .and_then(|reader| reader.raw(kind, &request.id))
+                .map_err(failure::from_catalog)?;
+            let entries = reader
+                .raw(kind, &request.id)
                 .map_err(failure::from_catalog)?
                 .ok_or_else(|| Status::not_found(format!("{kind:?} {:?}", request.id)))?;
+            // From the same snapshot as the keys.
+            let record = match kind {
+                catalog::RecordKind::Product => reader
+                    .product(&request.id)
+                    .map(|r| r.map(convert::Record::Product)),
+                catalog::RecordKind::Category => reader
+                    .category(&request.id)
+                    .map(|r| r.map(convert::Record::Category)),
+                catalog::RecordKind::Attribute => reader
+                    .attribute(&request.id)
+                    .map(|r| r.map(convert::Record::Attribute)),
+            }
+            .map_err(failure::from_catalog)?;
             Ok(Response::new(proto::GetRecordResponse {
+                record: record.map(convert::record),
                 entries: entries
                     .into_iter()
                     .map(|e| proto::RawEntry {

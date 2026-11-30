@@ -1492,6 +1492,33 @@ export declare type GetRecordResponse = Message<"commerce.v1.GetRecordResponse">
    * @generated from field: repeated commerce.v1.RawEntry entries = 1;
    */
   entries: RawEntry[];
+
+  /**
+   * The record as the catalog holds it, for admin views: unlike the
+   * shapes, it includes draft and archived products, stock and
+   * availability per variant, and ranks.
+   *
+   * @generated from oneof commerce.v1.GetRecordResponse.record
+   */
+  record: {
+    /**
+     * @generated from field: commerce.v1.ProductRecord product = 2;
+     */
+    value: ProductRecord;
+    case: "product";
+  } | {
+    /**
+     * @generated from field: commerce.v1.CategoryRecord category = 3;
+     */
+    value: CategoryRecord;
+    case: "category";
+  } | {
+    /**
+     * @generated from field: commerce.v1.AttributeRecord attribute = 4;
+     */
+    value: AttributeRecord;
+    case: "attribute";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -1499,6 +1526,200 @@ export declare type GetRecordResponse = Message<"commerce.v1.GetRecordResponse">
  * Use `create(GetRecordResponseSchema)` to create a new message.
  */
 export declare const GetRecordResponseSchema: GenMessage<GetRecordResponse>;
+
+/**
+ * @generated from message commerce.v1.ProductRecord
+ */
+export declare type ProductRecord = Message<"commerce.v1.ProductRecord"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: commerce.v1.Status status = 2;
+   */
+  status: Status;
+
+  /**
+   * @generated from field: string title = 3;
+   */
+  title: string;
+
+  /**
+   * @generated from field: string description = 4;
+   */
+  description: string;
+
+  /**
+   * @generated from field: map<string, commerce.v1.AttributeValue> attributes = 5;
+   */
+  attributes: { [key: string]: AttributeValue };
+
+  /**
+   * @generated from field: repeated commerce.v1.VariantRecord variants = 6;
+   */
+  variants: VariantRecord[];
+
+  /**
+   * The categories it is directly in.
+   *
+   * @generated from field: repeated commerce.v1.Membership categories = 7;
+   */
+  categories: Membership[];
+
+  /**
+   * The products its related block shows, in order.
+   *
+   * @generated from field: repeated string related = 8;
+   */
+  related: string[];
+};
+
+/**
+ * Describes the message commerce.v1.ProductRecord.
+ * Use `create(ProductRecordSchema)` to create a new message.
+ */
+export declare const ProductRecordSchema: GenMessage<ProductRecord>;
+
+/**
+ * @generated from message commerce.v1.VariantRecord
+ */
+export declare type VariantRecord = Message<"commerce.v1.VariantRecord"> & {
+  /**
+   * @generated from field: string sku = 1;
+   */
+  sku: string;
+
+  /**
+   * Its own, without the product's.
+   *
+   * @generated from field: map<string, commerce.v1.AttributeValue> attributes = 2;
+   */
+  attributes: { [key: string]: AttributeValue };
+
+  /**
+   * @generated from field: optional commerce.v1.Price price = 3;
+   */
+  price?: Price | undefined;
+
+  /**
+   * @generated from field: int64 stock = 4;
+   */
+  stock: bigint;
+
+  /**
+   * @generated from field: bool available = 5;
+   */
+  available: boolean;
+};
+
+/**
+ * Describes the message commerce.v1.VariantRecord.
+ * Use `create(VariantRecordSchema)` to create a new message.
+ */
+export declare const VariantRecordSchema: GenMessage<VariantRecord>;
+
+/**
+ * @generated from message commerce.v1.Membership
+ */
+export declare type Membership = Message<"commerce.v1.Membership"> & {
+  /**
+   * @generated from field: string category = 1;
+   */
+  category: string;
+
+  /**
+   * @generated from field: uint64 rank = 2;
+   */
+  rank: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.Membership.
+ * Use `create(MembershipSchema)` to create a new message.
+ */
+export declare const MembershipSchema: GenMessage<Membership>;
+
+/**
+ * @generated from message commerce.v1.CategoryRecord
+ */
+export declare type CategoryRecord = Message<"commerce.v1.CategoryRecord"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string slug = 3;
+   */
+  slug: string;
+
+  /**
+   * Absent for a root.
+   *
+   * @generated from field: optional string parent = 4;
+   */
+  parent?: string | undefined;
+
+  /**
+   * @generated from field: uint64 rank = 5;
+   */
+  rank: bigint;
+
+  /**
+   * 1 for a root.
+   *
+   * @generated from field: uint32 depth = 6;
+   */
+  depth: number;
+};
+
+/**
+ * Describes the message commerce.v1.CategoryRecord.
+ * Use `create(CategoryRecordSchema)` to create a new message.
+ */
+export declare const CategoryRecordSchema: GenMessage<CategoryRecord>;
+
+/**
+ * @generated from message commerce.v1.AttributeRecord
+ */
+export declare type AttributeRecord = Message<"commerce.v1.AttributeRecord"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.AttributeKind kind = 2;
+   */
+  kind: AttributeKind;
+
+  /**
+   * For integers.
+   *
+   * @generated from field: uint32 scale = 3;
+   */
+  scale: number;
+
+  /**
+   * For enums and enum sets, in the order they were added.
+   *
+   * @generated from field: repeated string values = 4;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message commerce.v1.AttributeRecord.
+ * Use `create(AttributeRecordSchema)` to create a new message.
+ */
+export declare const AttributeRecordSchema: GenMessage<AttributeRecord>;
 
 /**
  * @generated from message commerce.v1.RawEntry

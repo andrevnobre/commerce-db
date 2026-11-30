@@ -61,9 +61,10 @@ func (i *Inspector) ListRecords(ctx context.Context, tenant string, kind RecordK
 	return resp.Records, resp.Next, nil
 }
 
-// GetRecord is every stored key of one record, decoded, in key order; nil
-// if the record does not exist.
-func (i *Inspector) GetRecord(ctx context.Context, tenant string, kind RecordKind, id string) ([]*pb.RawEntry, error) {
+// GetRecord is one record as the catalog holds it — drafts included, in
+// the response's Record — with every one of its stored keys, decoded, in
+// key order; nil if the record does not exist.
+func (i *Inspector) GetRecord(ctx context.Context, tenant string, kind RecordKind, id string) (*pb.GetRecordResponse, error) {
 	var resp *pb.GetRecordResponse
 	err := i.conn.retry(ctx, func(ctx context.Context) (err error) {
 		resp, err = i.client.GetRecord(ctx, &pb.GetRecordRequest{Tenant: tenant, Kind: kind, Id: id})
@@ -75,7 +76,7 @@ func (i *Inspector) GetRecord(ctx context.Context, tenant string, kind RecordKin
 		}
 		return nil, convert(err)
 	}
-	return resp.Entries, nil
+	return resp, nil
 }
 
 // ExplainProduct is what a product page is made from.

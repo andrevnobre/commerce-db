@@ -125,9 +125,9 @@ func TestAgainstTheServer(t *testing.T) {
 	if err != nil || len(records) != 2 || records[0].Id != "camiseta-basica" {
 		t.Fatalf("records %v, %v", records, err)
 	}
-	keys, err := inspector.GetRecord(ctx, tenant, commercedb.ProductRecords, "camiseta-basica")
-	if err != nil || len(keys) == 0 {
-		t.Fatalf("keys %v, %v", keys, err)
+	record, err := inspector.GetRecord(ctx, tenant, commercedb.ProductRecords, "camiseta-basica")
+	if err != nil || len(record.Entries) == 0 || record.GetProduct().GetVariants()[0].Stock != 9 {
+		t.Fatalf("record %v, %v", record, err)
 	}
 	if none, err := inspector.GetRecord(ctx, tenant, commercedb.ProductRecords, "nope"); err != nil || none != nil {
 		t.Fatalf("missing record: %v, %v", none, err)

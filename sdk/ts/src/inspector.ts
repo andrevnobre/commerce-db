@@ -4,12 +4,16 @@
 import { Code, createClient, type Client } from "@connectrpc/connect";
 
 import { CommerceDbError } from "./errors.ts";
-import { toNumber } from "./convert.ts";
+import { attributesOut, priceOut, toNumber } from "./convert.ts";
 import {
+  AttributeKind as WireAttributeKind,
   Inspection,
   RecordKind as WireKind,
+  Status as WireStatus,
+  type GetRecordResponse,
   type Tag as WireTag,
 } from "./gen/commerce/v1/commerce_pb.js";
+import type { AttributeKind, Attributes, Price, Status } from "./types.ts";
 import type { Conn } from "./client.ts";
 import { Version } from "./version.ts";
 
@@ -39,6 +43,46 @@ export interface RawEntry {
   /** The stored value; empty for index entries that are all key. */
   value: string;
   size: number;
+}
+
+/** A product as the catalog holds it: drafts included, with stock and ranks. */
+export interface ProductRecord {
+  id: string;
+  status: Status;
+  title: string;
+  description: string;
+  attributes: Attributes;
+  variants: { sku: string; attributes: Attributes; price?: Price; stock: number; available: boolean }[];
+  /** The categories it is directly in. */
+  categories: { category: string; rank: number }[];
+  /** The products its related block shows, in order. */
+  related: string[];
+}
+
+/** A category as the catalog holds it. */
+export interface CategoryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  parent?: string;
+  rank: number;
+  depth: number;
+}
+
+/** An attribute as the catalog holds it. */
+export interface AttributeRecord {
+  name: string;
+  kind: AttributeKind;
+  /** For enums and enum sets, in the order they were added. */
+  values: string[];
+}
+
+/** A record: its stored keys, and the record itself for admin views. */
+export interface RecordDetail {
+  entries: RawEntry[];
+  product?: ProductRecord;
+  category?: CategoryRecord;
+  attribute?: AttributeRecord;
 }
 
 /** What an answer is made from. */
@@ -97,6 +141,67 @@ function tagOut(tag: WireTag): Tag {
 
 const ms = (nanos: bigint): number => Number(nanos) / 1e6;
 
+const statuses: Partial<Record<WireStatus, Status>> = {
+  [WireStatus.DRAFT]: "draft",
+  [WireStatus.ACTIVE]: "active",
+  [WireStatus.ARCHIVED]: "archived",
+};
+
+function recordOut(record: GetRecordResponse["record"]): Omit<RecordDetail, "entries"> {
+  switch (record.case) {
+    case "product": {
+      const p = record.value;
+      return {
+        product: {
+          id: p.id,
+          status: statuses[p.status] ?? "draft",
+          title: p.title,
+          description: p.description,
+          attributes: attributesOut(p.attributes),
+          variants: p.variants.map((v) => ({
+            sku: v.sku,
+            attributes: attributesOut(v.attributes),
+            ...(v.price && { price: priceOut(v.price) }),
+            stock: toNumber(v.stock),
+            available: v.available,
+          })),
+          categories: p.categories.map((m) => ({ category: m.category, rank: toNumber(m.rank) })),
+          related: p.related,
+        },
+      };
+    }
+    case "category": {
+      const c = record.value;
+      return {
+        category: {
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+          ...(c.parent !== undefined && { parent: c.parent }),
+          rank: toNumber(c.rank),
+          depth: c.depth,
+        },
+      };
+    }
+    case "attribute": {
+      const a = record.value;
+      const kind: AttributeKind =
+        a.kind === WireAttributeKind.INTEGER
+          ? { integer: { scale: a.scale } }
+          : a.kind === WireAttributeKind.ENUM_SET
+            ? "enumSet"
+            : a.kind === WireAttributeKind.BOOL
+              ? "bool"
+              : a.kind === WireAttributeKind.TEXT
+                ? "text"
+                : "enum";
+      return { attribute: { name: a.name, kind, values: a.values } };
+    }
+    default:
+      return {};
+  }
+}
+
 /**
  * Read-only answers for operators: tenants, records, a record's stored
  * keys, what an answer is made from, recent closures and statistics.
@@ -133,11 +238,17 @@ export class Inspector {
     };
   }
 
-  /** Every stored key of one record, in key order; undefined if it does not exist. */
-  async getRecord(tenant: string, kind: RecordKind, id: string): Promise<RawEntry[] | undefined> {
+  /**
+   * One record as the catalog holds it — drafts included — with every one of
+   * its stored keys, in key order; undefined if it does not exist.
+   */
+  async getRecord(tenant: string, kind: RecordKind, id: string): Promise<RecordDetail | undefined> {
     try {
       const response = await this.#conn.retry(() => this.#client.getRecord({ tenant, kind: kinds[kind], id }));
-      return response.entries.map((e) => ({ key: e.key, value: e.value, size: e.valueSize }));
+      return {
+        entries: response.entries.map((e) => ({ key: e.key, value: e.value, size: e.valueSize })),
+        ...recordOut(response.record),
+      };
     } catch (error) {
       if (error instanceof CommerceDbError && error.code === Code.NotFound) return undefined;
       throw error;

@@ -461,13 +461,19 @@ async fn inspection_shows_a_records_keys() {
         kind: proto::RecordKind::Product as i32,
         id: id.into(),
     };
-    let entries = clients
+    let response = clients
         .inspection
         .get_record(record("p1"))
         .await
         .unwrap()
-        .into_inner()
-        .entries;
+        .into_inner();
+    let Some(proto::get_record_response::Record::Product(product)) = response.record else {
+        panic!("no product record: {response:?}");
+    };
+    assert_eq!(product.variants[0].stock, 5);
+    assert_eq!(product.categories[0].category, "camisetas");
+    assert_eq!(product.related, ["p2"]);
+    let entries = response.entries;
     assert!(
         entries
             .iter()

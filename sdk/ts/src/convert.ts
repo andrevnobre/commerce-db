@@ -69,7 +69,7 @@ function attributeOut(value: WireValue): AttributeValue {
   }
 }
 
-function attributesOut(attributes: { [name: string]: WireValue }): Attributes {
+export function attributesOut(attributes: { [name: string]: WireValue }): Attributes {
   return Object.fromEntries(Object.entries(attributes).map(([name, v]) => [name, attributeOut(v)]));
 }
 

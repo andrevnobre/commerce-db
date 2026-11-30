@@ -470,6 +470,61 @@ message GetRecordRequest {
 message GetRecordResponse {
   // In key order.
   repeated RawEntry entries = 1;
+  // The record as the catalog holds it, for admin views: unlike the
+  // shapes, it includes draft and archived products, stock and
+  // availability per variant, and ranks.
+  oneof record {
+    ProductRecord product = 2;
+    CategoryRecord category = 3;
+    AttributeRecord attribute = 4;
+  }
+}
+
+message ProductRecord {
+  string id = 1;
+  Status status = 2;
+  string title = 3;
+  string description = 4;
+  map<string, AttributeValue> attributes = 5;
+  repeated VariantRecord variants = 6;
+  // The categories it is directly in.
+  repeated Membership categories = 7;
+  // The products its related block shows, in order.
+  repeated string related = 8;
+}
+
+message VariantRecord {
+  string sku = 1;
+  // Its own, without the product's.
+  map<string, AttributeValue> attributes = 2;
+  optional Price price = 3;
+  int64 stock = 4;
+  bool available = 5;
+}
+
+message Membership {
+  string category = 1;
+  uint64 rank = 2;
+}
+
+message CategoryRecord {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  // Absent for a root.
+  optional string parent = 4;
+  uint64 rank = 5;
+  // 1 for a root.
+  uint32 depth = 6;
+}
+
+message AttributeRecord {
+  string name = 1;
+  AttributeKind kind = 2;
+  // For integers.
+  uint32 scale = 3;
+  // For enums and enum sets, in the order they were added.
+  repeated string values = 4;
 }
 
 message RawEntry {

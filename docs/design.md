@@ -1852,7 +1852,11 @@ queries ([§7](#inspection-replaces-the-ad-hoc-query)), as an
    `(t7, Product, 1, Variant, 2, Price)`, and each value decoded from the
    stored message. It is the data model of this section made visible, and
    the first thing to look at when an answer looks wrong. A category's
-   members are listed up to 200.
+   members are listed up to 200. Beside the keys comes the record as the
+   catalog holds it — a product with drafts included, stock and
+   availability per variant, memberships with ranks — because an admin
+   view must show what the shapes hide, and admin views read through the
+   catalog ([§14](#the-built-in-shapes), decision 5).
 3. **Explaining an answer may compute it.** If the answer is kept, its
    version and tags come from the kept copy, without counting as a read;
    if not, it is computed from a fresh snapshot and not kept, so asking

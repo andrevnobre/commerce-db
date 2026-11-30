@@ -27,10 +27,14 @@ export { connect, Conn, Store, type Ack, type ConnectOptions, type ReadOptions }
 export { Code, CommerceDbError, type InsufficientStock } from "./errors.ts";
 export {
   Inspector,
+  type AttributeRecord,
+  type CategoryRecord,
   type Closure,
   type EngineStats,
   type Explanation,
+  type ProductRecord,
   type RawEntry,
+  type RecordDetail,
   type RecordKind,
   type RecordSummary,
   type Shape,
