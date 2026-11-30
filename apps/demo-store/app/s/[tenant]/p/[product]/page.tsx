@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 
 import { Cards } from "@/components/Cards";
 import { AnswerFooter, Money, attributeText } from "@/components/format";
-import { seenByVisitor, store } from "@/lib/db";
+import { readAsVisitor, store } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -10,8 +10,9 @@ export default async function ProductPage({ params }: { params: Promise<{ tenant
   const { tenant: t, product: p } = await params;
   const [tenant, id] = [decodeURIComponent(t), decodeURIComponent(p)];
   const s = store(tenant);
-  const options = await seenByVisitor(tenant);
-  const [view, related] = await Promise.all([s.getProduct(id, options), s.relatedBlock(id, { limit: 4, ...options })]);
+  const [view, related] = await readAsVisitor(tenant, (options) =>
+    Promise.all([s.getProduct(id, options), s.relatedBlock(id, { limit: 4, ...options })]),
+  );
   if (!view) notFound();
   const base = `/s/${encodeURIComponent(tenant)}`;
   return (

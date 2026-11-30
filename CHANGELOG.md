@@ -1,0 +1,41 @@
+# Changelog
+
+Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
+every release may change the wire protocol, the storage format and the
+SDKs without notice: nothing here is for production yet.
+
+## v0.1.0 — 2026-11-30
+
+The first release: the storage layer (M0), the commerce core (M1), and
+what was built on them before M2.
+
+### Storage (M0)
+- A write-ahead log in segments, with checksummed records, explicit fsync
+  and recovery that tells a torn write from corruption.
+- An ordered in-memory index over the log, with snapshots, and a log rewrite
+  that runs alongside reads and writes.
+- Order-preserving key encoding, prefixed by tenant.
+- Tested against a crash at every byte offset of the log, and against an
+  in-memory reference model.
+
+### Commerce core (M1)
+- Products with variants, typed attributes, categories in a tree, and
+  edges, laid out as keys; per-tenant write locks.
+- Typed writes as atomic requests, idempotent per key for 24 hours, each
+  acknowledged with a version for read-your-writes.
+- Three built-in shapes — `get_product`, `list_category_page`,
+  `related_block` — kept materialized in memory per tenant, with
+  dependencies declared as tags while they are computed.
+- The invalidation closure: every write drops the answers it changes,
+  under the tenant's lock, before it is acknowledged.
+- A gRPC server (`commerce.v1`), with the invalidation stream defined in
+  the protocol but not yet served.
+- A write-to-visible probe that measures, from outside, how long each
+  write takes to show on every surface, and fails on any stale read.
+
+### Since M1
+- Go and TypeScript SDKs: a store per tenant, idempotency keys reused
+  across retries, read-your-writes by default, typed errors.
+- An inspection API for operators: records and their stored keys, what an
+  answer is made from, recent closures, statistics.
+- A demo store in Next.js to browse, manage and inspect a catalog.

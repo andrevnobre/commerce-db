@@ -1,0 +1,28 @@
+name: Bug
+description: Something does not work as the documentation says
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest steps, request or test that shows it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: "e.g. v0.1.0 or a commit hash"
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options: [storage, catalog, shapes / materialization, server / protocol, Go SDK, TypeScript SDK, demo store, other]

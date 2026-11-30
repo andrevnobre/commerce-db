@@ -10,6 +10,31 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  dco:
+    # Every commit of a pull request is signed off by its author: see
+    # CONTRIBUTING.md. Skipped on pushes to main, which arrive by pull
+    # request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every commit is signed off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          fail=0
+          for commit in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            author="$(git log -1 --format='%an <%ae>' "$commit")"
+            if ! git log -1 --format=%B "$commit" | grep -qxF "Signed-off-by: $author"; then
+              echo "::error::$(git log -1 --format='%h %s' "$commit") is not signed off by $author"
+              fail=1
+            fi
+          done
+          exit $fail
+
   fmt:
     runs-on: ubuntu-latest
     steps:
