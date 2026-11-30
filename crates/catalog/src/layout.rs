@@ -277,6 +277,15 @@ pub(crate) fn attribute_values(tenant: TenantId, attribute: u64) -> KeyRange {
     )
 }
 
+/// The index entries of an attribute's enum values, by name.
+pub(crate) fn attribute_values_by_name(tenant: TenantId, attribute: u64) -> KeyRange {
+    KeyRange::prefix(
+        key(tenant, RecordType::AttributeValueByName)
+            .u64(attribute)
+            .finish(),
+    )
+}
+
 pub(crate) fn attribute_by_name(tenant: TenantId, name: &str) -> Vec<u8> {
     key(tenant, RecordType::AttributeByName).str(name).finish()
 }
@@ -321,6 +330,23 @@ pub(crate) fn decode_idempotency_by_time(tenant: TenantId, key: &[u8]) -> Result
     let (created_at, idempotency_key) = (reader.u64()?, reader.str()?);
     reader.finish()?;
     Ok((created_at, idempotency_key))
+}
+
+// ---- Whole record types -----------------------------------------------------
+
+/// Every key of `record` in `space`.
+pub(crate) fn all_of(space: impl Into<Space>, record: RecordType) -> KeyRange {
+    KeyRange::prefix(key(space, record).finish())
+}
+
+/// The keys of `record` in `space` that sort after `(space, record,
+/// after)`: the next page of an index by external id or name, whose keys
+/// are that triple.
+pub(crate) fn after_name(space: impl Into<Space>, record: RecordType, after: &str) -> KeyRange {
+    let space = space.into();
+    let all = all_of(space, record);
+    let from = key(space, record).str(after).finish();
+    KeyRange::new(Bound::Excluded(from.into()), all.end().clone())
 }
 
 // ---- Any key ----------------------------------------------------------------
@@ -397,7 +423,11 @@ impl TenantKey {
 
 /// A reader positioned after the space and record type of `key`, which must
 /// be `record` in `tenant`.
-fn reader_after(tenant: TenantId, record: RecordType, key: &[u8]) -> Result<KeyReader<'_>> {
+pub(crate) fn reader_after(
+    tenant: TenantId,
+    record: RecordType,
+    key: &[u8],
+) -> Result<KeyReader<'_>> {
     let mut reader = KeyReader::new(key);
     if reader.space()? != Space::Tenant(tenant) || reader.u64()? != record.number() {
         return Err(corrupt_key("unexpected space or record type", key));

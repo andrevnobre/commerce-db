@@ -24,6 +24,7 @@
 mod attributes;
 mod catalog;
 mod categories;
+mod inspect;
 mod layout;
 mod model;
 mod products;
@@ -33,6 +34,7 @@ mod tags;
 mod writes;
 
 pub use catalog::{Catalog, Clock, Observer, Reader, SystemClock};
+pub use inspect::{MAX_RECORDS_PAGE, RawEntry, RecordKind, RecordSummary};
 pub use keys::TenantId;
 pub use model::*;
 pub use writes::Applied;

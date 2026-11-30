@@ -417,3 +417,66 @@ fn concurrent_reads_of_one_answer_compute_it_once() {
     // computed waited for it first, and those that arrived late did not.
     assert_eq!(hits, 7);
 }
+
+#[test]
+fn an_answer_is_explained_by_its_tags_kept_or_not() {
+    let (engine, t, _) = engine(Budget::default());
+    let fresh = engine.explain::<GetProduct>(t, &"p1".into()).unwrap();
+    assert!(!fresh.kept);
+    assert!(fresh.tags.contains(&Tag::Product("p1".into())));
+    assert_eq!(engine.materialized(t), 0, "explaining keeps nothing");
+
+    get(&engine, t, "p1");
+    let kept = engine.explain::<GetProduct>(t, &"p1".into()).unwrap();
+    assert!(kept.kept);
+    assert_eq!(kept.tags, fresh.tags);
+    assert_eq!(engine.stats().hits, 0, "explaining is not a read");
+}
+
+#[test]
+fn recent_closures_say_what_each_write_changed_and_dropped() {
+    let (engine, t, _) = engine(Budget::default());
+    get(&engine, t, "p1");
+    list(&engine, t);
+    let ack = engine
+        .apply(
+            t,
+            &request(
+                "price",
+                WriteOp::SetPrice {
+                    sku: "p1-G".into(),
+                    price: Price {
+                        amount_minor: 100,
+                        currency: "BRL".into(),
+                    },
+                },
+            ),
+        )
+        .unwrap();
+    let closures = engine.recent_closures(t, 10);
+    let latest = &closures[0];
+    assert_eq!(latest.version, ack.version);
+    assert_eq!(latest.dropped, 2);
+    assert!(latest.changed.contains(&Tag::ProductCard("p1".into())));
+    assert_eq!(engine.recent_closures(t, 1).len(), 1);
+
+    let stats = engine.tenant_stats(t);
+    assert_eq!(stats.kept, 0);
+    assert_eq!(stats.budget, Budget::default().answers_per_tenant);
+    assert!(stats.remembered >= 2);
+}
+
+#[test]
+fn only_the_latest_closures_are_kept() {
+    let (engine, t, _) = engine(Budget::default());
+    for i in 0..shapes::RECENT_CLOSURES + 5 {
+        engine.catalog().adjust_stock(t, "p1-G", 1, false).unwrap();
+        let _ = i;
+    }
+    let closures = engine.recent_closures(t, usize::MAX);
+    assert_eq!(closures.len(), shapes::RECENT_CLOSURES);
+    assert!(
+        closures.windows(2).all(|w| w[0].version > w[1].version),
+        "newest first"
+    );
+}

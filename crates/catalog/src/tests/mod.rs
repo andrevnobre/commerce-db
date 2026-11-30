@@ -1,4 +1,5 @@
 mod behaviour;
+mod inspect;
 mod invariants;
 mod layout;
 mod overlay;
