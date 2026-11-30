@@ -119,6 +119,32 @@ func TestAgainstTheServer(t *testing.T) {
 		t.Fatalf("unlinks %+v", ack.Results)
 	}
 
+	// Inspection sees the same data.
+	inspector := conn.Inspector()
+	records, _, err := inspector.ListRecords(ctx, tenant, commercedb.ProductRecords, "", 10)
+	if err != nil || len(records) != 2 || records[0].Id != "camiseta-basica" {
+		t.Fatalf("records %v, %v", records, err)
+	}
+	keys, err := inspector.GetRecord(ctx, tenant, commercedb.ProductRecords, "camiseta-basica")
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("keys %v, %v", keys, err)
+	}
+	if none, err := inspector.GetRecord(ctx, tenant, commercedb.ProductRecords, "nope"); err != nil || none != nil {
+		t.Fatalf("missing record: %v, %v", none, err)
+	}
+	explained, err := inspector.ExplainProduct(ctx, tenant, "camiseta-basica")
+	if err != nil || len(explained.Tags) == 0 {
+		t.Fatalf("explained %v, %v", explained, err)
+	}
+	closures, err := inspector.RecentClosures(ctx, tenant, 1)
+	if err != nil || len(closures) != 1 {
+		t.Fatalf("closures %v, %v", closures, err)
+	}
+	stats, err := inspector.Stats(ctx, tenant)
+	if err != nil || stats.Tenant == nil || stats.Closures == 0 {
+		t.Fatalf("stats %v, %v", stats, err)
+	}
+
 	// A store that does not exist.
 	_, err = conn.Store("no-such-store").GetProduct(ctx, "x")
 	if commercedb.CodeOf(err) != codes.NotFound {

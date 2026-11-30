@@ -6,7 +6,8 @@ import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-no
 
 import { cardOut, pageOut, resultsOut, viewOut } from "./convert.ts";
 import { convert } from "./errors.ts";
-import { Admin, ApplyRequestSchema, Storefront, Writes } from "./gen/commerce/v1/commerce_pb.js";
+import { Admin, ApplyRequestSchema, Inspection, Storefront, Writes } from "./gen/commerce/v1/commerce_pb.js";
+import { Inspector } from "./inspector.ts";
 import type { Op } from "./ops.ts";
 import type { CategoryPage, ProductCard, ProductInput, ProductView, Price, Result } from "./types.ts";
 import { op } from "./ops.ts";
@@ -47,9 +48,11 @@ export class Conn {
   readonly #admin: Client<typeof Admin>;
   readonly #attempts: number;
   readonly #backoffMs: number;
+  readonly #transport: Transport;
 
   /** @internal */
   constructor(transport: Transport, sessions: Http2SessionManager | undefined, attempts: number, backoffMs: number) {
+    this.#transport = transport;
     this.#sessions = sessions;
     this.storefront = createClient(Storefront, transport);
     this.writes = createClient(Writes, transport);
@@ -64,6 +67,11 @@ export class Conn {
    */
   store(tenant: string, options: { readYourWrites?: boolean } = {}): Store {
     return new Store(this, tenant, options.readYourWrites ?? true);
+  }
+
+  /** The inspection API, for operator tools; storefronts do not need it. */
+  inspector(): Inspector {
+    return new Inspector(this, createClient(Inspection, this.#transport));
   }
 
   /** Creates a store. Not retried: a retry after a lost reply would find the name taken. */

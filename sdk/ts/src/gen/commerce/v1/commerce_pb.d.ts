@@ -1339,6 +1339,507 @@ export declare type Tag = Message<"commerce.v1.Tag"> & {
 export declare const TagSchema: GenMessage<Tag>;
 
 /**
+ * @generated from message commerce.v1.ListTenantsRequest
+ */
+export declare type ListTenantsRequest = Message<"commerce.v1.ListTenantsRequest"> & {
+};
+
+/**
+ * Describes the message commerce.v1.ListTenantsRequest.
+ * Use `create(ListTenantsRequestSchema)` to create a new message.
+ */
+export declare const ListTenantsRequestSchema: GenMessage<ListTenantsRequest>;
+
+/**
+ * @generated from message commerce.v1.ListTenantsResponse
+ */
+export declare type ListTenantsResponse = Message<"commerce.v1.ListTenantsResponse"> & {
+  /**
+   * @generated from field: repeated string names = 1;
+   */
+  names: string[];
+};
+
+/**
+ * Describes the message commerce.v1.ListTenantsResponse.
+ * Use `create(ListTenantsResponseSchema)` to create a new message.
+ */
+export declare const ListTenantsResponseSchema: GenMessage<ListTenantsResponse>;
+
+/**
+ * @generated from message commerce.v1.ListRecordsRequest
+ */
+export declare type ListRecordsRequest = Message<"commerce.v1.ListRecordsRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * @generated from field: commerce.v1.RecordKind kind = 2;
+   */
+  kind: RecordKind;
+
+  /**
+   * The `next` of the previous page; empty for the first.
+   *
+   * @generated from field: string after = 3;
+   */
+  after: string;
+
+  /**
+   * 1 to 100.
+   *
+   * @generated from field: uint32 limit = 4;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message commerce.v1.ListRecordsRequest.
+ * Use `create(ListRecordsRequestSchema)` to create a new message.
+ */
+export declare const ListRecordsRequestSchema: GenMessage<ListRecordsRequest>;
+
+/**
+ * @generated from message commerce.v1.ListRecordsResponse
+ */
+export declare type ListRecordsResponse = Message<"commerce.v1.ListRecordsResponse"> & {
+  /**
+   * @generated from field: repeated commerce.v1.RecordSummary records = 1;
+   */
+  records: RecordSummary[];
+
+  /**
+   * Pass as `after` for the next page; empty after the last.
+   *
+   * @generated from field: string next = 2;
+   */
+  next: string;
+};
+
+/**
+ * Describes the message commerce.v1.ListRecordsResponse.
+ * Use `create(ListRecordsResponseSchema)` to create a new message.
+ */
+export declare const ListRecordsResponseSchema: GenMessage<ListRecordsResponse>;
+
+/**
+ * @generated from message commerce.v1.RecordSummary
+ */
+export declare type RecordSummary = Message<"commerce.v1.RecordSummary"> & {
+  /**
+   * The external id, or the attribute's name.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * A product's title, a category's name, an attribute's kind.
+   *
+   * @generated from field: string label = 2;
+   */
+  label: string;
+
+  /**
+   * One line more: a product's status and variants, a category's parent.
+   *
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message commerce.v1.RecordSummary.
+ * Use `create(RecordSummarySchema)` to create a new message.
+ */
+export declare const RecordSummarySchema: GenMessage<RecordSummary>;
+
+/**
+ * @generated from message commerce.v1.GetRecordRequest
+ */
+export declare type GetRecordRequest = Message<"commerce.v1.GetRecordRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * @generated from field: commerce.v1.RecordKind kind = 2;
+   */
+  kind: RecordKind;
+
+  /**
+   * @generated from field: string id = 3;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message commerce.v1.GetRecordRequest.
+ * Use `create(GetRecordRequestSchema)` to create a new message.
+ */
+export declare const GetRecordRequestSchema: GenMessage<GetRecordRequest>;
+
+/**
+ * @generated from message commerce.v1.GetRecordResponse
+ */
+export declare type GetRecordResponse = Message<"commerce.v1.GetRecordResponse"> & {
+  /**
+   * In key order.
+   *
+   * @generated from field: repeated commerce.v1.RawEntry entries = 1;
+   */
+  entries: RawEntry[];
+};
+
+/**
+ * Describes the message commerce.v1.GetRecordResponse.
+ * Use `create(GetRecordResponseSchema)` to create a new message.
+ */
+export declare const GetRecordResponseSchema: GenMessage<GetRecordResponse>;
+
+/**
+ * @generated from message commerce.v1.RawEntry
+ */
+export declare type RawEntry = Message<"commerce.v1.RawEntry"> & {
+  /**
+   * The key as a tuple, such as (t7, Product, 1, Variant, 2, Price).
+   *
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * @generated from field: bytes key_bytes = 2;
+   */
+  keyBytes: Uint8Array;
+
+  /**
+   * The stored value, decoded; empty for index entries that are all key.
+   *
+   * @generated from field: string value = 3;
+   */
+  value: string;
+
+  /**
+   * @generated from field: uint32 value_size = 4;
+   */
+  valueSize: number;
+};
+
+/**
+ * Describes the message commerce.v1.RawEntry.
+ * Use `create(RawEntrySchema)` to create a new message.
+ */
+export declare const RawEntrySchema: GenMessage<RawEntry>;
+
+/**
+ * @generated from message commerce.v1.ExplainAnswerRequest
+ */
+export declare type ExplainAnswerRequest = Message<"commerce.v1.ExplainAnswerRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * The answer to explain. The inner request's own tenant and at_least are
+   * ignored.
+   *
+   * @generated from oneof commerce.v1.ExplainAnswerRequest.shape
+   */
+  shape: {
+    /**
+     * @generated from field: commerce.v1.GetProductRequest get_product = 2;
+     */
+    value: GetProductRequest;
+    case: "getProduct";
+  } | {
+    /**
+     * @generated from field: commerce.v1.ListCategoryPageRequest list_category_page = 3;
+     */
+    value: ListCategoryPageRequest;
+    case: "listCategoryPage";
+  } | {
+    /**
+     * @generated from field: commerce.v1.RelatedBlockRequest related_block = 4;
+     */
+    value: RelatedBlockRequest;
+    case: "relatedBlock";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.ExplainAnswerRequest.
+ * Use `create(ExplainAnswerRequestSchema)` to create a new message.
+ */
+export declare const ExplainAnswerRequestSchema: GenMessage<ExplainAnswerRequest>;
+
+/**
+ * @generated from message commerce.v1.Explanation
+ */
+export declare type Explanation = Message<"commerce.v1.Explanation"> & {
+  /**
+   * Whether the answer is kept; if not, it was computed to explain it.
+   *
+   * @generated from field: bool kept = 1;
+   */
+  kept: boolean;
+
+  /**
+   * The version it is correct at.
+   *
+   * @generated from field: bytes version = 2;
+   */
+  version: Uint8Array;
+
+  /**
+   * A write that changes one of these drops it.
+   *
+   * @generated from field: repeated commerce.v1.Tag tags = 3;
+   */
+  tags: Tag[];
+};
+
+/**
+ * Describes the message commerce.v1.Explanation.
+ * Use `create(ExplanationSchema)` to create a new message.
+ */
+export declare const ExplanationSchema: GenMessage<Explanation>;
+
+/**
+ * @generated from message commerce.v1.RecentClosuresRequest
+ */
+export declare type RecentClosuresRequest = Message<"commerce.v1.RecentClosuresRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * At most this many; the engine keeps the latest 64.
+   *
+   * @generated from field: uint32 limit = 2;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message commerce.v1.RecentClosuresRequest.
+ * Use `create(RecentClosuresRequestSchema)` to create a new message.
+ */
+export declare const RecentClosuresRequestSchema: GenMessage<RecentClosuresRequest>;
+
+/**
+ * @generated from message commerce.v1.RecentClosuresResponse
+ */
+export declare type RecentClosuresResponse = Message<"commerce.v1.RecentClosuresResponse"> & {
+  /**
+   * @generated from field: repeated commerce.v1.Closure closures = 1;
+   */
+  closures: Closure[];
+};
+
+/**
+ * Describes the message commerce.v1.RecentClosuresResponse.
+ * Use `create(RecentClosuresResponseSchema)` to create a new message.
+ */
+export declare const RecentClosuresResponseSchema: GenMessage<RecentClosuresResponse>;
+
+/**
+ * @generated from message commerce.v1.Closure
+ */
+export declare type Closure = Message<"commerce.v1.Closure"> & {
+  /**
+   * The write's version.
+   *
+   * @generated from field: bytes version = 1;
+   */
+  version: Uint8Array;
+
+  /**
+   * What it changed.
+   *
+   * @generated from field: repeated commerce.v1.Tag changed = 2;
+   */
+  changed: Tag[];
+
+  /**
+   * How many kept answers it dropped.
+   *
+   * @generated from field: uint64 dropped = 3;
+   */
+  dropped: bigint;
+
+  /**
+   * How long dropping them took, under the tenant's write lock.
+   *
+   * @generated from field: uint64 took_ns = 4;
+   */
+  tookNs: bigint;
+
+  /**
+   * When it ran, in milliseconds since the Unix epoch.
+   *
+   * @generated from field: int64 at_unix_ms = 5;
+   */
+  atUnixMs: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.Closure.
+ * Use `create(ClosureSchema)` to create a new message.
+ */
+export declare const ClosureSchema: GenMessage<Closure>;
+
+/**
+ * @generated from message commerce.v1.GetStatsRequest
+ */
+export declare type GetStatsRequest = Message<"commerce.v1.GetStatsRequest"> & {
+  /**
+   * A tenant whose share to include; empty for none.
+   *
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message commerce.v1.GetStatsRequest.
+ * Use `create(GetStatsRequestSchema)` to create a new message.
+ */
+export declare const GetStatsRequestSchema: GenMessage<GetStatsRequest>;
+
+/**
+ * @generated from message commerce.v1.EngineStats
+ */
+export declare type EngineStats = Message<"commerce.v1.EngineStats"> & {
+  /**
+   * Reads answered from a kept answer.
+   *
+   * @generated from field: uint64 hits = 1;
+   */
+  hits: bigint;
+
+  /**
+   * Reads that computed their answer.
+   *
+   * @generated from field: uint64 misses = 2;
+   */
+  misses: bigint;
+
+  /**
+   * Reads that waited for another computing the same answer.
+   *
+   * @generated from field: uint64 coalesced = 3;
+   */
+  coalesced: bigint;
+
+  /**
+   * Answers kept.
+   *
+   * @generated from field: uint64 stored = 4;
+   */
+  stored: bigint;
+
+  /**
+   * Answers not kept because a write had changed what they were made of.
+   *
+   * @generated from field: uint64 stale = 5;
+   */
+  stale: bigint;
+
+  /**
+   * Answers pushed out to stay in budget.
+   *
+   * @generated from field: uint64 evicted = 6;
+   */
+  evicted: bigint;
+
+  /**
+   * Answers dropped by writes.
+   *
+   * @generated from field: uint64 invalidated = 7;
+   */
+  invalidated: bigint;
+
+  /**
+   * Writes whose closure ran.
+   *
+   * @generated from field: uint64 closures = 8;
+   */
+  closures: bigint;
+
+  /**
+   * The most answers one write dropped.
+   *
+   * @generated from field: uint64 largest_closure = 9;
+   */
+  largestClosure: bigint;
+
+  /**
+   * Time spent in closures.
+   *
+   * @generated from field: uint64 closure_ns = 10;
+   */
+  closureNs: bigint;
+
+  /**
+   * Closures that failed halfway, clearing their tenant's answers.
+   *
+   * @generated from field: uint64 cleared = 11;
+   */
+  cleared: bigint;
+
+  /**
+   * The requested tenant's share, when one was named.
+   *
+   * @generated from field: optional commerce.v1.TenantStats tenant = 12;
+   */
+  tenant?: TenantStats | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.EngineStats.
+ * Use `create(EngineStatsSchema)` to create a new message.
+ */
+export declare const EngineStatsSchema: GenMessage<EngineStats>;
+
+/**
+ * @generated from message commerce.v1.TenantStats
+ */
+export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
+  /**
+   * Answers kept.
+   *
+   * @generated from field: uint64 kept = 1;
+   */
+  kept: bigint;
+
+  /**
+   * Most answers it may keep.
+   *
+   * @generated from field: uint64 budget = 2;
+   */
+  budget: bigint;
+
+  /**
+   * Tags whose last change is remembered.
+   *
+   * @generated from field: uint64 remembered = 3;
+   */
+  remembered: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.TenantStats.
+ * Use `create(TenantStatsSchema)` to create a new message.
+ */
+export declare const TenantStatsSchema: GenMessage<TenantStats>;
+
+/**
  * @generated from message commerce.v1.CreateTenantRequest
  */
 export declare type CreateTenantRequest = Message<"commerce.v1.CreateTenantRequest"> & {
@@ -1437,6 +1938,36 @@ export enum AttributeKind {
 export declare const AttributeKindSchema: GenEnum<AttributeKind>;
 
 /**
+ * @generated from enum commerce.v1.RecordKind
+ */
+export enum RecordKind {
+  /**
+   * @generated from enum value: RECORD_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: RECORD_KIND_PRODUCT = 1;
+   */
+  PRODUCT = 1,
+
+  /**
+   * @generated from enum value: RECORD_KIND_CATEGORY = 2;
+   */
+  CATEGORY = 2,
+
+  /**
+   * @generated from enum value: RECORD_KIND_ATTRIBUTE = 3;
+   */
+  ATTRIBUTE = 3,
+}
+
+/**
+ * Describes the enum commerce.v1.RecordKind.
+ */
+export declare const RecordKindSchema: GenEnum<RecordKind>;
+
+/**
  * The built-in read shapes, one method each.
  *
  * @generated from service commerce.v1.Storefront
@@ -1512,6 +2043,79 @@ export declare const Invalidations: GenService<{
     methodKind: "server_streaming";
     input: typeof SubscribeRequestSchema;
     output: typeof InvalidationSchema;
+  },
+}>;
+
+/**
+ * Read-only answers for operators (docs/design.md §7, "Inspection replaces
+ * the ad-hoc query"): which tenants and records exist, what a record looks
+ * like as stored, what an answer is made from, and what recent writes
+ * dropped. A closed set of questions, never a query language: no call
+ * takes a key range or a predicate. Every call is logged. It will sit
+ * behind its own role once credentials exist; storefronts never need it.
+ *
+ * @generated from service commerce.v1.Inspection
+ */
+export declare const Inspection: GenService<{
+  /**
+   * @generated from rpc commerce.v1.Inspection.ListTenants
+   */
+  listTenants: {
+    methodKind: "unary";
+    input: typeof ListTenantsRequestSchema;
+    output: typeof ListTenantsResponseSchema;
+  },
+  /**
+   * A page of a tenant's records of one kind, by id.
+   *
+   * @generated from rpc commerce.v1.Inspection.ListRecords
+   */
+  listRecords: {
+    methodKind: "unary";
+    input: typeof ListRecordsRequestSchema;
+    output: typeof ListRecordsResponseSchema;
+  },
+  /**
+   * Every stored key of one record, decoded: its own keys and the index
+   * entries pointing to it. NOT_FOUND if it does not exist.
+   *
+   * @generated from rpc commerce.v1.Inspection.GetRecord
+   */
+  getRecord: {
+    methodKind: "unary";
+    input: typeof GetRecordRequestSchema;
+    output: typeof GetRecordResponseSchema;
+  },
+  /**
+   * What a shape's answer depends on: from the kept answer if there is one,
+   * otherwise computed for the purpose and not kept.
+   *
+   * @generated from rpc commerce.v1.Inspection.ExplainAnswer
+   */
+  explainAnswer: {
+    methodKind: "unary";
+    input: typeof ExplainAnswerRequestSchema;
+    output: typeof ExplanationSchema;
+  },
+  /**
+   * The latest writes' closures, newest first.
+   *
+   * @generated from rpc commerce.v1.Inspection.RecentClosures
+   */
+  recentClosures: {
+    methodKind: "unary";
+    input: typeof RecentClosuresRequestSchema;
+    output: typeof RecentClosuresResponseSchema;
+  },
+  /**
+   * What the engine has done, and one tenant's share of it.
+   *
+   * @generated from rpc commerce.v1.Inspection.GetStats
+   */
+  getStats: {
+    methodKind: "unary";
+    input: typeof GetStatsRequestSchema;
+    output: typeof EngineStatsSchema;
   },
 }>;
 

@@ -284,6 +284,73 @@ fn attributes_in(attributes: HashMap<String, proto::AttributeValue>) -> Result<A
         .collect()
 }
 
+// ---- Inspection -------------------------------------------------------------
+
+pub(crate) fn record_kind(kind: i32) -> Result<catalog::RecordKind, Failure> {
+    use proto::RecordKind as Wire;
+    match Wire::try_from(kind) {
+        Ok(Wire::Product) => Ok(catalog::RecordKind::Product),
+        Ok(Wire::Category) => Ok(catalog::RecordKind::Category),
+        Ok(Wire::Attribute) => Ok(catalog::RecordKind::Attribute),
+        _ => Err(Failure::invalid_argument(
+            "record kind unspecified or unknown",
+        )),
+    }
+}
+
+pub(crate) fn tag(tag: &catalog::Tag) -> proto::Tag {
+    use proto::tag::Kind;
+    let kind = match tag {
+        catalog::Tag::Product(id) => Kind::Product(id.clone()),
+        catalog::Tag::ProductCard(id) => Kind::ProductCard(id.clone()),
+        catalog::Tag::Related(id) => Kind::Related(id.clone()),
+        catalog::Tag::Category(id) => Kind::Category(id.clone()),
+        catalog::Tag::CategoryMembers(id) => Kind::CategoryMembers(id.clone()),
+        catalog::Tag::Attribute(name) => Kind::Attribute(name.clone()),
+    };
+    proto::Tag { kind: Some(kind) }
+}
+
+pub(crate) fn closure(closure: &shapes::Closure) -> proto::Closure {
+    let at = closure
+        .at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+    proto::Closure {
+        version: version(closure.version),
+        changed: closure.changed.iter().map(tag).collect(),
+        dropped: closure.dropped,
+        took_ns: u64::try_from(closure.took.as_nanos()).unwrap_or(u64::MAX),
+        at_unix_ms: at,
+    }
+}
+
+pub(crate) fn stats(
+    stats: &shapes::Stats,
+    tenant: Option<shapes::TenantStats>,
+) -> proto::EngineStats {
+    proto::EngineStats {
+        hits: stats.hits,
+        misses: stats.misses,
+        coalesced: stats.coalesced,
+        stored: stats.stored,
+        stale: stats.stale,
+        evicted: stats.evicted,
+        invalidated: stats.invalidated,
+        closures: stats.closures,
+        largest_closure: stats.largest_closure,
+        closure_ns: u64::try_from(stats.closure_time.as_nanos()).unwrap_or(u64::MAX),
+        cleared: stats.cleared,
+        tenant: tenant.map(|t| proto::TenantStats {
+            kept: t.kept as u64,
+            budget: t.budget as u64,
+            remembered: t.remembered as u64,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

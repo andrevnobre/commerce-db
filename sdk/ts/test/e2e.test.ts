@@ -77,6 +77,21 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
       { kind: "unlinked", unlinked: false },
     ]);
 
+    // Inspection sees the same data.
+    const inspector = conn.inspector();
+    assert.ok((await inspector.listTenants()).includes(tenant));
+    const products = await inspector.listRecords(tenant, "product");
+    assert.deepEqual(products.records.map((r) => r.id), ["camiseta-basica", "camiseta-listrada"]);
+    const keys = await inspector.getRecord(tenant, "product", "camiseta-basica");
+    assert.ok(keys?.some((e) => e.key.endsWith("Stock)") && e.value.includes("quantity: 9")));
+    assert.equal(await inspector.getRecord(tenant, "product", "nope"), undefined);
+    const explained = await inspector.explain(tenant, { getProduct: "camiseta-basica" });
+    assert.ok(explained.tags.some((t) => t.kind === "product" && t.id === "camiseta-basica"));
+    const [latest] = await inspector.recentClosures(tenant, 1);
+    assert.ok(latest && latest.changed.some((t) => t.kind === "related"));
+    const stats = await inspector.stats(tenant);
+    assert.ok(stats.closures > 0 && stats.tenant !== undefined);
+
     // A store that does not exist.
     await assert.rejects(conn.store("no-such-store").getProduct("x"), (error) => {
       assert.ok(error instanceof CommerceDbError);

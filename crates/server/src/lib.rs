@@ -10,6 +10,9 @@
 //! - **Invalidations**: the stream of what every write changed. Defined so
 //!   the protocol does not change shape when it is served; until then it
 //!   answers `UNIMPLEMENTED`.
+//! - **Inspection**: read-only answers for operators — tenants, records,
+//!   a record's stored keys, what an answer is made from, recent closures,
+//!   engine statistics. Every call is logged to standard error.
 //! - **Admin**: tenant creation, until the control plane exists.
 //!
 //! Every request names its tenant. The engine is synchronous — a write
@@ -41,6 +44,7 @@ pub mod proto {
 }
 
 use proto::admin_server::{Admin, AdminServer};
+use proto::inspection_server::{Inspection, InspectionServer};
 use proto::invalidations_server::{Invalidations, InvalidationsServer};
 use proto::storefront_server::{Storefront, StorefrontServer};
 use proto::writes_server::{Writes, WritesServer};
@@ -87,6 +91,7 @@ impl<S: Storage + 'static> Service<S> {
             .add_service(StorefrontServer::new(self.clone()))
             .add_service(WritesServer::new(self.clone()))
             .add_service(InvalidationsServer::new(self.clone()))
+            .add_service(InspectionServer::new(self.clone()))
             .add_service(AdminServer::new(self))
             .serve_with_incoming(TcpIncoming::from(listener))
             .await
@@ -266,6 +271,197 @@ impl<S: Storage + 'static> Admin for Service<S> {
                 .create_tenant(&name)
                 .map_err(failure::from_catalog)?;
             Ok(Response::new(proto::CreateTenantResponse {}))
+        })
+        .await
+    }
+}
+
+/// Logs an inspection call: who read what. A line on standard error until
+/// there are credentials to name the caller.
+fn audit(call: &str, tenant: &str, what: impl std::fmt::Display) {
+    eprintln!("commerce-db: inspect {call} tenant={tenant:?} {what}");
+}
+
+#[tonic::async_trait]
+impl<S: Storage + 'static> Inspection for Service<S> {
+    async fn list_tenants(
+        &self,
+        _call: Call<proto::ListTenantsRequest>,
+    ) -> Result<Response<proto::ListTenantsResponse>, Status> {
+        audit("list_tenants", "", "");
+        self.blocking(|service| {
+            let tenants = service
+                .engine
+                .catalog()
+                .tenants()
+                .map_err(failure::from_catalog)?;
+            Ok(Response::new(proto::ListTenantsResponse {
+                names: tenants.into_iter().map(|(name, _)| name).collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn list_records(
+        &self,
+        call: Call<proto::ListRecordsRequest>,
+    ) -> Result<Response<proto::ListRecordsResponse>, Status> {
+        let request = call.into_inner();
+        let kind = convert::record_kind(request.kind)?;
+        let limit = request.limit.clamp(1, catalog::MAX_RECORDS_PAGE as u32) as usize;
+        audit(
+            "list_records",
+            &request.tenant,
+            format_args!("kind={kind:?} after={:?}", request.after),
+        );
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let after = (!request.after.is_empty()).then_some(request.after.as_str());
+            let records = service
+                .engine
+                .catalog()
+                .read(tenant)
+                .and_then(|reader| reader.records(kind, after, limit))
+                .map_err(failure::from_catalog)?;
+            let next = if records.len() == limit {
+                records.last().map(|r| r.id.clone()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            Ok(Response::new(proto::ListRecordsResponse {
+                records: records
+                    .into_iter()
+                    .map(|r| proto::RecordSummary {
+                        id: r.id,
+                        label: r.label,
+                        detail: r.detail,
+                    })
+                    .collect(),
+                next,
+            }))
+        })
+        .await
+    }
+
+    async fn get_record(
+        &self,
+        call: Call<proto::GetRecordRequest>,
+    ) -> Result<Response<proto::GetRecordResponse>, Status> {
+        let request = call.into_inner();
+        let kind = convert::record_kind(request.kind)?;
+        audit(
+            "get_record",
+            &request.tenant,
+            format_args!("kind={kind:?} id={:?}", request.id),
+        );
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let entries = service
+                .engine
+                .catalog()
+                .read(tenant)
+                .and_then(|reader| reader.raw(kind, &request.id))
+                .map_err(failure::from_catalog)?
+                .ok_or_else(|| Status::not_found(format!("{kind:?} {:?}", request.id)))?;
+            Ok(Response::new(proto::GetRecordResponse {
+                entries: entries
+                    .into_iter()
+                    .map(|e| proto::RawEntry {
+                        key: e.key,
+                        key_bytes: e.key_bytes,
+                        value: e.value,
+                        value_size: u32::try_from(e.value_size).unwrap_or(u32::MAX),
+                    })
+                    .collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn explain_answer(
+        &self,
+        call: Call<proto::ExplainAnswerRequest>,
+    ) -> Result<Response<proto::Explanation>, Status> {
+        use proto::explain_answer_request::Shape as Asked;
+        let request = call.into_inner();
+        let shape = request
+            .shape
+            .ok_or_else(|| Status::invalid_argument("no shape to explain"))?;
+        audit("explain_answer", &request.tenant, format_args!("{shape:?}"));
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let engine = &service.engine;
+            let explanation = match shape {
+                Asked::GetProduct(r) => engine.explain::<GetProduct>(tenant, &r.product),
+                Asked::ListCategoryPage(r) => engine.explain::<ListCategoryPage>(
+                    tenant,
+                    &PageParams {
+                        category: r.category,
+                        page: r.page,
+                        size: r.size,
+                    },
+                ),
+                Asked::RelatedBlock(r) => engine.explain::<RelatedBlock>(
+                    tenant,
+                    &RelatedParams {
+                        product: r.product,
+                        limit: r.limit,
+                    },
+                ),
+            }
+            .map_err(failure::from_shapes)?;
+            Ok(Response::new(proto::Explanation {
+                kept: explanation.kept,
+                version: convert::version(explanation.version),
+                tags: explanation.tags.iter().map(convert::tag).collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn recent_closures(
+        &self,
+        call: Call<proto::RecentClosuresRequest>,
+    ) -> Result<Response<proto::RecentClosuresResponse>, Status> {
+        let request = call.into_inner();
+        audit(
+            "recent_closures",
+            &request.tenant,
+            format_args!("limit={}", request.limit),
+        );
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let limit = match request.limit {
+                0 => shapes::RECENT_CLOSURES,
+                limit => limit as usize,
+            };
+            Ok(Response::new(proto::RecentClosuresResponse {
+                closures: service
+                    .engine
+                    .recent_closures(tenant, limit)
+                    .iter()
+                    .map(convert::closure)
+                    .collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn get_stats(
+        &self,
+        call: Call<proto::GetStatsRequest>,
+    ) -> Result<Response<proto::EngineStats>, Status> {
+        let request = call.into_inner();
+        audit("get_stats", &request.tenant, "");
+        self.blocking(move |service| {
+            let tenant = match request.tenant.as_str() {
+                "" => None,
+                name => Some(service.engine.tenant_stats(service.tenant(name)?)),
+            };
+            Ok(Response::new(convert::stats(
+                &service.engine.stats(),
+                tenant,
+            )))
         })
         .await
     }

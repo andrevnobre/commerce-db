@@ -400,6 +400,171 @@ message Tag {
   }
 }
 
+// ---- Inspection -------------------------------------------------------------
+
+// Read-only answers for operators (docs/design.md §7, "Inspection replaces
+// the ad-hoc query"): which tenants and records exist, what a record looks
+// like as stored, what an answer is made from, and what recent writes
+// dropped. A closed set of questions, never a query language: no call
+// takes a key range or a predicate. Every call is logged. It will sit
+// behind its own role once credentials exist; storefronts never need it.
+service Inspection {
+  rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);
+  // A page of a tenant's records of one kind, by id.
+  rpc ListRecords(ListRecordsRequest) returns (ListRecordsResponse);
+  // Every stored key of one record, decoded: its own keys and the index
+  // entries pointing to it. NOT_FOUND if it does not exist.
+  rpc GetRecord(GetRecordRequest) returns (GetRecordResponse);
+  // What a shape's answer depends on: from the kept answer if there is one,
+  // otherwise computed for the purpose and not kept.
+  rpc ExplainAnswer(ExplainAnswerRequest) returns (Explanation);
+  // The latest writes' closures, newest first.
+  rpc RecentClosures(RecentClosuresRequest) returns (RecentClosuresResponse);
+  // What the engine has done, and one tenant's share of it.
+  rpc GetStats(GetStatsRequest) returns (EngineStats);
+}
+
+message ListTenantsRequest {}
+
+message ListTenantsResponse {
+  repeated string names = 1;
+}
+
+enum RecordKind {
+  RECORD_KIND_UNSPECIFIED = 0;
+  RECORD_KIND_PRODUCT = 1;
+  RECORD_KIND_CATEGORY = 2;
+  RECORD_KIND_ATTRIBUTE = 3;
+}
+
+message ListRecordsRequest {
+  string tenant = 1;
+  RecordKind kind = 2;
+  // The `next` of the previous page; empty for the first.
+  string after = 3;
+  // 1 to 100.
+  uint32 limit = 4;
+}
+
+message ListRecordsResponse {
+  repeated RecordSummary records = 1;
+  // Pass as `after` for the next page; empty after the last.
+  string next = 2;
+}
+
+message RecordSummary {
+  // The external id, or the attribute's name.
+  string id = 1;
+  // A product's title, a category's name, an attribute's kind.
+  string label = 2;
+  // One line more: a product's status and variants, a category's parent.
+  string detail = 3;
+}
+
+message GetRecordRequest {
+  string tenant = 1;
+  RecordKind kind = 2;
+  string id = 3;
+}
+
+message GetRecordResponse {
+  // In key order.
+  repeated RawEntry entries = 1;
+}
+
+message RawEntry {
+  // The key as a tuple, such as (t7, Product, 1, Variant, 2, Price).
+  string key = 1;
+  bytes key_bytes = 2;
+  // The stored value, decoded; empty for index entries that are all key.
+  string value = 3;
+  uint32 value_size = 4;
+}
+
+message ExplainAnswerRequest {
+  string tenant = 1;
+  // The answer to explain. The inner request's own tenant and at_least are
+  // ignored.
+  oneof shape {
+    GetProductRequest get_product = 2;
+    ListCategoryPageRequest list_category_page = 3;
+    RelatedBlockRequest related_block = 4;
+  }
+}
+
+message Explanation {
+  // Whether the answer is kept; if not, it was computed to explain it.
+  bool kept = 1;
+  // The version it is correct at.
+  bytes version = 2;
+  // A write that changes one of these drops it.
+  repeated Tag tags = 3;
+}
+
+message RecentClosuresRequest {
+  string tenant = 1;
+  // At most this many; the engine keeps the latest 64.
+  uint32 limit = 2;
+}
+
+message RecentClosuresResponse {
+  repeated Closure closures = 1;
+}
+
+message Closure {
+  // The write's version.
+  bytes version = 1;
+  // What it changed.
+  repeated Tag changed = 2;
+  // How many kept answers it dropped.
+  uint64 dropped = 3;
+  // How long dropping them took, under the tenant's write lock.
+  uint64 took_ns = 4;
+  // When it ran, in milliseconds since the Unix epoch.
+  int64 at_unix_ms = 5;
+}
+
+message GetStatsRequest {
+  // A tenant whose share to include; empty for none.
+  string tenant = 1;
+}
+
+message EngineStats {
+  // Reads answered from a kept answer.
+  uint64 hits = 1;
+  // Reads that computed their answer.
+  uint64 misses = 2;
+  // Reads that waited for another computing the same answer.
+  uint64 coalesced = 3;
+  // Answers kept.
+  uint64 stored = 4;
+  // Answers not kept because a write had changed what they were made of.
+  uint64 stale = 5;
+  // Answers pushed out to stay in budget.
+  uint64 evicted = 6;
+  // Answers dropped by writes.
+  uint64 invalidated = 7;
+  // Writes whose closure ran.
+  uint64 closures = 8;
+  // The most answers one write dropped.
+  uint64 largest_closure = 9;
+  // Time spent in closures.
+  uint64 closure_ns = 10;
+  // Closures that failed halfway, clearing their tenant's answers.
+  uint64 cleared = 11;
+  // The requested tenant's share, when one was named.
+  optional TenantStats tenant = 12;
+}
+
+message TenantStats {
+  // Answers kept.
+  uint64 kept = 1;
+  // Most answers it may keep.
+  uint64 budget = 2;
+  // Tags whose last change is remembered.
+  uint64 remembered = 3;
+}
+
 // ---- Administration ---------------------------------------------------------
 
 // Until the control plane exists (docs/design.md §12), tenants are
