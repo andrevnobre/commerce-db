@@ -1,0 +1,13 @@
+# Generates ./src/gen from the server's contract. Run `npm run generate`
+# here after changing crates/server/proto; CI fails if the result differs
+# from what is committed. JavaScript with declarations rather than
+# TypeScript, so that the sources run under Node's type stripping.
+version: v2
+inputs:
+  - directory: ../../crates/server/proto
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: src/gen
+    opt:
+      - target=js+dts
+      - import_extension=js

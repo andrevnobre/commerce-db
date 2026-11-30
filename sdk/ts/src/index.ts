@@ -1,0 +1,30 @@
+/**
+ * The TypeScript client for commerce-db.
+ *
+ * ```ts
+ * import { brl, connect } from "@commerce-db/sdk";
+ *
+ * const conn = connect("127.0.0.1:50051");
+ * const store = conn.store("loja-demo");
+ * await store.setPrice("CB-M", brl(4990));
+ * const page = await store.getProduct("camiseta-basica"); // sees the new price
+ * ```
+ *
+ * One connection serves many stores; a Store names its tenant once.
+ * Writes are atomic requests of operations (`store.apply(key, ...ops)`)
+ * with one-line shortcuts; a write without a key gets one, which the SDK's
+ * own retries on UNAVAILABLE resend, so it applies at most once. Reads see
+ * the Store's own writes by default. Failures are `CommerceDbError`s with
+ * the gRPC code, the failed operation and an oversell's stock.
+ *
+ * What the SDK adds over the generated code, and why, is in
+ * `docs/design.md` §14, *Client libraries*.
+ *
+ * @module
+ */
+
+export { connect, Conn, Store, type Ack, type ConnectOptions, type ReadOptions } from "./client.ts";
+export { Code, CommerceDbError, type InsufficientStock } from "./errors.ts";
+export { op, type Op } from "./ops.ts";
+export { Version } from "./version.ts";
+export * from "./types.ts";

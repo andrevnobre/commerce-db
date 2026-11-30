@@ -1,0 +1,44 @@
+# commerce-db TypeScript SDK
+
+For Node 24 or later.
+
+```ts
+import { brl, connect, op, CommerceDbError } from "@commerce-db/sdk";
+
+const conn = connect("127.0.0.1:50051");
+const store = conn.store("loja-demo");
+
+// One write: idempotent, retried safely on UNAVAILABLE.
+await store.setPrice("CB-M", brl(4990));
+
+// A read through the same Store sees that write.
+const page = await store.getProduct("camiseta-basica");
+
+// Several operations, atomically, keyed by the order they belong to:
+// sending it again applies nothing and returns the same results.
+const ack = await store.apply("pedido-1001", op.adjustStock("CB-M", -1), op.adjustStock("CB-G", -2));
+
+// Errors say what to do next, and what failed.
+try {
+  await store.adjustStock("CB-M", -50);
+} catch (error) {
+  if (error instanceof CommerceDbError && error.insufficientStock) {
+    console.log(error.insufficientStock.sku, "has", error.insufficientStock.stock);
+  }
+}
+```
+
+Answers and inputs are plain objects with numbers. Prices and stock
+levels are exact up to 2^53; the SDK refuses anything else rather than
+round it. The generated messages are in `src/gen`, for anything the SDK
+does not cover.
+
+- `npm run generate` after changing the contract; CI checks that the
+  committed code matches.
+- `npm test` runs the tests against an in-memory fake; with
+  `COMMERCEDB_ADDR` set to a running server, also end to end. Tests run
+  the TypeScript sources directly, under Node's type stripping.
+- `npm run build` compiles to `dist/`.
+
+What the SDK adds over the generated code, and why, is in
+[`docs/design.md`](../../docs/design.md) §14, *Client libraries*.

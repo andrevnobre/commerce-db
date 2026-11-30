@@ -61,3 +61,33 @@ jobs:
       - run: go test ./...
         env:
           COMMERCEDB_ADDR: 127.0.0.1:50051
+
+  ts-sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: sdk/ts/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Generated code matches the contract
+        run: |
+          npm run generate
+          git diff --exit-code -- .
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Start the server
+        run: |
+          cargo build --locked -p server
+          ../../target/debug/commerce-db --listen 127.0.0.1:50051 &
+          for _ in $(seq 50); do nc -z 127.0.0.1 50051 && exit 0; sleep 0.2; done
+          exit 1
+      - run: npm test
+        env:
+          COMMERCEDB_ADDR: 127.0.0.1:50051
