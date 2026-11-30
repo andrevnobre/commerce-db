@@ -11,6 +11,8 @@ configuration, not a stripped-down one.
 
 ## M0 — Storage v0
 
+**Done** on 2026-11-29 ([v0.1.0](../CHANGELOG.md)).
+
 The simplest correct storage engine, written from scratch
 ([§13](design.md#13-storage-engine)).
 
@@ -27,6 +29,8 @@ state, checked by truncation tests, and the storage layer agrees with an
 in-memory reference model under property tests.
 
 ## M1 — Commerce core
+
+**Done** on 2026-11-29 ([v0.1.0](../CHANGELOG.md)).
 
 The headline mechanism, on the smallest surface that shows it
 ([§5.2](design.md#52-correct-invalidation-by-construction-mechanism)).
@@ -46,6 +50,10 @@ The headline mechanism, on the smallest surface that shows it
 
 **Done when** no read after a write's acknowledgement returns the old value
 from any shape, checked by tests that interleave writes and reads.
+
+Added after M1, before M2: client libraries for Go and TypeScript, an
+inspection API for operators, and a demo store that shows the mechanism
+on screen ([§14](design.md#client-libraries)).
 
 ## M2 — Facets and search
 

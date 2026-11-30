@@ -2179,6 +2179,13 @@ share a sync, is what that number asks for.
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))
+- Whether a version should carry the identity of the database that issued
+  it. Today a version from another database — a restored backup, a
+  recreated instance — is never visible here, so a client that holds one
+  and asks to read at least it fails with UNAVAILABLE forever; the demo
+  store found this through a stale cookie and falls back to reading
+  without it. A database id in the token would let the server answer
+  INVALID_ARGUMENT instead ([§14](#the-write-path))
 - Whether a version should hide the global sequence number it carries,
   which tells a client how fast the whole node is written
   ([§14](#the-write-path))

@@ -1,16 +1,27 @@
 # commerce-db
 
+[![CI](https://github.com/andrevnobre/commerce-db/actions/workflows/ci.yml/badge.svg)](https://github.com/andrevnobre/commerce-db/actions/workflows/ci.yml)
+[![Licence: AGPL v3](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
+
 A database engine for e-commerce, written in Rust, where a change to price,
 stock or availability is visible on every read surface — product page,
 category listings, facets, search — within milliseconds, with no sync
 pipeline to operate.
 
-> **Status:** early. The storage layer (milestone M0) and the commerce core
-> (M1) are done: products, categories and edges on a crash-tested log;
-> three built-in read shapes kept materialized and invalidated before each
-> write is acknowledged; typed, idempotent writes; a write-to-visible
-> probe; and a gRPC server. Next are facets and search (M2). Not for
-> production use.
+![Changing a price in the demo store: the listing shows it on the next read, and Inspect shows the write dropping the one answer that showed the old price](docs/images/demo-store.gif)
+
+*The [demo store](apps/demo-store): a price changes in Manage; the listing
+shows it on the next read; Inspect shows that write's closure — what it
+changed, and the kept answers it dropped before it was acknowledged.*
+
+> **Status: early — not for production.** Built so far (milestones M0 and
+> M1): products, categories and edges on a crash-tested log; three built-in
+> read shapes kept materialized and invalidated before each write is
+> acknowledged; typed, idempotent writes; a gRPC server with Go and
+> TypeScript SDKs; an inspection API; a write-to-visible probe; and the demo
+> store. Not built yet: facets and search (M2), an LSM storage engine
+> (M3), authentication, and the comparison benchmark against a typical
+> stack (M6). See the [roadmap](docs/roadmap.md).
 
 ## The problem
 
@@ -34,6 +45,61 @@ registered *shapes* with typed parameters, never ad-hoc queries. Each shape's
 dependencies are known in advance, so correct invalidation is a lookup rather
 than a research problem.
 
+## Try it
+
+Requires [rustup](https://rustup.rs) (the toolchain is pinned in
+`rust-toolchain.toml`) and, for the demo store, Node 24.
+
+```sh
+cargo run --release -p server                 # commerce-db on 127.0.0.1:50051, in memory
+cd apps/demo-store && npm install
+npm run seed -- loja-demo                     # a store with 24 products
+npm run dev                                   # http://localhost:3000
+```
+
+Add `-- --dir PATH` to the server to keep the data in a log on disk.
+
+From code, through an SDK — [Go](sdk/go) or [TypeScript](sdk/ts):
+
+```ts
+import { brl, connect } from "@commerce-db/sdk";
+
+const store = connect("127.0.0.1:50051").store("loja-demo");
+await store.setPrice("camiseta-basica-m", brl(2990));
+const page = await store.getProduct("camiseta-basica"); // sees the new price
+```
+
+```go
+conn, _ := commercedb.Dial("127.0.0.1:50051")
+store := conn.Store("loja-demo")
+_ = store.SetPrice(ctx, "camiseta-basica-m", commercedb.BRL(29_90))
+page, _ := store.GetProduct(ctx, "camiseta-basica") // sees the new price
+```
+
+Writes are idempotent and atomic; a read after a write through the same
+store sees it. The wire contract is
+[`commerce.proto`](crates/server/proto/commerce/v1/commerce.proto).
+
+To measure write-to-visible latency
+([§17](docs/design.md#the-write-to-visible-probe)):
+
+```sh
+cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
+```
+
+## What is here
+
+| Path | What |
+|---|---|
+| [`crates/storage`](crates/storage) | the storage layer: write-ahead log, crash recovery, log rewriting |
+| [`crates/keys`](crates/keys) | order-preserving key encoding, tenant-prefixed |
+| [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, inspection |
+| [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure |
+| [`crates/server`](crates/server) | the gRPC server and the wire contract |
+| [`crates/probe`](crates/probe) | the write-to-visible probe |
+| [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
+| [`apps/demo-store`](apps/demo-store) | the demo store (Next.js) |
+
 ## What it is not
 
 Not a general-purpose database, and not a replacement for everything a
@@ -56,54 +122,19 @@ solved yet.
 ## Documentation
 
 - [Design](docs/design.md) — the problem, scope, data model, consistency,
-  storage, and open questions
+  storage, every decision with its alternatives, and the open questions
 - [Roadmap](docs/roadmap.md) — milestones from the storage layer to the first
   public benchmark, tracked as
   [GitHub milestones](https://github.com/andrevnobre/commerce-db/milestones)
-
-## Building
-
-Requires [rustup](https://rustup.rs); the toolchain version is pinned in
-`rust-toolchain.toml` and installed automatically.
-
-```sh
-cargo build
-cargo test
-```
-
-To serve the engine over gRPC (the contract is
-[`commerce.proto`](crates/server/proto/commerce/v1/commerce.proto)), in
-memory or from a directory:
-
-```sh
-cargo run --release -p server -- --listen 127.0.0.1:50051 [--dir PATH]
-```
-
-From Go, through the [SDK](sdk/go):
-
-```go
-conn, _ := commercedb.Dial("127.0.0.1:50051")
-store := conn.Store("loja-demo")
-_ = store.SetPrice(ctx, "CB-M", commercedb.BRL(49_90))
-page, _ := store.GetProduct(ctx, "camiseta-basica") // sees the new price
-```
-
-To browse, change and inspect a catalog in a browser, run the
-[demo store](apps/demo-store).
-
-To measure write-to-visible latency ([§17](docs/design.md#the-write-to-visible-probe)):
-
-```sh
-cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
-```
+- [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-Pull requests are welcome. For anything larger than a small fix, open an
-issue first, so the approach can be agreed before the code is written: the
-design is still moving, and [the design document](docs/design.md) records
-why things are the way they are. Run `cargo fmt`, `cargo clippy` and
-`cargo test` before opening a pull request; CI runs all three.
+Pull requests are welcome; for anything larger than a small fix, open an
+issue first. Commits are signed off under the
+[Developer Certificate of Origin](https://developercertificate.org/). See
+[CONTRIBUTING.md](CONTRIBUTING.md), and report security issues privately as
+described in [SECURITY.md](SECURITY.md).
 
 ## Licence
 
