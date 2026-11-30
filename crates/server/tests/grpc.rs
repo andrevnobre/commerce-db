@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use server::proto::admin_client::AdminClient;
+use server::proto::inspection_client::InspectionClient;
 use server::proto::invalidations_client::InvalidationsClient;
 use server::proto::storefront_client::StorefrontClient;
 use server::proto::writes_client::WritesClient;
@@ -18,6 +19,7 @@ struct Clients {
     writes: WritesClient<Channel>,
     admin: AdminClient<Channel>,
     invalidations: InvalidationsClient<Channel>,
+    inspection: InspectionClient<Channel>,
 }
 
 /// A server on a free port, and clients connected to it.
@@ -33,7 +35,8 @@ async fn start() -> Clients {
         storefront: StorefrontClient::new(channel.clone()),
         writes: WritesClient::new(channel.clone()),
         admin: AdminClient::new(channel.clone()),
-        invalidations: InvalidationsClient::new(channel),
+        invalidations: InvalidationsClient::new(channel.clone()),
+        inspection: InspectionClient::new(channel),
     }
 }
 
@@ -396,4 +399,169 @@ async fn the_invalidation_stream_is_defined_but_not_served() {
         .await
         .unwrap_err();
     assert_eq!(status.code(), Code::Unimplemented);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspection_lists_tenants_and_records_a_page_at_a_time() {
+    let (mut clients, _) = storefront().await;
+    let tenants = clients
+        .inspection
+        .list_tenants(proto::ListTenantsRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(tenants.names, ["acme"]);
+
+    let page = |after: &str| proto::ListRecordsRequest {
+        tenant: "acme".into(),
+        kind: proto::RecordKind::Product as i32,
+        after: after.into(),
+        limit: 1,
+    };
+    let first = clients
+        .inspection
+        .list_records(page(""))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(first.records[0].id, "p1");
+    assert_eq!(first.records[0].detail, "active, 1 variant");
+    assert_eq!(first.next, "p1");
+    let second = clients
+        .inspection
+        .list_records(page(&first.next))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(second.records[0].id, "p2");
+    let last = clients
+        .inspection
+        .list_records(page(&second.next))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(last.records.is_empty() && last.next.is_empty());
+
+    let unspecified = clients
+        .inspection
+        .list_records(proto::ListRecordsRequest {
+            tenant: "acme".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unspecified.code(), Code::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspection_shows_a_records_keys() {
+    let (mut clients, _) = storefront().await;
+    let record = |id: &str| proto::GetRecordRequest {
+        tenant: "acme".into(),
+        kind: proto::RecordKind::Product as i32,
+        id: id.into(),
+    };
+    let response = clients
+        .inspection
+        .get_record(record("p1"))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(proto::get_record_response::Record::Product(product)) = response.record else {
+        panic!("no product record: {response:?}");
+    };
+    assert_eq!(product.variants[0].stock, 5);
+    assert_eq!(product.categories[0].category, "camisetas");
+    assert_eq!(product.related, ["p2"]);
+    let entries = response.entries;
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.key.ends_with("Variant, 1, Price)") && e.value.contains("1990"))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.key.contains("ProductByExternalId, \"p1\""))
+    );
+    let missing = clients
+        .inspection
+        .get_record(record("nope"))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), Code::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspection_explains_answers_and_shows_what_writes_dropped() {
+    let (mut clients, version) = storefront().await;
+    let explain = || proto::ExplainAnswerRequest {
+        tenant: "acme".into(),
+        shape: Some(proto::explain_answer_request::Shape::GetProduct(get(
+            "p1",
+            Vec::new(),
+        ))),
+    };
+    let before = clients
+        .inspection
+        .explain_answer(explain())
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!before.kept);
+    let product_tag = proto::Tag {
+        kind: Some(proto::tag::Kind::Product("p1".into())),
+    };
+    assert!(before.tags.contains(&product_tag));
+
+    clients
+        .storefront
+        .get_product(get("p1", version))
+        .await
+        .unwrap();
+    let kept = clients
+        .inspection
+        .explain_answer(explain())
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(kept.kept);
+
+    let ack = clients
+        .writes
+        .apply(apply(
+            "price",
+            vec![Op::SetPrice(proto::SetPrice {
+                sku: "p1-M".into(),
+                price: Some(brl(990)),
+            })],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    let closures = clients
+        .inspection
+        .recent_closures(proto::RecentClosuresRequest {
+            tenant: "acme".into(),
+            limit: 1,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .closures;
+    assert_eq!(closures.len(), 1);
+    assert_eq!(closures[0].version, ack.version);
+    assert_eq!(closures[0].dropped, 1);
+    assert!(closures[0].changed.contains(&product_tag));
+
+    let stats = clients
+        .inspection
+        .get_stats(proto::GetStatsRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(stats.closures >= 2 && stats.invalidated >= 1);
+    assert_eq!(stats.tenant.unwrap().kept, 0);
 }

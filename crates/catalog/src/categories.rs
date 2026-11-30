@@ -354,7 +354,7 @@ fn check_depth(external_id: &str, depth: usize) -> Result<()> {
 }
 
 impl<Sn: Snapshot> View<Sn> {
-    fn category_id(&self, external_id: &str) -> Result<Option<u64>> {
+    pub(crate) fn category_id(&self, external_id: &str) -> Result<Option<u64>> {
         let key = layout::category_by_external_id(self.tenant(), external_id);
         Ok(self.get::<stored::IdRef>(&key)?.map(|found| found.id))
     }

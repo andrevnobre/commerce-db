@@ -284,6 +284,141 @@ fn attributes_in(attributes: HashMap<String, proto::AttributeValue>) -> Result<A
         .collect()
 }
 
+// ---- Inspection -------------------------------------------------------------
+
+pub(crate) fn record_kind(kind: i32) -> Result<catalog::RecordKind, Failure> {
+    use proto::RecordKind as Wire;
+    match Wire::try_from(kind) {
+        Ok(Wire::Product) => Ok(catalog::RecordKind::Product),
+        Ok(Wire::Category) => Ok(catalog::RecordKind::Category),
+        Ok(Wire::Attribute) => Ok(catalog::RecordKind::Attribute),
+        _ => Err(Failure::invalid_argument(
+            "record kind unspecified or unknown",
+        )),
+    }
+}
+
+pub(crate) fn record(record: Record) -> proto::get_record_response::Record {
+    use proto::get_record_response::Record as Wire;
+    match record {
+        Record::Product(p) => Wire::Product(proto::ProductRecord {
+            id: p.external_id,
+            status: match p.status {
+                catalog::Status::Draft => proto::Status::Draft,
+                catalog::Status::Active => proto::Status::Active,
+                catalog::Status::Archived => proto::Status::Archived,
+            } as i32,
+            title: p.title,
+            description: p.description,
+            attributes: attributes(&p.attributes),
+            variants: p
+                .variants
+                .iter()
+                .map(|v| proto::VariantRecord {
+                    sku: v.external_id.clone(),
+                    attributes: attributes(&v.attributes),
+                    price: v.price.as_ref().map(price),
+                    stock: v.stock,
+                    available: v.available,
+                })
+                .collect(),
+            categories: p
+                .categories
+                .into_iter()
+                .map(|m| proto::Membership {
+                    category: m.category,
+                    rank: m.rank,
+                })
+                .collect(),
+            related: p.related,
+        }),
+        Record::Category(c) => Wire::Category(proto::CategoryRecord {
+            id: c.external_id,
+            name: c.name,
+            slug: c.slug,
+            parent: c.parent,
+            rank: c.rank,
+            depth: u32::try_from(c.depth).unwrap_or(u32::MAX),
+        }),
+        Record::Attribute(a) => {
+            use proto::AttributeKind as Kind;
+            let (kind, scale) = match a.kind {
+                AttributeKind::Enum => (Kind::Enum, 0),
+                AttributeKind::EnumSet => (Kind::EnumSet, 0),
+                AttributeKind::Integer { scale } => (Kind::Integer, scale),
+                AttributeKind::Bool => (Kind::Bool, 0),
+                AttributeKind::Text => (Kind::Text, 0),
+            };
+            Wire::Attribute(proto::AttributeRecord {
+                name: a.name,
+                kind: kind as i32,
+                scale,
+                values: a.values,
+            })
+        }
+    }
+}
+
+/// A record as the catalog holds it.
+pub(crate) enum Record {
+    Product(catalog::Product),
+    Category(catalog::Category),
+    Attribute(catalog::AttributeDef),
+}
+
+pub(crate) fn tag(tag: &catalog::Tag) -> proto::Tag {
+    use proto::tag::Kind;
+    let kind = match tag {
+        catalog::Tag::Product(id) => Kind::Product(id.clone()),
+        catalog::Tag::ProductCard(id) => Kind::ProductCard(id.clone()),
+        catalog::Tag::Related(id) => Kind::Related(id.clone()),
+        catalog::Tag::Category(id) => Kind::Category(id.clone()),
+        catalog::Tag::CategoryMembers(id) => Kind::CategoryMembers(id.clone()),
+        catalog::Tag::Attribute(name) => Kind::Attribute(name.clone()),
+    };
+    proto::Tag { kind: Some(kind) }
+}
+
+pub(crate) fn closure(closure: &shapes::Closure) -> proto::Closure {
+    let at = closure
+        .at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+    proto::Closure {
+        version: version(closure.version),
+        changed: closure.changed.iter().map(tag).collect(),
+        dropped: closure.dropped,
+        took_ns: u64::try_from(closure.took.as_nanos()).unwrap_or(u64::MAX),
+        at_unix_ms: at,
+    }
+}
+
+pub(crate) fn stats(
+    stats: &shapes::Stats,
+    tenant: Option<shapes::TenantStats>,
+) -> proto::EngineStats {
+    proto::EngineStats {
+        hits: stats.hits,
+        misses: stats.misses,
+        coalesced: stats.coalesced,
+        stored: stats.stored,
+        stale: stats.stale,
+        evicted: stats.evicted,
+        invalidated: stats.invalidated,
+        closures: stats.closures,
+        largest_closure: stats.largest_closure,
+        closure_ns: u64::try_from(stats.closure_time.as_nanos()).unwrap_or(u64::MAX),
+        cleared: stats.cleared,
+        tenant: tenant.map(|t| proto::TenantStats {
+            kept: t.kept as u64,
+            budget: t.budget as u64,
+            remembered: t.remembered as u64,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
