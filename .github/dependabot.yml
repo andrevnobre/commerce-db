@@ -18,6 +18,11 @@ updates:
     directory: /apps/demo-store
     schedule: { interval: weekly }
     groups: { demo-store: { patterns: ["*"] } }
+    # Next.js type-checks through the compiler's JavaScript API, which the
+    # native TypeScript 7 does not have; the app stays on 5.x until it does.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
