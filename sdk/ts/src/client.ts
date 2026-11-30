@@ -1,0 +1,259 @@
+import { randomBytes } from "node:crypto";
+
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError, createClient, type Client, type Transport } from "@connectrpc/connect";
+import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
+
+import { cardOut, pageOut, resultsOut, viewOut } from "./convert.ts";
+import { convert } from "./errors.ts";
+import { Admin, ApplyRequestSchema, Inspection, Storefront, Writes } from "./gen/commerce/v1/commerce_pb.js";
+import { Inspector } from "./inspector.ts";
+import type { Op } from "./ops.ts";
+import type { CategoryPage, ProductCard, ProductInput, ProductView, Price, Result } from "./types.ts";
+import { op } from "./ops.ts";
+import { Version } from "./version.ts";
+
+/** How to connect. */
+export interface ConnectOptions {
+  /** Attempts per call in all, at least 1. Default 3. */
+  attempts?: number;
+  /** The wait before the first retry, doubling after each. Default 25 ms. */
+  backoffMs?: number;
+  /** A transport to use instead of one made for the address. */
+  transport?: Transport;
+}
+
+/**
+ * Connects to the server at `address`, such as "127.0.0.1:50051" or
+ * "http://127.0.0.1:50051". The connection is made on the first call.
+ */
+export function connect(address: string, options: ConnectOptions = {}): Conn {
+  const baseUrl = /^https?:\/\//.test(address) ? address : `http://${address}`;
+  let sessions: Http2SessionManager | undefined;
+  let transport = options.transport;
+  if (!transport) {
+    sessions = new Http2SessionManager(baseUrl);
+    transport = createGrpcTransport({ baseUrl, sessionManager: sessions });
+  }
+  return new Conn(transport, sessions, Math.max(options.attempts ?? 3, 1), options.backoffMs ?? 25);
+}
+
+/** A connection to a commerce-db server, shared by every Store made from it. */
+export class Conn {
+  readonly #sessions: Http2SessionManager | undefined;
+  /** @internal */
+  readonly storefront: Client<typeof Storefront>;
+  /** @internal */
+  readonly writes: Client<typeof Writes>;
+  readonly #admin: Client<typeof Admin>;
+  readonly #attempts: number;
+  readonly #backoffMs: number;
+  readonly #transport: Transport;
+
+  /** @internal */
+  constructor(transport: Transport, sessions: Http2SessionManager | undefined, attempts: number, backoffMs: number) {
+    this.#transport = transport;
+    this.#sessions = sessions;
+    this.storefront = createClient(Storefront, transport);
+    this.writes = createClient(Writes, transport);
+    this.#admin = createClient(Admin, transport);
+    this.#attempts = attempts;
+    this.#backoffMs = backoffMs;
+  }
+
+  /**
+   * The store named `tenant` on this connection. Cheap: make one per
+   * tenant, or one per user session for read-your-writes per session.
+   */
+  store(tenant: string, options: { readYourWrites?: boolean } = {}): Store {
+    return new Store(this, tenant, options.readYourWrites ?? true);
+  }
+
+  /** The inspection API, for operator tools; storefronts do not need it. */
+  inspector(): Inspector {
+    return new Inspector(this, createClient(Inspection, this.#transport));
+  }
+
+  /** Creates a store. Not retried: a retry after a lost reply would find the name taken. */
+  async createTenant(name: string): Promise<void> {
+    try {
+      await this.#admin.createTenant({ name });
+    } catch (error) {
+      throw convert(error);
+    }
+  }
+
+  /** Closes the connection, unless it came from `options.transport`. */
+  close(): void {
+    this.#sessions?.abort();
+  }
+
+  /**
+   * Runs `call` until it succeeds, fails with anything but UNAVAILABLE,
+   * runs out of attempts, or `signal` aborts. Callers make sure a repeated
+   * call is safe: reads are, and writes resend the same idempotency key.
+   *
+   * @internal
+   */
+  async retry<T>(call: () => Promise<T>): Promise<T> {
+    let delay = this.#backoffMs;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call();
+      } catch (error) {
+        const retry =
+          error instanceof ConnectError && error.code === Code.Unavailable && attempt < this.#attempts;
+        if (!retry) throw convert(error);
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay *= 2;
+    }
+  }
+}
+
+/** Options for one read. */
+export interface ReadOptions {
+  /** See every write up to this version, such as one from another process. */
+  atLeast?: Version;
+}
+
+/** What an applied request returns. */
+export interface Ack {
+  /** Reads at this version or later see the request. */
+  version: Version;
+  /** The key had already been applied: nothing was applied this time. */
+  replayed: boolean;
+  /** One per operation, in order. */
+  results: Result[];
+}
+
+/**
+ * One tenant on a connection. It remembers the newest version it has
+ * seen, from writes and reads alike, and by default asks every read to be
+ * at least that fresh, so a read after a write through the same Store sees
+ * the write.
+ */
+export class Store {
+  readonly #conn: Conn;
+  readonly tenant: string;
+  readonly #readYourWrites: boolean;
+  #seen: Version = Version.none;
+
+  /** @internal */
+  constructor(conn: Conn, tenant: string, readYourWrites: boolean) {
+    this.#conn = conn;
+    this.tenant = tenant;
+    this.#readYourWrites = readYourWrites;
+  }
+
+  /** The newest version this Store has seen. */
+  get seen(): Version {
+    return this.#seen;
+  }
+
+  #observe(bytes: Uint8Array): Version {
+    const version = new Version(bytes);
+    this.#seen = Version.newest(this.#seen, version);
+    return version;
+  }
+
+  #floor(options: ReadOptions): Uint8Array {
+    let floor = this.#readYourWrites ? this.#seen : Version.none;
+    if (options.atLeast) floor = Version.newest(floor, options.atLeast);
+    return floor.bytes;
+  }
+
+  // ---- Reads ----------------------------------------------------------------
+
+  /** A product page; undefined when the product does not exist or is not shown. */
+  async getProduct(product: string, options: ReadOptions = {}): Promise<ProductView | undefined> {
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.getProduct({ tenant: this.tenant, product, atLeast: this.#floor(options) }),
+    );
+    this.#observe(response.version);
+    return response.product && viewOut(response.product);
+  }
+
+  /** A page (from 0) of `size` (1 to 100) products directly in a category; undefined when it does not exist. */
+  async listCategoryPage(
+    category: string,
+    { page = 0, size = 24, ...options }: ReadOptions & { page?: number; size?: number } = {},
+  ): Promise<CategoryPage | undefined> {
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.listCategoryPage({
+        tenant: this.tenant,
+        category,
+        page,
+        size,
+        atLeast: this.#floor(options),
+      }),
+    );
+    this.#observe(response.version);
+    return response.page && pageOut(response.page);
+  }
+
+  /**
+   * The first `limit` (1 to 100) products a product's related block shows;
+   * undefined when the product is not shown.
+   */
+  async relatedBlock(
+    product: string,
+    { limit = 4, ...options }: ReadOptions & { limit?: number } = {},
+  ): Promise<ProductCard[] | undefined> {
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.relatedBlock({ tenant: this.tenant, product, limit, atLeast: this.#floor(options) }),
+    );
+    this.#observe(response.version);
+    return response.related?.products.map(cardOut);
+  }
+
+  // ---- Writes ---------------------------------------------------------------
+
+  /**
+   * Applies `ops` as one request: all or none, in order, each seeing what
+   * the earlier ones wrote. `key` identifies the change for retries — an
+   * order id, say — and the SDK's own retries resend it unchanged; without
+   * one, a random key protects against those retries but not the caller's.
+   */
+  async apply(key: string | undefined, ...ops: Op[]): Promise<Ack> {
+    const request = create(ApplyRequestSchema, {
+      tenant: this.tenant,
+      idempotencyKey: key || newKey(),
+      ops: ops.map((o) => o.wire),
+    });
+    const ack = await this.#conn.retry(() => this.#conn.writes.apply(request));
+    return { version: this.#observe(ack.version), replayed: ack.replayed, results: resultsOut(ack) };
+  }
+
+  /** Sets a variant's price. */
+  async setPrice(sku: string, price: Price): Promise<void> {
+    await this.apply(undefined, op.setPrice(sku, price));
+  }
+
+  /** Adds `delta` to a variant's stock and returns the new stock. */
+  async adjustStock(sku: string, delta: number): Promise<number> {
+    const ack = await this.apply(undefined, op.adjustStock(sku, delta));
+    const [result] = ack.results;
+    return result?.kind === "stock" ? result.stock : Number.NaN;
+  }
+
+  /** Offers a variant for sale, or withdraws it. */
+  async setAvailability(sku: string, available: boolean): Promise<void> {
+    await this.apply(undefined, op.setAvailability(sku, available));
+  }
+
+  /** Creates or replaces a product. */
+  async upsertProduct(product: ProductInput): Promise<void> {
+    await this.apply(undefined, op.upsertProduct(product));
+  }
+
+  /** Deletes a product with its variants and edges. */
+  async deleteProduct(product: string): Promise<void> {
+    await this.apply(undefined, op.deleteProduct(product));
+  }
+}
+
+/** A random idempotency key, 128 bits. */
+function newKey(): string {
+  return `sdk-${randomBytes(16).toString("hex")}`;
+}

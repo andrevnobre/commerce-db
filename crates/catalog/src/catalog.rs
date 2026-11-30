@@ -299,7 +299,7 @@ impl<Sn: Snapshot> View<Sn> {
         }
     }
 
-    fn raw(&self, key: &[u8]) -> Result<Option<Bytes>> {
+    pub(crate) fn raw(&self, key: &[u8]) -> Result<Option<Bytes>> {
         match self.pending.get(key) {
             Some(pending) => Ok(pending.clone()),
             None => Ok(self.snapshot.get(key)?),

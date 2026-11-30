@@ -450,6 +450,326 @@ var Invalidations_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	Inspection_ListTenants_FullMethodName    = "/commerce.v1.Inspection/ListTenants"
+	Inspection_ListRecords_FullMethodName    = "/commerce.v1.Inspection/ListRecords"
+	Inspection_GetRecord_FullMethodName      = "/commerce.v1.Inspection/GetRecord"
+	Inspection_ExplainAnswer_FullMethodName  = "/commerce.v1.Inspection/ExplainAnswer"
+	Inspection_RecentClosures_FullMethodName = "/commerce.v1.Inspection/RecentClosures"
+	Inspection_GetStats_FullMethodName       = "/commerce.v1.Inspection/GetStats"
+)
+
+// InspectionClient is the client API for Inspection service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Read-only answers for operators (docs/design.md §7, "Inspection replaces
+// the ad-hoc query"): which tenants and records exist, what a record looks
+// like as stored, what an answer is made from, and what recent writes
+// dropped. A closed set of questions, never a query language: no call
+// takes a key range or a predicate. Every call is logged. It will sit
+// behind its own role once credentials exist; storefronts never need it.
+type InspectionClient interface {
+	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
+	// A page of a tenant's records of one kind, by id.
+	ListRecords(ctx context.Context, in *ListRecordsRequest, opts ...grpc.CallOption) (*ListRecordsResponse, error)
+	// Every stored key of one record, decoded: its own keys and the index
+	// entries pointing to it. NOT_FOUND if it does not exist.
+	GetRecord(ctx context.Context, in *GetRecordRequest, opts ...grpc.CallOption) (*GetRecordResponse, error)
+	// What a shape's answer depends on: from the kept answer if there is one,
+	// otherwise computed for the purpose and not kept.
+	ExplainAnswer(ctx context.Context, in *ExplainAnswerRequest, opts ...grpc.CallOption) (*Explanation, error)
+	// The latest writes' closures, newest first.
+	RecentClosures(ctx context.Context, in *RecentClosuresRequest, opts ...grpc.CallOption) (*RecentClosuresResponse, error)
+	// What the engine has done, and one tenant's share of it.
+	GetStats(ctx context.Context, in *GetStatsRequest, opts ...grpc.CallOption) (*EngineStats, error)
+}
+
+type inspectionClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewInspectionClient(cc grpc.ClientConnInterface) InspectionClient {
+	return &inspectionClient{cc}
+}
+
+func (c *inspectionClient) ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTenantsResponse)
+	err := c.cc.Invoke(ctx, Inspection_ListTenants_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inspectionClient) ListRecords(ctx context.Context, in *ListRecordsRequest, opts ...grpc.CallOption) (*ListRecordsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRecordsResponse)
+	err := c.cc.Invoke(ctx, Inspection_ListRecords_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inspectionClient) GetRecord(ctx context.Context, in *GetRecordRequest, opts ...grpc.CallOption) (*GetRecordResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRecordResponse)
+	err := c.cc.Invoke(ctx, Inspection_GetRecord_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inspectionClient) ExplainAnswer(ctx context.Context, in *ExplainAnswerRequest, opts ...grpc.CallOption) (*Explanation, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Explanation)
+	err := c.cc.Invoke(ctx, Inspection_ExplainAnswer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inspectionClient) RecentClosures(ctx context.Context, in *RecentClosuresRequest, opts ...grpc.CallOption) (*RecentClosuresResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecentClosuresResponse)
+	err := c.cc.Invoke(ctx, Inspection_RecentClosures_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inspectionClient) GetStats(ctx context.Context, in *GetStatsRequest, opts ...grpc.CallOption) (*EngineStats, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EngineStats)
+	err := c.cc.Invoke(ctx, Inspection_GetStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// InspectionServer is the server API for Inspection service.
+// All implementations must embed UnimplementedInspectionServer
+// for forward compatibility.
+//
+// Read-only answers for operators (docs/design.md §7, "Inspection replaces
+// the ad-hoc query"): which tenants and records exist, what a record looks
+// like as stored, what an answer is made from, and what recent writes
+// dropped. A closed set of questions, never a query language: no call
+// takes a key range or a predicate. Every call is logged. It will sit
+// behind its own role once credentials exist; storefronts never need it.
+type InspectionServer interface {
+	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
+	// A page of a tenant's records of one kind, by id.
+	ListRecords(context.Context, *ListRecordsRequest) (*ListRecordsResponse, error)
+	// Every stored key of one record, decoded: its own keys and the index
+	// entries pointing to it. NOT_FOUND if it does not exist.
+	GetRecord(context.Context, *GetRecordRequest) (*GetRecordResponse, error)
+	// What a shape's answer depends on: from the kept answer if there is one,
+	// otherwise computed for the purpose and not kept.
+	ExplainAnswer(context.Context, *ExplainAnswerRequest) (*Explanation, error)
+	// The latest writes' closures, newest first.
+	RecentClosures(context.Context, *RecentClosuresRequest) (*RecentClosuresResponse, error)
+	// What the engine has done, and one tenant's share of it.
+	GetStats(context.Context, *GetStatsRequest) (*EngineStats, error)
+	mustEmbedUnimplementedInspectionServer()
+}
+
+// UnimplementedInspectionServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedInspectionServer struct{}
+
+func (UnimplementedInspectionServer) ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTenants not implemented")
+}
+func (UnimplementedInspectionServer) ListRecords(context.Context, *ListRecordsRequest) (*ListRecordsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRecords not implemented")
+}
+func (UnimplementedInspectionServer) GetRecord(context.Context, *GetRecordRequest) (*GetRecordResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRecord not implemented")
+}
+func (UnimplementedInspectionServer) ExplainAnswer(context.Context, *ExplainAnswerRequest) (*Explanation, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExplainAnswer not implemented")
+}
+func (UnimplementedInspectionServer) RecentClosures(context.Context, *RecentClosuresRequest) (*RecentClosuresResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecentClosures not implemented")
+}
+func (UnimplementedInspectionServer) GetStats(context.Context, *GetStatsRequest) (*EngineStats, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStats not implemented")
+}
+func (UnimplementedInspectionServer) mustEmbedUnimplementedInspectionServer() {}
+func (UnimplementedInspectionServer) testEmbeddedByValue()                    {}
+
+// UnsafeInspectionServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to InspectionServer will
+// result in compilation errors.
+type UnsafeInspectionServer interface {
+	mustEmbedUnimplementedInspectionServer()
+}
+
+func RegisterInspectionServer(s grpc.ServiceRegistrar, srv InspectionServer) {
+	// If the following call panics, it indicates UnimplementedInspectionServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Inspection_ServiceDesc, srv)
+}
+
+func _Inspection_ListTenants_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTenantsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).ListTenants(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_ListTenants_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).ListTenants(ctx, req.(*ListTenantsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Inspection_ListRecords_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRecordsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).ListRecords(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_ListRecords_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).ListRecords(ctx, req.(*ListRecordsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Inspection_GetRecord_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRecordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).GetRecord(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_GetRecord_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).GetRecord(ctx, req.(*GetRecordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Inspection_ExplainAnswer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExplainAnswerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).ExplainAnswer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_ExplainAnswer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).ExplainAnswer(ctx, req.(*ExplainAnswerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Inspection_RecentClosures_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecentClosuresRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).RecentClosures(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_RecentClosures_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).RecentClosures(ctx, req.(*RecentClosuresRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Inspection_GetStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InspectionServer).GetStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Inspection_GetStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InspectionServer).GetStats(ctx, req.(*GetStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Inspection_ServiceDesc is the grpc.ServiceDesc for Inspection service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Inspection_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "commerce.v1.Inspection",
+	HandlerType: (*InspectionServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListTenants",
+			Handler:    _Inspection_ListTenants_Handler,
+		},
+		{
+			MethodName: "ListRecords",
+			Handler:    _Inspection_ListRecords_Handler,
+		},
+		{
+			MethodName: "GetRecord",
+			Handler:    _Inspection_GetRecord_Handler,
+		},
+		{
+			MethodName: "ExplainAnswer",
+			Handler:    _Inspection_ExplainAnswer_Handler,
+		},
+		{
+			MethodName: "RecentClosures",
+			Handler:    _Inspection_RecentClosures_Handler,
+		},
+		{
+			MethodName: "GetStats",
+			Handler:    _Inspection_GetStats_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "commerce/v1/commerce.proto",
+}
+
+const (
 	Admin_CreateTenant_FullMethodName = "/commerce.v1.Admin/CreateTenant"
 )
 

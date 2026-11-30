@@ -1,9 +1,9 @@
 //! The engine: the catalog with its shapes' answers kept materialized.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use catalog::{Ack, Catalog, Observer, Request, Tag, TenantId, Version};
 use storage::Storage;
@@ -92,6 +92,49 @@ struct Tenant {
 struct TenantState {
     answers: Answers,
     flights: HashMap<Key, Arc<Flight>>,
+    /// The latest closures, oldest first, at most [`RECENT_CLOSURES`].
+    closures: VecDeque<Closure>,
+}
+
+/// Closures kept per tenant for inspection.
+pub const RECENT_CLOSURES: usize = 64;
+
+/// One write's closure, as inspection reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closure {
+    /// The write's version.
+    pub version: Version,
+    /// What the write changed.
+    pub changed: Vec<Tag>,
+    /// How many kept answers it dropped.
+    pub dropped: u64,
+    /// How long dropping them took, under the tenant's write lock.
+    pub took: Duration,
+    /// When it ran.
+    pub at: SystemTime,
+}
+
+/// What an answer is made from, as inspection reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explanation {
+    /// Whether the answer is kept; if not, it was computed to explain it,
+    /// and not kept.
+    pub kept: bool,
+    /// The version it is correct at.
+    pub version: Version,
+    /// The tags it depends on: a write that changes one drops it.
+    pub tags: Vec<Tag>,
+}
+
+/// One tenant's share of the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TenantStats {
+    /// Answers kept.
+    pub kept: usize,
+    /// Most answers it may keep.
+    pub budget: usize,
+    /// Tags whose last change is remembered, to keep stale answers out.
+    pub remembered: usize,
 }
 
 /// An answer being computed: those who want it wait until it is done.
@@ -260,6 +303,49 @@ impl<S: Storage> Engine<S> {
         Ok(Answer { output, version })
     }
 
+    /// What answer `Sh(params)` for `tenant` is made from: from the kept
+    /// answer if there is one, without counting as a read; otherwise
+    /// computed from a fresh snapshot, and not kept.
+    pub fn explain<Sh: Shape>(&self, tenant: TenantId, params: &Sh::Params) -> Result<Explanation> {
+        let key = Key::new::<Sh>(params);
+        if let Some((version, tags)) = lock(&self.shared.tenant(tenant).state).answers.peek(&key) {
+            return Ok(Explanation {
+                kept: true,
+                version,
+                tags: tags.into_iter().collect(),
+            });
+        }
+        let reader = self.catalog.read(tenant)?;
+        let (_, tags) = evaluate::<Sh, _>(&reader, params)?;
+        Ok(Explanation {
+            kept: false,
+            version: reader.version(),
+            tags: tags.into_iter().collect(),
+        })
+    }
+
+    /// The latest closures of `tenant`, newest first, at most `limit`.
+    pub fn recent_closures(&self, tenant: TenantId, limit: usize) -> Vec<Closure> {
+        lock(&self.shared.tenant(tenant).state)
+            .closures
+            .iter()
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    /// `tenant`'s share of the engine.
+    pub fn tenant_stats(&self, tenant: TenantId) -> TenantStats {
+        let tenant = self.shared.tenant(tenant);
+        let state = lock(&tenant.state);
+        TenantStats {
+            kept: state.answers.len(),
+            budget: state.answers.budget(),
+            remembered: state.answers.remembered(),
+        }
+    }
+
     /// How many answers are kept for `tenant`.
     pub fn materialized(&self, tenant: TenantId) -> usize {
         lock(&self.shared.tenant(tenant).state).answers.len()
@@ -300,12 +386,23 @@ impl Observer for Shared {
                 std::panic::resume_unwind(panic)
             }
         };
+        let took = started.elapsed();
+        if state.closures.len() == RECENT_CLOSURES {
+            state.closures.pop_front();
+        }
+        state.closures.push_back(Closure {
+            version,
+            changed: changed.iter().cloned().collect(),
+            dropped,
+            took,
+            at: SystemTime::now(),
+        });
         drop(state);
         let stats = &self.stats;
         bump(&stats.closures, 1);
         bump(&stats.invalidated, dropped);
         stats.largest_closure.fetch_max(dropped, Ordering::Relaxed);
-        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let nanos = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
         bump(&stats.closure_nanos, nanos);
     }
 }
@@ -317,6 +414,7 @@ impl Shared {
                 state: Mutex::new(TenantState {
                     answers: Answers::new(self.budget.answers_per_tenant),
                     flights: HashMap::new(),
+                    closures: VecDeque::new(),
                 }),
             })
         }))

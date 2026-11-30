@@ -178,6 +178,20 @@ impl Answers {
         Some((Arc::clone(&entry.output), version))
     }
 
+    /// The version and tags of the answer kept under `key`, without
+    /// counting as a read.
+    pub(crate) fn peek(&self, key: &Key) -> Option<(Version, BTreeSet<Tag>)> {
+        let entry = self.entries.get(key)?;
+        let version = self
+            .through
+            .map_or(entry.version, |through| through.max(entry.version));
+        Some((version, entry.tags.clone()))
+    }
+
+    pub(crate) fn budget(&self) -> usize {
+        self.budget
+    }
+
     /// Keeps an answer computed at `version` that depends on `tags`, unless
     /// it is already stale.
     pub(crate) fn insert(
@@ -307,7 +321,7 @@ impl Answers {
         true
     }
 
-    #[cfg(test)]
+    /// How many tags' last change it remembers.
     pub(crate) fn remembered(&self) -> usize {
         self.changed.len()
     }

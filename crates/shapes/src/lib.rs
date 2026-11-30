@@ -37,7 +37,7 @@ use std::hash::Hash;
 use catalog::{Catalog, Reader, Tag, TenantId, Version};
 use storage::{Snapshot, Storage};
 
-pub use engine::{Budget, Engine, Stats};
+pub use engine::{Budget, Closure, Engine, Explanation, RECENT_CLOSURES, Stats, TenantStats};
 
 pub use get_product::GetProduct;
 pub use list_category_page::{CategoryPage, ListCategoryPage, MAX_PAGE_SIZE, PageParams};
