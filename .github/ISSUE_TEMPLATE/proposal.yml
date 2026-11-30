@@ -1,0 +1,16 @@
+name: Proposal or design question
+description: A feature, a change to the design, or "why not X?"
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what is in the way. Link the part of docs/design.md it touches, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: The change, and the alternatives you considered.
