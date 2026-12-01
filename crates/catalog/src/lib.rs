@@ -19,7 +19,8 @@
 //! [`Tag`]s it changed, which is how materialized answers stay correct.
 //! Every write also keeps the attribute index in step ([`index`]): for
 //! each enum and bool attribute value, the variants that carry it, as
-//! posting lists in the same batch.
+//! posting lists in the same batch; and for prices and integer attributes,
+//! the bands and ordered keys that range filters read ([`ranges`]).
 //! The layout and the decisions behind it are in `docs/design.md` §14, *The
 //! catalog data model*.
 
@@ -31,6 +32,7 @@ mod inspect;
 mod layout;
 mod model;
 mod products;
+mod ranges;
 mod record;
 mod stored;
 mod tags;

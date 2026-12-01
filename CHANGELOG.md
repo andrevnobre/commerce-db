@@ -11,6 +11,11 @@ SDKs without notice: nothing here is for production yet.
   variants that carry it, plus which are active and which purchasable,
   as compressed bitmaps written in the same batch as each product write
   (#47).
+- Range filters over prices, per currency, and integer attributes: exact,
+  inclusive bounds, from 1-2-5 bands and ordered keys kept by the same
+  index (#48).
+- Signed integers in the key encoding (`keys`), ordered and in the fewest
+  bytes.
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

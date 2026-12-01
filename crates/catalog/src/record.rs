@@ -59,6 +59,10 @@ pub(crate) enum RecordType {
     /// of [`DOCUMENTS_PER_CHUNK`](crate::index::DOCUMENTS_PER_CHUNK). Its
     /// counter allocates document numbers.
     Documents = 19,
+    /// `(t, Ranges, family, …, value, document)` → empty: a document's value
+    /// in a price or integer attribute, in value order, for range filters.
+    /// See [`Family`].
+    Ranges = 20,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -84,8 +88,8 @@ pub(crate) enum Part {
     Availability = 7,
 }
 
-/// The kind of posting list after `(t, Postings)`, which says how the rest
-/// of the key reads. One list, pinned like [`RecordType`].
+/// What follows `(t, Postings)` or `(t, Ranges)`, which says how the rest of
+/// the key reads. One list, pinned like [`RecordType`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u64)]
 pub(crate) enum Family {
@@ -97,6 +101,14 @@ pub(crate) enum Family {
     /// `(t, Postings, Value, a, v, block)`: documents whose attribute `a`
     /// has value `v` — an enum value id, or 0 and 1 for a bool.
     Value = 3,
+    /// A price in one currency. `(t, Postings, Price, currency, band,
+    /// block)`: the documents in a band of prices.
+    /// `(t, Ranges, Price, currency, amount, document)`: a document's price.
+    Price = 4,
+    /// A scaled integer attribute. `(t, Postings, Integer, a, band, block)`
+    /// and `(t, Ranges, Integer, a, value, document)`, as for prices; bands
+    /// and values are signed.
+    Integer = 5,
 }
 
 /// Numbers once used and retired. Never assign them again.
@@ -107,7 +119,7 @@ pub(crate) enum Family {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 19] = [
+    pub(crate) const ALL: [RecordType; 20] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -127,6 +139,7 @@ impl RecordType {
         RecordType::IdempotencyByTime,
         RecordType::Postings,
         RecordType::Documents,
+        RecordType::Ranges,
     ];
 
     pub(crate) const fn number(self) -> u64 {
@@ -146,7 +159,13 @@ impl TryFrom<u64> for RecordType {
 }
 
 impl Family {
-    pub(crate) const ALL: [Family; 3] = [Family::Active, Family::Purchasable, Family::Value];
+    pub(crate) const ALL: [Family; 5] = [
+        Family::Active,
+        Family::Purchasable,
+        Family::Value,
+        Family::Price,
+        Family::Integer,
+    ];
 
     pub(crate) const fn number(self) -> u64 {
         self as u64

@@ -315,6 +315,20 @@ fn tuple(tenant: TenantId, key: &[u8]) -> Option<String> {
             let counted = RecordType::try_from(reader.u64().ok()?).ok()?;
             parts.push(format!("{counted:?}"));
         }
+        RecordType::Postings => {
+            let (list, block) = layout::decode_posting(tenant, key).ok()?;
+            parts.extend([format!("{list:?}"), format!("block {block}")]);
+            return Some(format!("({})", parts.join(", ")));
+        }
+        RecordType::Ranges => {
+            let (field, value, document) = layout::decode_range_value(tenant, key).ok()?;
+            parts.extend([
+                format!("{field:?}"),
+                value.to_string(),
+                format!("document {document}"),
+            ]);
+            return Some(format!("({})", parts.join(", ")));
+        }
         // Numbers only: ids, ranks, paths.
         _ => {
             while !reader.remaining().is_empty() {

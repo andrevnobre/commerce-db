@@ -11,6 +11,9 @@ pub(crate) const ESCAPED_ZERO: u8 = 0xFF;
 /// The byte that starts both an escaped zero and the terminator.
 pub(crate) const ESCAPE: u8 = 0x00;
 
+/// The length byte of a signed zero: negatives below it, positives above.
+pub(crate) const SIGNED_ZERO: u8 = 0x08;
+
 /// A key being built, one field at a time.
 ///
 /// ```
@@ -51,6 +54,27 @@ impl Key {
         let len = value.checked_ilog2().map_or(0, |log| log / 8 + 1) as usize;
         self.buf.push(len as u8);
         self.buf.extend_from_slice(&value.to_be_bytes()[8 - len..]);
+        self
+    }
+
+    /// Appends a signed integer.
+    ///
+    /// A length byte, then the magnitude big-endian in the fewest bytes that
+    /// hold it. The length byte is 8 for zero, 8 + n for a positive value
+    /// of n bytes and 8 − n for a negative one, whose bytes are inverted: so
+    /// a longer negative sorts first, and among negatives of one length the
+    /// larger magnitude does.
+    pub fn i64(mut self, value: i64) -> Key {
+        let magnitude = value.unsigned_abs();
+        let len = magnitude.checked_ilog2().map_or(0, |log| log / 8 + 1) as usize;
+        let digits = &magnitude.to_be_bytes()[8 - len..];
+        if value < 0 {
+            self.buf.push((SIGNED_ZERO as usize - len) as u8);
+            self.buf.extend(digits.iter().map(|digit| !digit));
+        } else {
+            self.buf.push((SIGNED_ZERO as usize + len) as u8);
+            self.buf.extend_from_slice(digits);
+        }
         self
     }
 

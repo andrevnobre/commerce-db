@@ -35,6 +35,13 @@ enum Op {
         priced: bool,
         /// Whether its first variant overrides the product's material.
         polyester: bool,
+        /// The product's weight, if any; its last variant overrides it.
+        weight: Option<i64>,
+    },
+    SetPrice {
+        product: usize,
+        size: usize,
+        amount: u64,
     },
     DeleteProduct {
         product: usize,
@@ -108,14 +115,22 @@ fn op() -> impl Strategy<Value = Op> {
             prop::bool::weighted(0.8),
             prop::bool::weighted(0.8),
             any::<bool>(),
+            proptest::option::of(prop::sample::select(vec![-200i64, -1, 0, 1, 150, 199, 200])),
         )
-            .prop_map(|(product, sizes, active, priced, polyester)| Op::PutProduct {
+            .prop_map(|(product, sizes, active, priced, polyester, weight)| Op::PutProduct {
                 product,
                 sizes,
                 active,
                 priced,
                 polyester,
+                weight,
             }),
+        2 => (
+            product.clone(),
+            size.clone(),
+            prop::sample::select(vec![0u64, 1990, 1999, 2000, 4990, 5000, 12000]),
+        )
+            .prop_map(|(product, size, amount)| Op::SetPrice { product, size, amount }),
         1 => product.clone().prop_map(|product| Op::DeleteProduct { product }),
         2 => (product.clone(), size.clone(), -3..4i64, any::<bool>()).prop_map(
             |(product, size, delta, allow_negative)| Op::AdjustStock { product, size, delta, allow_negative }
@@ -157,6 +172,7 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
             active,
             priced,
             polyester,
+            weight,
         } => {
             let chosen: Vec<&str> = chosen.iter().map(|&s| sizes[s].as_str()).collect();
             let mut input = tshirt(PRODUCTS[*product], &chosen);
@@ -174,8 +190,25 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
                     AttributeValue::EnumSet(BTreeSet::from(["polyester".into()])),
                 );
             }
+            if let Some(weight) = weight {
+                input
+                    .attributes
+                    .insert("weight".into(), AttributeValue::Integer(*weight));
+                if let Some(last) = input.variants.last_mut() {
+                    last.attributes
+                        .insert("weight".into(), AttributeValue::Integer(weight + 1));
+                }
+            }
             WriteOp::UpsertProduct(input)
         }
+        &Op::SetPrice {
+            product,
+            size,
+            amount,
+        } => WriteOp::SetPrice {
+            sku: sku(product, size),
+            price: brl(amount),
+        },
         Op::DeleteProduct { product } => WriteOp::DeleteProduct {
             product: PRODUCTS[*product].into(),
         },

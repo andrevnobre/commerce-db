@@ -10,6 +10,7 @@ use prost::Message;
 
 use crate::index::PostingKey;
 use crate::layout::{self, ProductKey};
+use crate::ranges::{Currency, Field};
 use crate::record::{Family, Part, RESERVED, RecordType};
 use crate::stored;
 
@@ -37,6 +38,7 @@ fn record_type_numbers_never_change() {
         (RecordType::IdempotencyByTime, 17),
         (RecordType::Postings, 18),
         (RecordType::Documents, 19),
+        (RecordType::Ranges, 20),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {
@@ -69,6 +71,8 @@ fn posting_family_numbers_never_change() {
         (Family::Active, 1),
         (Family::Purchasable, 2),
         (Family::Value, 3),
+        (Family::Price, 4),
+        (Family::Integer, 5),
     ];
     assert_eq!(pinned.len(), Family::ALL.len());
     for (family, number) in pinned {
@@ -104,6 +108,56 @@ fn index_keys_have_pinned_bytes() {
     assert_eq!(
         layout::documents(t, 5),
         [0x01, 0x07, 0x01, 0x13, 0x01, 0x05]
+    );
+
+    // Bands and values: "BRL" as a string, integers signed.
+    let brl = Field::Price {
+        currency: Currency::new("BRL").unwrap(),
+    };
+    let weight = Field::Integer { attribute: 4 };
+    let band = PostingKey::Band {
+        field: brl,
+        band: 11,
+    };
+    let key = layout::posting(t, &band, 0);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x12, 0x01, 0x04, 0x42, 0x52, 0x4C, 0x00, 0x01, 0x09, 0x0B, 0x00
+        ]
+    );
+    assert_eq!(layout::decode_posting(t, &key).unwrap(), (band, 0));
+    let band = PostingKey::Band {
+        field: weight,
+        band: -2,
+    };
+    let key = layout::posting(t, &band, 1);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x12, 0x01, 0x05, 0x01, 0x04, 0x07, 0xFD, 0x01, 0x01
+        ]
+    );
+    assert_eq!(layout::decode_posting(t, &key).unwrap(), (band, 1));
+    let key = layout::range_value(t, brl, 4990, 3);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x14, 0x01, 0x04, 0x42, 0x52, 0x4C, 0x00, 0x01, 0x02, 0x13, 0x7E,
+            0x01, 0x03
+        ]
+    );
+    assert_eq!(layout::decode_range_value(t, &key).unwrap(), (brl, 4990, 3));
+    let key = layout::range_value(t, weight, -150, 3);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x14, 0x01, 0x05, 0x01, 0x04, 0x07, 0x69, 0x01, 0x03
+        ]
+    );
+    assert_eq!(
+        layout::decode_range_value(t, &key).unwrap(),
+        (weight, -150, 3)
     );
 }
 
