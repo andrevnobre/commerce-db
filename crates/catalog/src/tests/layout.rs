@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 
 use prost::Message;
 
+use crate::index::PostingKey;
 use crate::layout::{self, ProductKey};
-use crate::record::{Part, RESERVED, RecordType};
+use crate::record::{Family, Part, RESERVED, RecordType};
 use crate::stored;
 
 use super::tenant;
@@ -34,6 +35,8 @@ fn record_type_numbers_never_change() {
         (RecordType::AttributeValueByName, 15),
         (RecordType::Idempotency, 16),
         (RecordType::IdempotencyByTime, 17),
+        (RecordType::Postings, 18),
+        (RecordType::Documents, 19),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {
@@ -58,6 +61,50 @@ fn part_numbers_never_change() {
         assert_eq!(part.number(), number, "{part:?}");
         assert_eq!(Part::try_from(number), Ok(part));
     }
+}
+
+#[test]
+fn posting_family_numbers_never_change() {
+    let pinned = [
+        (Family::Active, 1),
+        (Family::Purchasable, 2),
+        (Family::Value, 3),
+    ];
+    assert_eq!(pinned.len(), Family::ALL.len());
+    for (family, number) in pinned {
+        assert_eq!(family.number(), number, "{family:?}");
+        assert_eq!(Family::try_from(number), Ok(family));
+    }
+    assert!(Family::try_from(0).is_err());
+}
+
+#[test]
+fn index_keys_have_pinned_bytes() {
+    let t = tenant(7);
+    assert_eq!(
+        layout::posting(t, &PostingKey::Active, 0),
+        [0x01, 0x07, 0x01, 0x12, 0x01, 0x01, 0x00]
+    );
+    assert_eq!(
+        layout::posting(t, &PostingKey::Purchasable, 1),
+        [0x01, 0x07, 0x01, 0x12, 0x01, 0x02, 0x01, 0x01]
+    );
+    let value = PostingKey::Value {
+        attribute: 3,
+        value: 7,
+    };
+    let key = layout::posting(t, &value, 2);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x12, 0x01, 0x03, 0x01, 0x03, 0x01, 0x07, 0x01, 0x02
+        ]
+    );
+    assert_eq!(layout::decode_posting(t, &key).unwrap(), (value, 2));
+    assert_eq!(
+        layout::documents(t, 5),
+        [0x01, 0x07, 0x01, 0x13, 0x01, 0x05]
+    );
 }
 
 #[test]

@@ -158,6 +158,7 @@ name = "catalog"
 version = "0.0.0"
 dependencies = [
  "keys",
+ "postings",
  "proptest",
  "prost",
  "sha2",
@@ -674,6 +675,14 @@ name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+
+[[package]]
+name = "postings"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "thiserror",
+]
 
 [[package]]
 name = "prettyplease"

@@ -60,8 +60,8 @@ on screen ([§14](design.md#client-libraries)).
 Every phase 1 read surface fresh
 ([§14](design.md#14-structures-above-the-storage-layer)).
 
-- Attribute schema (one store type; per tenant comes in M4)
-- Bitmap index over attribute values, updated in the write path
+- Bitmap index over attribute values, updated in the write path. The
+  attribute schema it needs was built in M1, already per tenant.
 - `facet_counts`
 - Tokenizer and normalisation for Portuguese and English
 - Term and prefix index in the same bitmap family

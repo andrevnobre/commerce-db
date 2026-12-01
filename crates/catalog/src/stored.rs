@@ -83,6 +83,11 @@ pub(crate) struct Variant {
     pub external_id: String,
     #[prost(btree_map = "uint64, message", tag = "2")]
     pub attributes: BTreeMap<u64, AttributeValue>,
+    /// The variant's document number in the attribute index: allocated per
+    /// tenant when the variant is created, never reused. 0 only in data
+    /// written before the index existed.
+    #[prost(uint64, tag = "3")]
+    pub document: u64,
 }
 
 /// `(t, Product, p, Variant, v, Price)`
@@ -199,6 +204,14 @@ pub(crate) enum Value {
 pub(crate) struct EnumSet {
     #[prost(uint64, repeated, tag = "1")]
     pub values: Vec<u64>,
+}
+
+/// `(t, Documents, chunk)`: the product of each document in the chunk, by
+/// the document's offset in it.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct DocumentChunk {
+    #[prost(btree_map = "uint32, uint64", tag = "1")]
+    pub products: BTreeMap<u32, u64>,
 }
 
 /// `(t, Idempotency, key)`: what a successful request returned.

@@ -17,13 +17,16 @@
 //! for tests and for the engine's own use: atomic but not idempotent. Every
 //! write, by either path, is reported to the catalog's [`Observer`] with the
 //! [`Tag`]s it changed, which is how materialized answers stay correct.
-//! Faceting indexes are built on top of this crate later.
+//! Every write also keeps the attribute index in step ([`index`]): for
+//! each enum and bool attribute value, the variants that carry it, as
+//! posting lists in the same batch.
 //! The layout and the decisions behind it are in `docs/design.md` §14, *The
 //! catalog data model*.
 
 mod attributes;
 mod catalog;
 mod categories;
+mod index;
 mod inspect;
 mod layout;
 mod model;

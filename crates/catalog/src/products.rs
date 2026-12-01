@@ -222,7 +222,7 @@ pub(crate) fn put_product<Sn: Snapshot>(
                 for (key, value) in tx.view.scan(&layout::product_family(tenant, product))? {
                     if let ProductKey::Variant(v) = ProductKey::decode(tenant, product, &key)? {
                         let variant: stored::Variant = stored::decode(&value)?;
-                        existing.insert(variant.external_id, v);
+                        existing.insert(variant.external_id, (v, variant.document));
                     }
                 }
                 (product, header.next_variant, existing, OpResult::Updated)
@@ -236,8 +236,8 @@ pub(crate) fn put_product<Sn: Snapshot>(
         };
 
     for (variant, attributes) in input.variants.iter().zip(variant_attributes) {
-        let v = match existing.remove(&variant.external_id) {
-            Some(v) => v,
+        let (v, document) = match existing.remove(&variant.external_id) {
+            Some(found) => found,
             None => {
                 let sku_key = layout::variant_by_external_id(tenant, &variant.external_id);
                 if tx.view.exists(&sku_key)? {
@@ -255,7 +255,7 @@ pub(crate) fn put_product<Sn: Snapshot>(
                         variant: v,
                     },
                 )?;
-                v
+                (v, tx.allocate(RecordType::Documents)?)
             }
         };
         tx.put(
@@ -263,6 +263,7 @@ pub(crate) fn put_product<Sn: Snapshot>(
             &stored::Variant {
                 external_id: variant.external_id.clone(),
                 attributes,
+                document,
             },
         )?;
         if let Some(price) = &variant.price {
@@ -274,7 +275,7 @@ pub(crate) fn put_product<Sn: Snapshot>(
     }
 
     // What is left of `existing` was dropped from the product.
-    for (sku, v) in existing {
+    for (sku, (v, _)) in existing {
         tx.delete(layout::variant_by_external_id(tenant, &sku))?;
         for key in [
             ProductKey::Variant(v),

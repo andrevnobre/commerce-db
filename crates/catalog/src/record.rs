@@ -51,6 +51,14 @@ pub(crate) enum RecordType {
     Idempotency = 16,
     /// `(t, IdempotencyByTime, created at, key)` → empty. Finds expired keys.
     IdempotencyByTime = 17,
+    /// `(t, Postings, family, …, block)` → one block of a posting list: the
+    /// documents carrying an attribute value, or in a visibility set. See
+    /// [`Family`].
+    Postings = 18,
+    /// `(t, Documents, chunk)` → the product of each document in the chunk
+    /// of [`DOCUMENTS_PER_CHUNK`](crate::index::DOCUMENTS_PER_CHUNK). Its
+    /// counter allocates document numbers.
+    Documents = 19,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -76,6 +84,21 @@ pub(crate) enum Part {
     Availability = 7,
 }
 
+/// The kind of posting list after `(t, Postings)`, which says how the rest
+/// of the key reads. One list, pinned like [`RecordType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u64)]
+pub(crate) enum Family {
+    /// `(t, Postings, Active, block)`: documents whose product is active.
+    Active = 1,
+    /// `(t, Postings, Purchasable, block)`: documents whose variant is
+    /// available, in stock and priced.
+    Purchasable = 2,
+    /// `(t, Postings, Value, a, v, block)`: documents whose attribute `a`
+    /// has value `v` — an enum value id, or 0 and 1 for a bool.
+    Value = 3,
+}
+
 /// Numbers once used and retired. Never assign them again.
 #[cfg_attr(
     not(test),
@@ -84,7 +107,7 @@ pub(crate) enum Part {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 17] = [
+    pub(crate) const ALL: [RecordType; 19] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -102,6 +125,8 @@ impl RecordType {
         RecordType::AttributeValueByName,
         RecordType::Idempotency,
         RecordType::IdempotencyByTime,
+        RecordType::Postings,
+        RecordType::Documents,
     ];
 
     pub(crate) const fn number(self) -> u64 {
@@ -116,6 +141,25 @@ impl TryFrom<u64> for RecordType {
         RecordType::ALL
             .into_iter()
             .find(|record| record.number() == number)
+            .ok_or(number)
+    }
+}
+
+impl Family {
+    pub(crate) const ALL: [Family; 3] = [Family::Active, Family::Purchasable, Family::Value];
+
+    pub(crate) const fn number(self) -> u64 {
+        self as u64
+    }
+}
+
+impl TryFrom<u64> for Family {
+    type Error = u64;
+
+    fn try_from(number: u64) -> Result<Family, u64> {
+        Family::ALL
+            .into_iter()
+            .find(|family| family.number() == number)
             .ok_or(number)
     }
 }

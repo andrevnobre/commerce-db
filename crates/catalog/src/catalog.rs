@@ -12,7 +12,7 @@ use storage::{Bytes, Direction, KeyRange, SeqNo, Snapshot, Storage, WriteBatch};
 
 use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
-use crate::{Error, Result, layout, stored, tags};
+use crate::{Error, Result, index, layout, stored, tags};
 
 /// The commerce data model over a [`Storage`].
 ///
@@ -201,6 +201,9 @@ impl<S: Storage> Catalog<S> {
             allocated: HashMap::new(),
         };
         let result = op(&mut tx)?;
+        if let Space::Tenant(_) = space {
+            index::update(&mut tx)?;
+        }
         let changed = match space {
             Space::Tenant(_) => tags::changed(&tx.view)?,
             Space::System => BTreeSet::new(),
@@ -319,6 +322,14 @@ impl<Sn: Snapshot> View<Sn> {
         Ok(self.snapshot.get(key)?)
     }
 
+    /// Every pair in `range` before the pending writes, in key order.
+    pub(crate) fn scan_before(&self, range: &KeyRange) -> Result<Vec<(Bytes, Bytes)>> {
+        self.snapshot
+            .scan(range, Direction::Forward)
+            .map(|pair| pair.map_err(Error::from))
+            .collect()
+    }
+
     pub(crate) fn get<M: Message + Default>(&self, key: &[u8]) -> Result<Option<M>> {
         self.raw(key)?
             .map(|value| stored::decode(&value))
@@ -407,6 +418,11 @@ impl<Sn: Snapshot> Tx<'_, Sn> {
             .pending
             .insert(key, Some(value.encode_to_vec().into()));
         Ok(())
+    }
+
+    /// Puts a value that is not a message: a posting block.
+    pub(crate) fn put_bytes(&mut self, key: Vec<u8>, value: Bytes) {
+        self.view.pending.insert(key, Some(value));
     }
 
     /// Puts a key whose value is empty: an index entry that is all key.

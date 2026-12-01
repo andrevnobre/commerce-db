@@ -6,13 +6,18 @@
 //! check derives the whole expected keyspace from the primary records and
 //! compares it with what is stored, key by key and value by value. A
 //! missing index entry, a stale one, or one with the wrong value fails it.
+//!
+//! The attribute index is derived here too, by code written apart from the
+//! write path's (`src/index.rs`), so a mistake in either shows as a
+//! difference rather than being repeated in both.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keys::{Key, KeyReader, TenantId};
 use prost::Message;
 use storage::{Direction, KeyRange, Snapshot, Storage};
 
+use crate::index::{DOCUMENTS_PER_CHUNK, PostingKey};
 use crate::layout::{self, ProductKey};
 use crate::model::{MAX_CATEGORY_DEPTH, MAX_RELATED};
 use crate::record::{Part, RecordType};
@@ -189,6 +194,10 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
         }
     }
 
+    for (key, value) in derive_index(t, &stored, &mut max_ids) {
+        derive(key, value);
+    }
+
     for (record, max) in max_ids {
         let counter = get(&layout::id_counter(t, record))
             .map(|value| stored::decode::<stored::Counter>(value).unwrap().next)
@@ -223,6 +232,111 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
             "keyspace of {t} is inconsistent\nmissing: {missing:02X?}\nextra: {extra:02X?}\nwrong value: {different:02X?}"
         );
     }
+}
+
+/// The posting blocks and document chunks the product families determine.
+fn derive_index(
+    t: TenantId,
+    stored: &BTreeMap<Vec<u8>, Vec<u8>>,
+    max_ids: &mut BTreeMap<RecordType, u64>,
+) -> Vec<(Vec<u8>, Vec<u8>)> {
+    // Each product's records, gathered from its family.
+    #[derive(Default)]
+    struct Family {
+        header: Option<stored::ProductHeader>,
+        variants: BTreeMap<u64, stored::Variant>,
+        price: BTreeSet<u64>,
+        stock: BTreeMap<u64, i64>,
+        unavailable: BTreeSet<u64>,
+    }
+    let mut families: BTreeMap<u64, Family> = BTreeMap::new();
+    for (key, value) in stored {
+        let mut reader = KeyReader::new(key);
+        reader.space().unwrap();
+        if reader.u64().unwrap() != RecordType::Product.number() {
+            continue;
+        }
+        let p = reader.u64().unwrap();
+        let family = families.entry(p).or_default();
+        match ProductKey::decode(t, p, key).unwrap() {
+            ProductKey::Header => family.header = Some(stored::decode(value).unwrap()),
+            ProductKey::Variant(v) => {
+                family.variants.insert(v, stored::decode(value).unwrap());
+            }
+            ProductKey::Price(v) => {
+                family.price.insert(v);
+            }
+            ProductKey::Stock(v) => {
+                let stock: stored::Stock = stored::decode(value).unwrap();
+                family.stock.insert(v, stock.quantity);
+            }
+            ProductKey::Availability(v) => {
+                family.unavailable.insert(v);
+            }
+            ProductKey::Category(_) | ProductKey::Related(_) => {}
+        }
+    }
+
+    let mut lists: BTreeMap<PostingKey, postings::Postings> = BTreeMap::new();
+    let mut owners: BTreeMap<u64, stored::DocumentChunk> = BTreeMap::new();
+    let mut documents = BTreeSet::new();
+    for (p, family) in families {
+        let header = family
+            .header
+            .expect("a family without a header is caught above");
+        for (v, variant) in family.variants {
+            let d = variant.document;
+            assert_ne!(d, 0, "variant {v} of {p} has no document");
+            assert!(documents.insert(d), "document {d} used twice");
+            bump(max_ids, RecordType::Documents, d);
+            owners
+                .entry(d / DOCUMENTS_PER_CHUNK)
+                .or_default()
+                .products
+                .insert((d % DOCUMENTS_PER_CHUNK) as u32, p);
+
+            let mut add = |list: PostingKey| {
+                lists.entry(list).or_default().insert(d);
+            };
+            if header.status == stored::Status::Active as i32 {
+                add(PostingKey::Active);
+            }
+            if family.price.contains(&v)
+                && family.stock.get(&v).is_some_and(|&stock| stock > 0)
+                && !family.unavailable.contains(&v)
+            {
+                add(PostingKey::Purchasable);
+            }
+            // The variant's value of an attribute wins over the product's.
+            let attributes = header
+                .attributes
+                .iter()
+                .filter(|(a, _)| !variant.attributes.contains_key(a))
+                .chain(&variant.attributes);
+            for (&attribute, value) in attributes {
+                let values: Vec<u64> = match &value.value {
+                    Some(stored::Value::Enum(value)) => vec![*value],
+                    Some(stored::Value::EnumSet(set)) => set.values.clone(),
+                    Some(stored::Value::Bool(value)) => vec![u64::from(*value)],
+                    _ => vec![],
+                };
+                for value in values {
+                    add(PostingKey::Value { attribute, value });
+                }
+            }
+        }
+    }
+
+    let mut derived = Vec::new();
+    for (list, documents) in lists {
+        for (block, container) in documents.blocks() {
+            derived.push((layout::posting(t, &list, block), container.encode()));
+        }
+    }
+    for (chunk, owners) in owners {
+        derived.push((layout::documents(t, chunk), owners.encode_to_vec()));
+    }
+    derived
 }
 
 fn bump(max: &mut BTreeMap<RecordType, u64>, record: RecordType, id: u64) {
