@@ -1199,9 +1199,9 @@ Libraries, because building them teaches little about databases:
 - async runtime, gRPC transport ([§7](#7-query-interface)), serialization,
   checksums, test tooling
 
-Undecided: compressed bitmaps. Writing a Roaring implementation is a good
-exercise and sits on the hottest read path; the `roaring` crate is mature. It
-can start as the crate behind the same kind of boundary and be replaced later.
+Compressed bitmaps were left undecided here; #47 decided them: our own
+containers, the storage layer's keys as Roaring's first level
+([§14](#the-attribute-index)).
 
 ## 14. Structures above the storage layer
 
@@ -1264,7 +1264,8 @@ attribute, per value; the intersection runs above it. That division is the
 pattern for the whole lower half of the table above: **the storage layer stores
 and replicates, the structure computes.**
 
-This is currently the least specified part of the claim in
+[The attribute index](#the-attribute-index) below specifies it. This was
+long the least specified part of the claim in
 [§6](#6-data-model) that attributes are natively indexed.
 
 ### Search is faceting with terms
@@ -1333,7 +1334,8 @@ The primitives of [§6](#6-data-model) are laid out as keys by the `catalog`
 crate, which depends on `keys` and `storage` and is the only code that knows
 the layout. It covers the records, their indexes and a low-level API to read
 and write them. Typed writes with idempotency and the closure (#15, #12),
-shapes (#10), facet bitmaps and `BOUGHT_WITH` are built on it later. Nine
+shapes (#10), the attribute index (#47) and `BOUGHT_WITH` are built on it
+later. Nine
 decisions shape it:
 
 1. **Internal numeric ids, external ids at the edge.** Products, variants,
@@ -1894,6 +1896,82 @@ Node, through the TypeScript SDK. Four decisions:
    the shapes hide — drafts, stock per variant, ranks — which
    `GetRecord` returns. Each form is one request; the page reports its
    results and version, or the error's code and message.
+
+### The attribute index
+
+The first structure of M2 (#47): for each enum and bool attribute value,
+the variants that carry it, as posting lists kept in the write path, so
+that a filter is an intersection of sets rather than a scan. Facet counts
+(#49) and search (#52) are built on it. Four decisions:
+
+1. **Persisted, in blocks, in the same batch as the write.** A list is
+   cut by the high bits of its document numbers into blocks of 65,536,
+   and each block is one key, `(t, Postings, family, …, block)`, whose
+   value is the block's set. The write that changes a product writes the
+   blocks it changes in the same atomic batch, so the index is as durable
+   and as fresh as the product, the database opens without rebuilding
+   anything, and the storage layer will compact it in M3 like any other
+   key. Rebuilding an in-memory index at open would have been simpler and
+   made writes cheaper, but would make opening slower as catalogs grow,
+   keep the whole index in memory — the limit M3 exists to remove — and
+   need an oracle of its own. Persisted, the index is derived from primary
+   records like every other index entry, so the consistency checker
+   (*The catalog data model*) checks it after every step of the random
+   tests, from code written apart from the write path's. The cost is
+   write amplification: a changed block is rewritten whole, at most 8 KiB.
+2. **Our own containers, in the `postings` crate.** Roaring has two
+   levels: blocks by high bits, and within a block a sorted array of the
+   low 16 bits up to 4,096 ids or a 65,536-bit bitmap past that. With one
+   key per block, the storage layer's ordered keys are the first level,
+   so what remains is the containers and their intersection, union,
+   difference and count — a few hundred lines, tested against a
+   `BTreeSet`, on the hottest read path, and the kind of structure this
+   project exists to build ([§13](#where-from-scratch-stops)). The
+   `roaring` crate would have wrapped every block in a one-container
+   bitmap with its own header. Run-length containers, Roaring's third
+   form, are left out until a measurement asks for them. Containers are
+   always in canonical form, so equal sets encode to equal bytes and the
+   checker can compare blocks byte for byte.
+3. **The document is the variant, folded into products.** A product with
+   a red M and a blue L must not match "red and L", nor "red and under
+   R$ 50" when only the blue one is that cheap. Indexing products by the
+   union of their variants' values gets that wrong whenever a filter
+   crosses variants, which a storefront shows as a product without the
+   option the shopper picked. So each variant gets a document number,
+   allocated per tenant when it is created and never reused, and carries
+   its product's attributes with its own over them, as the shapes show
+   them. `(t, Documents, chunk)` maps each document to its product, 1,024
+   to a key, which folds a set of documents into products. The cost lands
+   on counting: a facet count is an intersection folded and counted, not a
+   cardinality, which #49 measures. Changing a product attribute rewrites
+   the lists of all its variants.
+4. **Visibility is two lists, not a filter on what is indexed.** Every
+   variant is indexed whatever its product's status, and two system lists
+   say which are shown: `Active`, whose product is active, and
+   `Purchasable`, whose variant is available, in stock and priced — the
+   rules of the built-in shapes. A storefront query always intersects with
+   `Active`; `Purchasable` is a parameter, for stores that hide what is
+   sold out. Indexing only active products would make publishing or
+   archiving a product rewrite every list it is in; as a list, it is one
+   bit per variant. Stock changes on every sale but crosses zero rarely,
+   and only a crossing writes to the index.
+
+The index is derived from the product families a write touches: their
+entries before the write are compared with their entries after, and only
+the difference is written. No operation has index code, and a write that
+leaves the entries alone writes nothing to the index. Integer and text
+attributes are not in it: ranges (#48) and terms (#51) need structures of
+their own.
+
+A variant written before the index has no document number, and a write to
+its product is refused as corruption: data from v0.1.0 has to be loaded
+again. Nothing runs that data in production, so a migration was not worth
+writing.
+
+Measured with the probe ([§17](#the-write-to-visible-probe)), in memory at
+500 writes a second, the median acknowledgement went from 24–26 µs to
+28–30 µs: the cost of reading a product's family before and after each
+write.
 
 ## 15. Behaviour under load
 

@@ -10,7 +10,8 @@ use std::ops::Bound;
 
 use storage::KeyRange;
 
-use crate::record::{Part, RecordType};
+use crate::index::PostingKey;
+use crate::record::{Family, Part, RecordType};
 use crate::{Error, Result};
 
 fn key(space: impl Into<Space>, record: RecordType) -> Key {
@@ -295,6 +296,61 @@ pub(crate) fn attribute_value_by_name(tenant: TenantId, attribute: u64, name: &s
         .u64(attribute)
         .str(name)
         .finish()
+}
+
+// ---- The attribute index ---------------------------------------------------
+
+/// The prefix of every block of one posting list.
+fn posting_list(tenant: TenantId, list: &PostingKey) -> Key {
+    let key = key(tenant, RecordType::Postings);
+    match *list {
+        PostingKey::Active => key.u64(Family::Active.number()),
+        PostingKey::Purchasable => key.u64(Family::Purchasable.number()),
+        PostingKey::Value { attribute, value } => {
+            key.u64(Family::Value.number()).u64(attribute).u64(value)
+        }
+    }
+}
+
+/// One block of a posting list.
+pub(crate) fn posting(tenant: TenantId, list: &PostingKey, block: u64) -> Vec<u8> {
+    posting_list(tenant, list).u64(block).finish()
+}
+
+/// Every block of a posting list, in block order.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the tests until the shapes use it")
+)]
+pub(crate) fn posting_blocks(tenant: TenantId, list: &PostingKey) -> KeyRange {
+    KeyRange::prefix(posting_list(tenant, list).finish())
+}
+
+/// The list and block of a key from [`posting_blocks`] or the whole
+/// `Postings` record type.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the tests until the shapes use it")
+)]
+pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey, u64)> {
+    let mut reader = reader_after(tenant, RecordType::Postings, key)?;
+    let list = match Family::try_from(reader.u64()?) {
+        Ok(Family::Active) => PostingKey::Active,
+        Ok(Family::Purchasable) => PostingKey::Purchasable,
+        Ok(Family::Value) => PostingKey::Value {
+            attribute: reader.u64()?,
+            value: reader.u64()?,
+        },
+        Err(_) => return Err(corrupt_key("unknown posting family", key)),
+    };
+    let block = reader.u64()?;
+    reader.finish()?;
+    Ok((list, block))
+}
+
+/// The chunk of the document → product map.
+pub(crate) fn documents(tenant: TenantId, chunk: u64) -> Vec<u8> {
+    key(tenant, RecordType::Documents).u64(chunk).finish()
 }
 
 // ---- Idempotency ------------------------------------------------------------

@@ -4,6 +4,19 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
+## Unreleased
+
+### Facets and search (M2)
+- An attribute index: for each enum and bool attribute value, the
+  variants that carry it, plus which are active and which purchasable,
+  as compressed bitmaps written in the same batch as each product write
+  (#47).
+
+### Changed
+- Every variant now has a document number in the attribute index. Data
+  written by v0.1.0 has none, and writes to its products are refused:
+  load it again.
+
 ## v0.1.0 — 2026-11-30
 
 The first release: the storage layer (M0), the commerce core (M1), and

@@ -8,6 +8,11 @@
 //! the test too: a failed request must leave nothing behind, which the check
 //! after it proves. And a retry of an earlier successful request must change
 //! nothing at all.
+//!
+//! It starts from a stocked store rather than an empty one: from empty, most
+//! requests fail on a missing record, and states that need a few successful
+//! writes in a row are rarely reached. Planting bugs in the attribute index
+//! showed it: from empty, two of seven planted bugs went unnoticed.
 
 use proptest::prelude::*;
 use storage::{Direction, KeyRange, Snapshot, Storage};
@@ -23,6 +28,13 @@ enum Op {
     PutProduct {
         product: usize,
         sizes: Vec<usize>,
+        /// Active, or a draft: what the index's `Active` list follows.
+        active: bool,
+        /// Whether its variants are priced; unpriced ones are never
+        /// purchasable.
+        priced: bool,
+        /// Whether its first variant overrides the product's material.
+        polyester: bool,
     },
     DeleteProduct {
         product: usize,
@@ -90,8 +102,20 @@ fn op() -> impl Strategy<Value = Op> {
     let parent = proptest::option::of(0..CATEGORIES.len());
     let rank = 0..4u64;
     prop_oneof![
-        3 => (product.clone(), proptest::collection::vec(size.clone(), 0..4))
-            .prop_map(|(product, sizes)| Op::PutProduct { product, sizes }),
+        3 => (
+            product.clone(),
+            proptest::collection::vec(size.clone(), 0..4),
+            prop::bool::weighted(0.8),
+            prop::bool::weighted(0.8),
+            any::<bool>(),
+        )
+            .prop_map(|(product, sizes, active, priced, polyester)| Op::PutProduct {
+                product,
+                sizes,
+                active,
+                priced,
+                polyester,
+            }),
         1 => product.clone().prop_map(|product| Op::DeleteProduct { product }),
         2 => (product.clone(), size.clone(), -3..4i64, any::<bool>()).prop_map(
             |(product, size, delta, allow_negative)| Op::AdjustStock { product, size, delta, allow_negative }
@@ -130,9 +154,27 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
         Op::PutProduct {
             product,
             sizes: chosen,
+            active,
+            priced,
+            polyester,
         } => {
             let chosen: Vec<&str> = chosen.iter().map(|&s| sizes[s].as_str()).collect();
-            WriteOp::UpsertProduct(tshirt(PRODUCTS[*product], &chosen))
+            let mut input = tshirt(PRODUCTS[*product], &chosen);
+            if !active {
+                input.status = Status::Draft;
+            }
+            for variant in &mut input.variants {
+                if !priced {
+                    variant.price = None;
+                }
+            }
+            if let (true, Some(first)) = (polyester, input.variants.first_mut()) {
+                first.attributes.insert(
+                    "material".into(),
+                    AttributeValue::EnumSet(BTreeSet::from(["polyester".into()])),
+                );
+            }
+            WriteOp::UpsertProduct(input)
         }
         Op::DeleteProduct { product } => WriteOp::DeleteProduct {
             product: PRODUCTS[*product].into(),
@@ -230,6 +272,20 @@ proptest! {
         let catalog = Catalog::new(MemoryStorage::new());
         let t = catalog.create_tenant("acme").unwrap();
         schema(&catalog, t);
+        // Start from a stocked store, so that sequences reach states an
+        // empty one rarely does: a withdrawn variant still in stock, a sale
+        // that empties one.
+        for product in PRODUCTS {
+            let mut input = tshirt(product, &SIZES);
+            // One product in stock but never priced: not purchasable.
+            if product == "p3" {
+                input.variants.iter_mut().for_each(|variant| variant.price = None);
+            }
+            catalog.put_product(t, &input).unwrap();
+            for size in SIZES {
+                catalog.adjust_stock(t, &format!("{product}-{size}"), 2, false).unwrap();
+            }
+        }
         // Size names change under RenameSize; track the current ones.
         let mut sizes = SIZES.map(String::from);
         let mut applied: Vec<(Request, Ack)> = Vec::new();

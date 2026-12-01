@@ -384,6 +384,20 @@ fn describe_value(tenant: TenantId, key: &[u8], value: &[u8]) -> String {
                 format!("{:?}", stored::decode::<stored::IdRef>(value)?)
             }
             RecordType::IdCounter => format!("{:?}", stored::decode::<stored::Counter>(value)?),
+            RecordType::Postings => {
+                let container = postings::Container::decode(value)
+                    .map_err(|error| Error::Corruption(error.to_string()))?;
+                let first: Vec<u16> = container.iter().take(16).collect();
+                let more = if container.len() > first.len() {
+                    ", …"
+                } else {
+                    ""
+                };
+                format!("{} documents, low bits {first:?}{more}", container.len())
+            }
+            RecordType::Documents => {
+                format!("{:?}", stored::decode::<stored::DocumentChunk>(value)?)
+            }
             _ => format!("{} bytes", value.len()),
         })
     })();
