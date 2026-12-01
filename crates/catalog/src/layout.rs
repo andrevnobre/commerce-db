@@ -11,6 +11,7 @@ use std::ops::Bound;
 use storage::KeyRange;
 
 use crate::index::PostingKey;
+use crate::ranges::{Currency, Field};
 use crate::record::{Family, Part, RecordType};
 use crate::{Error, Result};
 
@@ -309,7 +310,49 @@ fn posting_list(tenant: TenantId, list: &PostingKey) -> Key {
         PostingKey::Value { attribute, value } => {
             key.u64(Family::Value.number()).u64(attribute).u64(value)
         }
+        PostingKey::Band { field, band } => field_key(key, field).i64(band),
     }
+}
+
+/// A range field's family and its currency or attribute.
+fn field_key(key: Key, field: Field) -> Key {
+    match field {
+        Field::Price { currency } => key.u64(Family::Price.number()).str(currency.as_str()),
+        Field::Integer { attribute } => key.u64(Family::Integer.number()).u64(attribute),
+    }
+}
+
+/// A value of a range field, which must be in the field's domain.
+fn field_value(key: Key, field: Field, value: i128) -> Key {
+    match field {
+        Field::Price { .. } => key.u64(u64::try_from(value).expect("a price is a u64")),
+        Field::Integer { .. } => key.i64(i64::try_from(value).expect("an integer is an i64")),
+    }
+}
+
+/// Reads the field after a family number that names one.
+fn read_field(family: Family, reader: &mut KeyReader<'_>, key: &[u8]) -> Result<Field> {
+    match family {
+        Family::Price => {
+            let code = reader.str()?;
+            let currency =
+                Currency::new(&code).ok_or_else(|| corrupt_key("invalid currency", key))?;
+            Ok(Field::Price { currency })
+        }
+        Family::Integer => Ok(Field::Integer {
+            attribute: reader.u64()?,
+        }),
+        Family::Active | Family::Purchasable | Family::Value => {
+            Err(corrupt_key("not a range family", key))
+        }
+    }
+}
+
+fn read_value(field: Field, reader: &mut KeyReader<'_>) -> Result<i128> {
+    Ok(match field {
+        Field::Price { .. } => reader.u64()?.into(),
+        Field::Integer { .. } => reader.i64()?.into(),
+    })
 }
 
 /// One block of a posting list.
@@ -328,10 +371,6 @@ pub(crate) fn posting_blocks(tenant: TenantId, list: &PostingKey) -> KeyRange {
 
 /// The list and block of a key from [`posting_blocks`] or the whole
 /// `Postings` record type.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey, u64)> {
     let mut reader = reader_after(tenant, RecordType::Postings, key)?;
     let list = match Family::try_from(reader.u64()?) {
@@ -341,11 +380,68 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
             attribute: reader.u64()?,
             value: reader.u64()?,
         },
+        Ok(family @ (Family::Price | Family::Integer)) => PostingKey::Band {
+            field: read_field(family, &mut reader, key)?,
+            band: reader.i64()?,
+        },
         Err(_) => return Err(corrupt_key("unknown posting family", key)),
     };
     let block = reader.u64()?;
     reader.finish()?;
     Ok((list, block))
+}
+
+/// The band lists of `field` from band `first` to `last`, inclusive, in
+/// band order and then block order.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the tests until the shapes use it")
+)]
+pub(crate) fn posting_bands(tenant: TenantId, field: Field, first: i64, last: i64) -> KeyRange {
+    let prefix = || field_key(key(tenant, RecordType::Postings), field);
+    let end = KeyRange::prefix(prefix().i64(last).finish()).end().clone();
+    KeyRange::new(Bound::Included(prefix().i64(first).finish().into()), end)
+}
+
+/// `(t, Ranges, field, value, document)`
+pub(crate) fn range_value(tenant: TenantId, field: Field, value: i128, document: u64) -> Vec<u8> {
+    field_value(
+        field_key(key(tenant, RecordType::Ranges), field),
+        field,
+        value,
+    )
+    .u64(document)
+    .finish()
+}
+
+/// The ordered keys of `field` with a value from `low` to `high`,
+/// inclusive, both in the field's domain.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the tests until the shapes use it")
+)]
+pub(crate) fn range_values(tenant: TenantId, field: Field, low: i128, high: i128) -> KeyRange {
+    let prefix = || field_key(key(tenant, RecordType::Ranges), field);
+    let end = KeyRange::prefix(field_value(prefix(), field, high).finish())
+        .end()
+        .clone();
+    KeyRange::new(
+        Bound::Included(field_value(prefix(), field, low).finish().into()),
+        end,
+    )
+}
+
+/// The field, value and document of a key from [`range_values`] or the
+/// whole `Ranges` record type.
+pub(crate) fn decode_range_value(tenant: TenantId, key: &[u8]) -> Result<(Field, i128, u64)> {
+    let mut reader = reader_after(tenant, RecordType::Ranges, key)?;
+    let family =
+        Family::try_from(reader.u64()?).map_err(|_| corrupt_key("unknown range family", key))?;
+    let field = read_field(family, &mut reader, key)?;
+    let value = read_value(field, &mut reader)?;
+    let document = reader.u64()?;
+    reader.finish()?;
+    Ok((field, value, document))
 }
 
 /// The chunk of the document → product map.

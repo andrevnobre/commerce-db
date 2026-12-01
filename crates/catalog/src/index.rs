@@ -15,12 +15,13 @@
 //! code here, and a change that leaves the entries alone — most stock
 //! changes, which only matter when they cross zero — writes nothing.
 //!
-//! Integer and text attributes are not indexed here: ranges and terms need
-//! structures of their own.
+//! Prices and integer attributes are indexed for range filters, as a band
+//! list and an ordered key per document (`src/ranges.rs`). Text attributes
+//! are not indexed here: terms need a structure of their own.
 //!
 //! The decisions are in `docs/design.md` §14, *The attribute index*.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use keys::TenantId;
 use postings::{Container, Postings};
@@ -28,6 +29,7 @@ use storage::{Bytes, Snapshot};
 
 use crate::catalog::{Tx, View};
 use crate::layout::{self, ProductKey, TenantKey};
+use crate::ranges::{self, Currency, Field};
 use crate::{Error, Result, stored};
 
 /// How many documents one `Documents` key maps to their products: a chunk
@@ -50,10 +52,27 @@ pub(crate) enum PostingKey {
         /// The value, as above.
         value: u64,
     },
+    /// Documents whose `field` is in a band of the 1-2-5 series, see
+    /// [`ranges::band`].
+    Band {
+        /// The price or integer attribute.
+        field: Field,
+        /// The band.
+        band: i64,
+    },
 }
 
-/// The posting lists each document of one product is in.
-pub(crate) type Entries = BTreeMap<u64, BTreeSet<PostingKey>>;
+/// One thing the index holds for a document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Entry {
+    /// The document is in a posting list.
+    List(PostingKey),
+    /// The document has `value` in a range field: an ordered key.
+    Value(Field, i128),
+}
+
+/// What the index holds for each document of one product.
+pub(crate) type Entries = BTreeMap<u64, BTreeSet<Entry>>;
 
 /// Brings the index in step with the pending writes of `tx`. Run once per
 /// write, after its operations and before its batch is built.
@@ -68,6 +87,7 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
 
     // What changes, grouped by the key it is stored under.
     let mut lists: BTreeMap<(PostingKey, u64), Vec<(u16, bool)>> = BTreeMap::new();
+    let mut values: Vec<(Vec<u8>, bool)> = Vec::new();
     let mut owners: BTreeMap<u64, Vec<(u32, Option<u64>)>> = BTreeMap::new();
     for product in products {
         let range = layout::product_family(tenant, product);
@@ -81,11 +101,19 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
                 after.get(&document).unwrap_or(&empty),
             );
             let (block, low) = postings::split(document);
-            for list in new.difference(old) {
-                lists.entry((*list, block)).or_default().push((low, true));
-            }
-            for list in old.difference(new) {
-                lists.entry((*list, block)).or_default().push((low, false));
+            let changes = new
+                .difference(old)
+                .map(|entry| (entry, true))
+                .chain(old.difference(new).map(|entry| (entry, false)));
+            for (entry, present) in changes {
+                match *entry {
+                    Entry::List(list) => {
+                        lists.entry((list, block)).or_default().push((low, present))
+                    }
+                    Entry::Value(field, value) => {
+                        values.push((layout::range_value(tenant, field, value, document), present))
+                    }
+                }
             }
             let (chunk, offset) = chunk_of(document);
             match (
@@ -121,6 +149,13 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
             tx.put_bytes(key, container.encode().into());
         }
     }
+    for (key, present) in values {
+        if present {
+            tx.put_empty(key)?;
+        } else {
+            tx.delete(key)?;
+        }
+    }
     for (chunk, edits) in owners {
         let key = layout::documents(tenant, chunk);
         let mut map = tx
@@ -151,7 +186,7 @@ pub(crate) fn entries(
 ) -> Result<Entries> {
     let mut header = None;
     let mut variants: BTreeMap<u64, stored::Variant> = BTreeMap::new();
-    let mut priced = HashSet::new();
+    let mut prices: HashMap<u64, stored::Price> = HashMap::new();
     let mut in_stock = HashSet::new();
     let mut withdrawn = HashSet::new();
     for (key, value) in family {
@@ -161,7 +196,7 @@ pub(crate) fn entries(
                 variants.insert(v, stored::decode(value)?);
             }
             ProductKey::Price(v) => {
-                priced.insert(v);
+                prices.insert(v, stored::decode(value)?);
             }
             ProductKey::Stock(v) => {
                 if stored::decode::<stored::Stock>(value)?.quantity > 0 {
@@ -190,28 +225,57 @@ pub(crate) fn entries(
             )));
         }
         let mut lists = BTreeSet::new();
-        if active {
-            lists.insert(PostingKey::Active);
-        }
-        if priced.contains(&v) && in_stock.contains(&v) && !withdrawn.contains(&v) {
-            lists.insert(PostingKey::Purchasable);
+        if let Some(price) = prices.get(&v) {
+            let currency = Currency::new(&price.currency).ok_or_else(|| {
+                Error::Corruption(format!(
+                    "variant {:?} is priced in {:?}, not an ISO 4217 code",
+                    variant.external_id, price.currency
+                ))
+            })?;
+            ranged(
+                &mut lists,
+                Field::Price { currency },
+                price.amount_minor.into(),
+            );
         }
         let mut attributes = header.attributes.clone();
         attributes.extend(variant.attributes);
         for (attribute, value) in attributes {
-            let mut add = |value| {
-                lists.insert(PostingKey::Value { attribute, value });
-            };
             match value.value {
-                Some(stored::Value::Enum(value)) => add(value),
-                Some(stored::Value::EnumSet(set)) => set.values.into_iter().for_each(add),
-                Some(stored::Value::Bool(value)) => add(u64::from(value)),
-                Some(stored::Value::Integer(_) | stored::Value::Text(_)) | None => {}
+                Some(stored::Value::Enum(value)) => {
+                    lists.insert(Entry::List(PostingKey::Value { attribute, value }));
+                }
+                Some(stored::Value::EnumSet(set)) => {
+                    for value in set.values {
+                        lists.insert(Entry::List(PostingKey::Value { attribute, value }));
+                    }
+                }
+                Some(stored::Value::Bool(value)) => {
+                    let value = u64::from(value);
+                    lists.insert(Entry::List(PostingKey::Value { attribute, value }));
+                }
+                Some(stored::Value::Integer(value)) => {
+                    ranged(&mut lists, Field::Integer { attribute }, value.into());
+                }
+                Some(stored::Value::Text(_)) | None => {}
             }
+        }
+        if active {
+            lists.insert(Entry::List(PostingKey::Active));
+        }
+        if prices.contains_key(&v) && in_stock.contains(&v) && !withdrawn.contains(&v) {
+            lists.insert(Entry::List(PostingKey::Purchasable));
         }
         entries.insert(variant.document, lists);
     }
     Ok(entries)
+}
+
+/// A document's entries for `value` in a range field: its ordered key and
+/// its band.
+fn ranged(entries: &mut BTreeSet<Entry>, field: Field, value: i128) {
+    entries.insert(Entry::Value(field, value));
+    entries.insert(Entry::List(ranges::band_list(field, value)));
 }
 
 /// The `Documents` chunk a document is mapped in, and its offset there.

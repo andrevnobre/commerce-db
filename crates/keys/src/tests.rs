@@ -27,6 +27,31 @@ fn integers_take_the_fewest_bytes() {
 }
 
 #[test]
+fn signed_integers_take_the_fewest_bytes() {
+    let cases: [(i64, &[u8]); 9] = [
+        (0, &[0x08]),
+        (1, &[0x09, 0x01]),
+        (255, &[0x09, 0xFF]),
+        (256, &[0x0A, 0x01, 0x00]),
+        (-1, &[0x07, 0xFE]),
+        (-255, &[0x07, 0x00]),
+        (-256, &[0x06, 0xFE, 0xFF]),
+        (
+            i64::MAX,
+            &[0x10, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+        ),
+        (
+            i64::MIN,
+            &[0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+        ),
+    ];
+    for (value, field) in cases {
+        let key = Key::system().i64(value).finish();
+        assert_eq!(&key[1..], field, "{value}");
+    }
+}
+
+#[test]
 fn zeros_in_bytes_are_escaped() {
     let cases: [(&[u8], &[u8]); 5] = [
         (b"", &[0x00, 0x01]),
@@ -62,6 +87,22 @@ fn malformed_keys_are_rejected() {
     ];
     for (key, error) in cases {
         assert_eq!(KeyReader::new(key).u64(), Err(error), "{key:02X?}");
+    }
+
+    let cases: [(&[u8], Error); 7] = [
+        (&[], Error::Truncated),
+        (&[0x0A, 0x01], Error::Truncated),
+        (&[0x11], Error::SignedLengthTooLong(0x11)),
+        (&[0x09, 0x00], Error::NonMinimalInteger),
+        (&[0x07, 0xFF], Error::NonMinimalInteger),
+        (&[0x10, 0x80, 0, 0, 0, 0, 0, 0, 0], Error::SignedOutOfRange),
+        (
+            &[0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE],
+            Error::SignedOutOfRange,
+        ),
+    ];
+    for (key, error) in cases {
+        assert_eq!(KeyReader::new(key).i64(), Err(error), "{key:02X?}");
     }
 
     let cases: [(&[u8], Error); 4] = [
@@ -101,12 +142,14 @@ fn a_tenant_prefix_does_not_reach_another_tenant() {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
     U64(u64),
+    I64(i64),
     Bytes(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     U64,
+    I64,
     Bytes,
 }
 
@@ -118,6 +161,7 @@ fn encode((space, fields): &Tuple) -> Vec<u8> {
         .iter()
         .fold(Key::new(*space), |key, field| match field {
             Field::U64(value) => key.u64(*value),
+            Field::I64(value) => key.i64(*value),
             Field::Bytes(value) => key.bytes(value),
         })
         .finish()
@@ -130,6 +174,7 @@ fn decode(key: &[u8], schema: &[Kind]) -> Result<Tuple> {
         .iter()
         .map(|kind| match kind {
             Kind::U64 => reader.u64().map(Field::U64),
+            Kind::I64 => reader.i64().map(Field::I64),
             Kind::Bytes => reader.bytes().map(Field::Bytes),
         })
         .collect::<Result<_>>()?;
@@ -150,6 +195,17 @@ fn integer() -> impl Strategy<Value = u64> {
     ]
 }
 
+/// Signed integers: the unsigned ones above, either sign, and the ends.
+fn signed() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        8 => (integer(), any::<bool>()).prop_map(|(magnitude, negative)| {
+            let value = magnitude as i64;
+            if negative { value.wrapping_neg() } else { value }
+        }),
+        1 => prop::sample::select(vec![i64::MIN, i64::MIN + 1, i64::MAX, i64::MAX - 1]),
+    ]
+}
+
 /// Byte strings, mostly short and over the bytes the escaping treats
 /// specially.
 fn bytes() -> impl Strategy<Value = Vec<u8>> {
@@ -167,12 +223,16 @@ fn space() -> impl Strategy<Value = Space> {
 fn field(kind: Kind) -> BoxedStrategy<Field> {
     match kind {
         Kind::U64 => integer().prop_map(Field::U64).boxed(),
+        Kind::I64 => signed().prop_map(Field::I64).boxed(),
         Kind::Bytes => bytes().prop_map(Field::Bytes).boxed(),
     }
 }
 
 fn schema() -> impl Strategy<Value = Vec<Kind>> {
-    prop::collection::vec(prop_oneof![Just(Kind::U64), Just(Kind::Bytes)], 0..5)
+    prop::collection::vec(
+        prop_oneof![Just(Kind::U64), Just(Kind::I64), Just(Kind::Bytes)],
+        0..5,
+    )
 }
 
 /// A key with `schema`, or with a prefix of it.

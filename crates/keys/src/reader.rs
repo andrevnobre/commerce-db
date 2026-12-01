@@ -1,6 +1,6 @@
 //! Reading keys back.
 
-use crate::key::{ESCAPE, ESCAPED_ZERO, TERMINATOR};
+use crate::key::{ESCAPE, ESCAPED_ZERO, SIGNED_ZERO, TERMINATOR};
 use crate::{Error, Result, Space};
 
 /// Reads a key's fields in the order they were written.
@@ -51,6 +51,33 @@ impl<'a> KeyReader<'a> {
         be[8 - digits.len()..].copy_from_slice(digits);
         self.rest = rest;
         Ok(u64::from_be_bytes(be))
+    }
+
+    /// Reads a signed integer.
+    pub fn i64(&mut self) -> Result<i64> {
+        let (&header, rest) = self.rest.split_first().ok_or(Error::Truncated)?;
+        if header > 2 * SIGNED_ZERO {
+            return Err(Error::SignedLengthTooLong(header));
+        }
+        let negative = header < SIGNED_ZERO;
+        let len = header.abs_diff(SIGNED_ZERO);
+        let (digits, rest) = rest.split_at_checked(len.into()).ok_or(Error::Truncated)?;
+        let mut be = [0; 8];
+        for (to, &digit) in be[8 - digits.len()..].iter_mut().zip(digits) {
+            *to = if negative { !digit } else { digit };
+        }
+        if be[8 - digits.len()..].first() == Some(&0) {
+            return Err(Error::NonMinimalInteger);
+        }
+        let magnitude = u64::from_be_bytes(be);
+        let value = if negative {
+            0i64.checked_sub_unsigned(magnitude)
+        } else {
+            i64::try_from(magnitude).ok()
+        }
+        .ok_or(Error::SignedOutOfRange)?;
+        self.rest = rest;
+        Ok(value)
     }
 
     /// Reads a string.

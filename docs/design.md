@@ -1108,9 +1108,13 @@ it:
    the value big-endian in the fewest bytes, so an id below a million takes
    4 bytes instead of 8. Edge and index keys hold two or three ids each, and
    there are tens of millions of them. A leading zero is rejected on decode,
-   so each value has one encoding. Signed integers wait for a first use; the
-   sign-flipped form will be a new field type, which, with no tags, changes
-   no existing key.
+   so each value has one encoding. Signed integers came with range filters
+   (#48) as a field type of their own, which, with no tags, changed no
+   existing key: the length byte is 8 for zero, 8 + n for a positive value
+   of n bytes and 8 − n for a negative one, whose magnitude bytes are
+   inverted, so −1 is `07 FE` and 5 is `09 05`. Flipping the sign bit and
+   writing the result as an unsigned varint would also order correctly,
+   but every small value, positive or negative, would take 9 bytes.
 4. **Descending fields are deferred.** Reverse scans already give
    descending order overall; per-field descending order is only needed for
    mixed orders, and no query asks for one yet. It will invert the bits of a
@@ -1959,9 +1963,9 @@ that a filter is an intersection of sets rather than a scan. Facet counts
 The index is derived from the product families a write touches: their
 entries before the write are compared with their entries after, and only
 the difference is written. No operation has index code, and a write that
-leaves the entries alone writes nothing to the index. Integer and text
-attributes are not in it: ranges (#48) and terms (#51) need structures of
-their own.
+leaves the entries alone writes nothing to the index. Prices and integer
+attributes are in it in a form of their own, for range filters (below);
+text attributes are not: terms (#51) need a structure of their own.
 
 A variant written before the index has no document number, and a write to
 its product is refused as corruption: data from v0.1.0 has to be loaded
@@ -1972,6 +1976,64 @@ Measured with the probe ([§17](#the-write-to-visible-probe)), in memory at
 500 writes a second, the median acknowledgement went from 24–26 µs to
 28–30 µs: the cost of reading a product's family before and after each
 write.
+
+### Range filters
+
+"Price between R$ 20.00 and R$ 50.00", and the same over integer
+attributes such as a weight (#48). One posting list per value, as for
+enums, would make a range the union of hundreds of lists. Four decisions:
+
+1. **Bands and ordered keys, both.** Each document's value is a key of
+   its own, `(t, Ranges, field, value, document)`, so the documents
+   between two values are one range scan; and the values are cut into
+   bands, each a posting list, `(t, Postings, field, band, block)`. A
+   query reads the bands wholly inside its bounds as sets and scans the
+   ordered keys only in the band at each end, so it is exact and never
+   scans more than two bands, however wide it is. A write moves a
+   document's value key whenever the value changes, and its band only
+   when the value crosses a band's edge, as stock only touches
+   `Purchasable` when it crosses zero. Bands alone are exact only at
+   their edges. Ordered keys alone make "under R$ 1,000" a scan of almost
+   the whole catalog, and leave nothing to count price facets (#49) from
+   but a scan. A bit-sliced index — one list per bit of the value — is
+   exact at a fixed cost, but a price change rewrites a block per bit that
+   flips, on the write this project makes most, and every query reads all
+   the slices.
+2. **Bands at the 1-2-5 series, fixed.** Boundaries at 1, 2, 5, 10, 20,
+   50, … of the stored integer, mirrored for negatives, with zero a band
+   of its own. Scales are powers of ten, so the series is the same in a
+   price's cents or a weight's grams: 5000 is R$ 50.00 and 200 at scale 2
+   is 2 kg. Three bands a decade keep wide queries to a few unions, and a
+   fixed series means nothing to configure and nothing to rebuild when a
+   store changes its mind. The bands a storefront shows are a query
+   parameter of the facets (#49), not the index's: any boundary is whole
+   bands plus a scan at the ends. A finer series, such as the ten-step
+   R10, would make edge scans about three times smaller at the cost of
+   more unions and more band crossings; it is a local change, if #49
+   measures edge scans as the cost.
+3. **A price is a variant's, in its currency.** The currency is in the
+   key and a query names one, so R$ 50 is never compared with US$ 50;
+   unpriced variants are in no range. A price is matched on the variant,
+   like every other filter of the index, so "size G under R$ 50" does not
+   match a T-shirt whose P is R$ 40 and whose G is R$ 60, which a
+   product's lowest price would.
+4. **Bounds are inclusive, optional, and in the stored unit.** `min ≤ v ≤
+   max`, either bound left open: "up to R$ 50" includes R$ 50.00, and with
+   integers, "below R$ 50" is `max = 4999`. Bounds are in the unit the
+   value is written in — minor units for prices, the scaled integer for
+   attributes, whose scale never changes — so they are exact and need no
+   rounding rule; decimals are for the SDKs, which know the schema.
+   `min` above `max` gives an empty result, not an error: a slider passes
+   through it.
+
+The query is checked against a brute force over the products as written,
+with bounds on, beside and between the values and the band edges.
+Planting nine bugs — edges read whole, an exclusive upper bound, a
+boundary off by one, stale value keys — every one was caught, and one
+only by the brute force.
+
+Measured with the probe, alternating builds, the median acknowledgement
+went from 28 µs to 29–30 µs.
 
 ## 15. Behaviour under load
 

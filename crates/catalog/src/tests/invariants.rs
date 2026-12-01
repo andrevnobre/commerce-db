@@ -20,6 +20,7 @@ use storage::{Direction, KeyRange, Snapshot, Storage};
 use crate::index::{DOCUMENTS_PER_CHUNK, PostingKey};
 use crate::layout::{self, ProductKey};
 use crate::model::{MAX_CATEGORY_DEPTH, MAX_RELATED};
+use crate::ranges::{Currency, Field};
 use crate::record::{Part, RecordType};
 use crate::{Catalog, stored};
 
@@ -245,7 +246,7 @@ fn derive_index(
     struct Family {
         header: Option<stored::ProductHeader>,
         variants: BTreeMap<u64, stored::Variant>,
-        price: BTreeSet<u64>,
+        price: BTreeMap<u64, stored::Price>,
         stock: BTreeMap<u64, i64>,
         unavailable: BTreeSet<u64>,
     }
@@ -264,7 +265,7 @@ fn derive_index(
                 family.variants.insert(v, stored::decode(value).unwrap());
             }
             ProductKey::Price(v) => {
-                family.price.insert(v);
+                family.price.insert(v, stored::decode(value).unwrap());
             }
             ProductKey::Stock(v) => {
                 let stock: stored::Stock = stored::decode(value).unwrap();
@@ -278,6 +279,7 @@ fn derive_index(
     }
 
     let mut lists: BTreeMap<PostingKey, postings::Postings> = BTreeMap::new();
+    let mut ranged: Vec<(Field, i128, u64)> = Vec::new();
     let mut owners: BTreeMap<u64, stored::DocumentChunk> = BTreeMap::new();
     let mut documents = BTreeSet::new();
     for (p, family) in families {
@@ -301,7 +303,13 @@ fn derive_index(
             if header.status == stored::Status::Active as i32 {
                 add(PostingKey::Active);
             }
-            if family.price.contains(&v)
+            // The numbers range filters read: its price and integers.
+            let mut numbers: Vec<(Field, i128)> = Vec::new();
+            if let Some(price) = family.price.get(&v) {
+                let currency = Currency::new(&price.currency).expect("an ISO 4217 code");
+                numbers.push((Field::Price { currency }, price.amount_minor.into()));
+            }
+            if family.price.contains_key(&v)
                 && family.stock.get(&v).is_some_and(|&stock| stock > 0)
                 && !family.unavailable.contains(&v)
             {
@@ -318,11 +326,22 @@ fn derive_index(
                     Some(stored::Value::Enum(value)) => vec![*value],
                     Some(stored::Value::EnumSet(set)) => set.values.clone(),
                     Some(stored::Value::Bool(value)) => vec![u64::from(*value)],
+                    Some(stored::Value::Integer(value)) => {
+                        numbers.push((Field::Integer { attribute }, (*value).into()));
+                        vec![]
+                    }
                     _ => vec![],
                 };
                 for value in values {
                     add(PostingKey::Value { attribute, value });
                 }
+            }
+            for (field, value) in numbers {
+                add(PostingKey::Band {
+                    field,
+                    band: band(value),
+                });
+                ranged.push((field, value, d));
             }
         }
     }
@@ -336,7 +355,28 @@ fn derive_index(
     for (chunk, owners) in owners {
         derived.push((layout::documents(t, chunk), owners.encode_to_vec()));
     }
+    for (field, value, document) in ranged {
+        derived.push((layout::range_value(t, field, value, document), Vec::new()));
+    }
     derived
+}
+
+/// The 1-2-5 band of a value, counted the slow way: how many of 1, 2, 5,
+/// 10, 20, … are at or below its magnitude, negated for a negative value.
+pub(super) fn band(value: i128) -> i64 {
+    let magnitude = value.unsigned_abs();
+    let mut count = 0;
+    let mut decade: u128 = 1;
+    'series: loop {
+        for step in [1, 2, 5] {
+            if step * decade > magnitude {
+                break 'series;
+            }
+            count += 1;
+        }
+        decade *= 10;
+    }
+    if value < 0 { -count } else { count }
 }
 
 fn bump(max: &mut BTreeMap<RecordType, u64>, record: RecordType, id: u64) {

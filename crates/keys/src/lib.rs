@@ -18,6 +18,7 @@
 //! | Field | Encoding | Examples |
 //! |---|---|---|
 //! | `u64` | a length byte (0–8), then the value big-endian in that many bytes, the fewest that hold it | `0 → 00`, `42 → 01 2A`, `300 → 02 01 2C` |
+//! | `i64` | a length byte, 8 − n for a negative value of n bytes, 8 for zero, 8 + n for a positive one; then the magnitude big-endian in the fewest bytes, inverted if negative | `0 → 08`, `5 → 09 05`, `−1 → 07 FE`, `−256 → 06 FE FF` |
 //! | bytes, `str` | the bytes with each `00` written as `00 FF`, then `00 01` | `"a" → 61 00 01`, `"a\0" → 61 00 FF 00 01` |
 //! | [`Space`] | the tenant id as a `u64`; the system space is id 0 | system `→ 00`, tenant 7 `→ 01 07` |
 //!
@@ -60,6 +61,14 @@ pub enum Error {
     /// encoding, so that equal values make equal keys.
     #[error("integer is not in its shortest encoding")]
     NonMinimalInteger,
+
+    /// An `i64` field starts with a length byte above 16.
+    #[error("signed integer length byte {0} is above 16")]
+    SignedLengthTooLong(u8),
+
+    /// An `i64` field holds a magnitude outside `i64`.
+    #[error("signed integer is out of range")]
+    SignedOutOfRange,
 
     /// A bytes field holds `00` followed by something other than `FF` or
     /// `01`.
