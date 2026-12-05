@@ -20,6 +20,12 @@ SDKs without notice: nothing here is for production yet.
   keeps files in memory and, on a crash, loses or tears whatever was not
   synced. Generated histories now crash `LogStorage` through it, in the
   middle of writes and log rewrites too (#64).
+- Sorted table files (`storage::table`): prefix-compressed 4 KiB blocks,
+  a Bloom filter over the keys, an index held in memory, a checksummed
+  footer; versions with sequence numbers and deletions, read by key at a
+  snapshot or by a cursor in either direction (#65).
+- CRC-32C is computed eight bytes at a time: 3 µs per 4 KiB instead of
+  11.5 µs.
 
 ## v0.2.0 — 2026-12-05
 

@@ -99,7 +99,7 @@ cargo run --release -p bench -- --products 10000 [--json]
 
 | Path | What |
 |---|---|
-| [`crates/storage`](crates/storage) | the storage layer: write-ahead log, crash recovery, log rewriting, a simulated file system for crash tests |
+| [`crates/storage`](crates/storage) | the storage layer: write-ahead log, crash recovery, log rewriting, sorted table files, a simulated file system for crash tests |
 | [`crates/keys`](crates/keys) | order-preserving key encoding, tenant-prefixed |
 | [`crates/postings`](crates/postings) | sets of ids as compressed bitmaps: the posting lists of the indexes |
 | [`crates/text`](crates/text) | text analysis for search: product and query text into the same terms, Portuguese and English |
