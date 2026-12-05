@@ -18,6 +18,9 @@ export default async function TenantLayout({
             commerce-db
           </a>
           <span className="muted">{tenant}</span>
+          <form className="search" action={`/s/${encodeURIComponent(tenant)}/search`}>
+            <input type="search" name="q" placeholder="Search products" aria-label="Search products" />
+          </form>
           <Nav tenant={tenant} />
         </div>
       </header>

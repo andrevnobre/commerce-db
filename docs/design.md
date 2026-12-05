@@ -1927,6 +1927,15 @@ Node, through the TypeScript SDK. Four decisions:
    `GetRecord` returns. Each form is one request; the page reports its
    results and version, or the error's code and message.
 
+M2 added a search box on every store page and facet filters on the
+category page (#54). Filters are query-string parameters, so a filtered
+page is a link; ticking one makes the category's products a search of it
+and its subcategories in the merchant's order, with the facet counts
+over the result, and an untouched category keeps its listing with the
+counts beside it. Price bands are cut at R$ 50, 100 and 200, values of
+the index's own series, so they cost no edge scan. Answers computed per
+read say so where kept ones link to what they are made of.
+
 ### The attribute index
 
 The first structure of M2 (#47): for each enum and bool attribute value,
@@ -2483,8 +2492,8 @@ the tests run and a binary that prints a report. Seven decisions:
    product, one listing page per category, every product shown in one
    related block. Writes and background reads pick products with Zipf's
    law (skew 1 by default: a few products take most of the traffic) from a
-   seeded generator, so a run can be repeated. Facets, search and the cart
-   join as surfaces when they exist.
+   seeded generator, so a run can be repeated. Facets and search joined in
+   M2; the cart joins when it exists.
 7. **Text for people, JSON for comparing runs.** Both carry the
    configuration with the numbers; the binary exits with an error on any
    stale read.
@@ -2496,6 +2505,29 @@ write — and one writer per tenant sustains a few hundred writes a second;
 above that, open-loop latencies climb without bound, which a closed-loop
 measurement would have hidden. Group commit, so that concurrent writes
 share a sync, is what that number asks for.
+
+M2 added facet counts and search as surfaces (#54). A count or a search
+result does not show a price, so each is read in a way that does,
+leaning on prices only going up:
+
+- **Search** looks for the product by its own term, filtered to prices at
+  least that of its newest acknowledged write: a fresh price index cannot
+  leave it out, and its card shows which write it reflects. One read
+  checks the index and the card.
+- **Facet counts** are narrowed to the product alone, by an integer
+  attribute holding its number, and cut into price bands at the writes in
+  question — its newest acknowledged write, always, and the newest of
+  those no probe has seen. The band that counts it says which write the
+  index holds; no band at all means the index lost its price, as stale as
+  an older one.
+
+Planting a price index that stops rewriting its ordered keys, or its
+bands, turns into stale reads on both surfaces, where a lost band was
+first an error. With the five surfaces, a run of 5,000 writes at 500 a
+second and four readers makes over two million reads and finds none
+stale; the median acknowledgement is 41 µs against 30 µs with three
+surfaces, the cost of readers that now compute facets and search on the
+same cores — without them it is 35 µs.
 
 ## Open questions
 

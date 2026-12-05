@@ -25,7 +25,7 @@ fn small() -> Config {
 /// after an acknowledgement was stale.
 fn assert_clean(report: &Report) {
     assert_eq!(report.violations, 0, "{report}");
-    assert_eq!(report.unseen, [0; 3], "{report}");
+    assert_eq!(report.unseen, [0; 5], "{report}");
     assert_eq!(report.ack.count(), report.config.writes as u64);
     for visible in &report.visible {
         assert_eq!(visible.count(), report.config.writes as u64, "{report}");

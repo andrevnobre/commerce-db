@@ -2,9 +2,11 @@
 
 A Next.js app on commerce-db, in three areas:
 
-- **Store** — what a shopper sees: categories, listings, product pages and
-  related blocks, each read through a built-in shape, with the version it
-  is correct at and a link to what it is made of.
+- **Store** — what a shopper sees: categories, listings, product pages,
+  related blocks, a search box and facet filters, each read through a
+  built-in shape, with the version it is correct at and a link to what it
+  is made of (or a note that it was computed for this read from the
+  index, for facets and search).
 - **Manage** — forms over typed writes: products and variants, prices,
   stock, availability, categories, links, attributes. Each form is one
   atomic, idempotent request; the page shows its Ack or its error.

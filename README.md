@@ -98,7 +98,7 @@ cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute and term indexes, inspection |
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract |
-| [`crates/probe`](crates/probe) | the write-to-visible probe |
+| [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
 | [`apps/demo-store`](apps/demo-store) | the demo store (Next.js) |
 
