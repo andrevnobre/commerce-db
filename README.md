@@ -94,6 +94,7 @@ cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 | [`crates/storage`](crates/storage) | the storage layer: write-ahead log, crash recovery, log rewriting |
 | [`crates/keys`](crates/keys) | order-preserving key encoding, tenant-prefixed |
 | [`crates/postings`](crates/postings) | sets of ids as compressed bitmaps: the posting lists of the indexes |
+| [`crates/text`](crates/text) | text analysis for search: product and query text into the same terms, Portuguese and English |
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute index, inspection |
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract |
