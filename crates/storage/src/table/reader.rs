@@ -1,0 +1,289 @@
+//! Reading a table.
+
+use std::cmp::Ordering;
+use std::io;
+use std::sync::Arc;
+
+use bytes::Bytes;
+
+use super::block::Block;
+use super::bloom::{self, Bloom};
+use super::format::{BLOCK_TRAILER_LEN, FOOTER_LEN, Footer, Handle, check_block};
+use super::{Entry, compare};
+use crate::vfs::File;
+use crate::{Error, Result, SeqNo};
+
+/// An open table: its index and filter in memory, its blocks on disk.
+#[derive(Debug)]
+pub struct Table {
+    file: Arc<dyn File>,
+    /// Per data block, in order: its last version and where it is.
+    index: Vec<IndexEntry>,
+    filter: Bloom,
+    entries: u64,
+}
+
+#[derive(Debug, Clone)]
+struct IndexEntry {
+    key: Bytes,
+    seq: SeqNo,
+    handle: Handle,
+}
+
+fn corrupt(problem: &str) -> Error {
+    Error::Corruption(format!("table: {problem}"))
+}
+
+impl Table {
+    /// Opens the table in `file`: reads the footer, the index and the
+    /// filter, and checks them.
+    pub fn open(file: Arc<dyn File>) -> Result<Table> {
+        let len = file.len()?;
+        let footer_at = len
+            .checked_sub(FOOTER_LEN as u64)
+            .ok_or_else(|| corrupt(&format!("{len} bytes is too short for a footer")))?;
+        let mut bytes = vec![0; FOOTER_LEN];
+        file.read_exact_at(&mut bytes, footer_at)?;
+        let footer = Footer::decode(&bytes).map_err(|problem| corrupt(&problem))?;
+
+        // The blocks lie in order: data, then filter, then index, then the
+        // footer, with nothing between.
+        let end_of = |handle: Handle| handle.offset + handle.len + BLOCK_TRAILER_LEN as u64;
+        if end_of(footer.filter) != footer.index.offset || end_of(footer.index) != footer_at {
+            return Err(corrupt("footer points outside the file's layout"));
+        }
+
+        let mut table = Table {
+            file,
+            index: Vec::new(),
+            filter: Bloom::decode(&[0, 1]).expect("a valid empty filter"),
+            entries: footer.entries,
+        };
+        let filter = table.read_block(footer.filter, "filter")?;
+        table.filter = Bloom::decode(&filter).ok_or_else(|| corrupt("malformed filter"))?;
+        let index = table.read_block(footer.index, "index")?;
+        let index = Block::new(index)
+            .and_then(|block| block.entries())
+            .ok_or_else(|| corrupt("malformed index"))?;
+        let mut next = 0;
+        for entry in index {
+            let handle = Handle::decode(&entry.value)
+                .filter(|handle| handle.offset == next)
+                .ok_or_else(|| corrupt("index entry points to no block"))?;
+            next = end_of(handle);
+            table.index.push(IndexEntry {
+                key: entry.key,
+                seq: entry.seq,
+                handle,
+            });
+        }
+        if next != footer.filter.offset {
+            return Err(corrupt("index does not cover the data blocks"));
+        }
+        Ok(table)
+    }
+
+    /// Versions in the table, deletions included, as the footer records.
+    pub fn entries(&self) -> u64 {
+        self.entries
+    }
+
+    /// Data blocks in the table.
+    pub fn blocks(&self) -> usize {
+        self.index.len()
+    }
+
+    /// Bytes the open table holds in memory: its index and filter.
+    pub fn memory(&self) -> usize {
+        self.filter.len()
+            + self
+                .index
+                .iter()
+                .map(|entry| entry.key.len() + std::mem::size_of::<IndexEntry>())
+                .sum::<usize>()
+    }
+
+    /// Whether the table may hold a version of `key`. `false` is certain.
+    pub fn may_contain(&self, key: &[u8]) -> bool {
+        self.filter.may_contain(bloom::hash(key))
+    }
+
+    /// The newest version of `key` at or before `seq` — which may be a
+    /// deletion — or `None` if the table holds none.
+    pub fn get(&self, key: &[u8], seq: SeqNo) -> Result<Option<Entry>> {
+        if !self.may_contain(key) {
+            return Ok(None);
+        }
+        let Some(block) = self.block_for(key, seq) else {
+            return Ok(None);
+        };
+        let found = self
+            .read_data(block)?
+            .seek(key, seq)
+            .map_err(|()| corrupt("malformed data block"))?;
+        Ok(found.filter(|entry| entry.key == key))
+    }
+
+    /// A cursor over the table, not yet positioned.
+    pub fn cursor(&self) -> Cursor<'_> {
+        Cursor {
+            table: self,
+            block: 0,
+            entries: Vec::new(),
+            pos: None,
+        }
+    }
+
+    /// The first block whose last version is at or after (`key`, `seq`).
+    fn block_for(&self, key: &[u8], seq: SeqNo) -> Option<usize> {
+        let at = self
+            .index
+            .partition_point(|entry| compare(&entry.key, entry.seq, key, seq) == Ordering::Less);
+        (at < self.index.len()).then_some(at)
+    }
+
+    fn read_block(&self, handle: Handle, what: &str) -> Result<Bytes> {
+        let len = usize::try_from(handle.len)
+            .ok()
+            .and_then(|len| len.checked_add(BLOCK_TRAILER_LEN))
+            .ok_or_else(|| corrupt("block length overflows"))?;
+        let mut raw = vec![0; len];
+        self.file
+            .read_exact_at(&mut raw, handle.offset)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::UnexpectedEof => corrupt(&format!("{what} block past the end")),
+                _ => Error::Io(error),
+            })?;
+        check_block(Bytes::from(raw), what, handle)
+    }
+
+    fn read_data(&self, block: usize) -> Result<Block> {
+        let bytes = self.read_block(self.index[block].handle, "data")?;
+        Block::new(bytes).ok_or_else(|| corrupt("malformed data block"))
+    }
+
+    /// Every version in data block `block`, checked against the index: not
+    /// empty, ending at the index's version, and after the previous block.
+    fn load(&self, block: usize) -> Result<Vec<Entry>> {
+        let entries = self
+            .read_data(block)?
+            .entries()
+            .ok_or_else(|| corrupt("malformed data block"))?;
+        let indexed = &self.index[block];
+        let ends_right = entries
+            .last()
+            .is_some_and(|last| last.key == indexed.key && last.seq == indexed.seq);
+        let starts_right = match block.checked_sub(1).map(|i| &self.index[i]) {
+            None => true,
+            Some(previous) => {
+                entries[0].cmp_version(&previous.key, previous.seq) == Ordering::Greater
+            }
+        };
+        if !ends_right || !starts_right {
+            return Err(corrupt("data block disagrees with the index"));
+        }
+        Ok(entries)
+    }
+}
+
+/// A position in a table, moving either way, one block in memory at a time.
+///
+/// Positioning methods leave the cursor on a version, or past either end
+/// (`entry` is then `None`). An error leaves it past the end.
+#[derive(Debug)]
+pub struct Cursor<'a> {
+    table: &'a Table,
+    block: usize,
+    entries: Vec<Entry>,
+    pos: Option<usize>,
+}
+
+impl Cursor<'_> {
+    /// The version the cursor is on.
+    pub fn entry(&self) -> Option<&Entry> {
+        self.pos.map(|pos| &self.entries[pos])
+    }
+
+    fn load(&mut self, block: usize, at_end: bool) -> Result<()> {
+        self.pos = None;
+        self.entries = self.table.load(block)?;
+        self.block = block;
+        self.pos = Some(if at_end { self.entries.len() - 1 } else { 0 });
+        Ok(())
+    }
+
+    /// To the first version.
+    pub fn seek_to_first(&mut self) -> Result<()> {
+        self.pos = None;
+        if self.table.index.is_empty() {
+            return Ok(());
+        }
+        self.load(0, false)
+    }
+
+    /// To the last version.
+    pub fn seek_to_last(&mut self) -> Result<()> {
+        self.pos = None;
+        match self.table.index.len().checked_sub(1) {
+            Some(last) => self.load(last, true),
+            None => Ok(()),
+        }
+    }
+
+    /// To the first version at or after (`key`, `seq`) in table order.
+    pub fn seek(&mut self, key: &[u8], seq: SeqNo) -> Result<()> {
+        self.pos = None;
+        let Some(block) = self.table.block_for(key, seq) else {
+            return Ok(());
+        };
+        self.load(block, false)?;
+        let at = self
+            .entries
+            .partition_point(|entry| entry.cmp_version(key, seq) == Ordering::Less);
+        // The index says this block ends at or after the target.
+        self.pos = Some(at.min(self.entries.len() - 1));
+        Ok(())
+    }
+
+    /// To the last version at or before (`key`, `seq`) in table order.
+    pub fn seek_for_prev(&mut self, key: &[u8], seq: SeqNo) -> Result<()> {
+        self.seek(key, seq)?;
+        match self.entry() {
+            Some(entry) if entry.cmp_version(key, seq) == Ordering::Equal => Ok(()),
+            Some(_) => self.move_prev(),
+            None => self.seek_to_last(),
+        }
+    }
+
+    /// To the next version, or past the end.
+    pub fn move_next(&mut self) -> Result<()> {
+        let Some(pos) = self.pos else {
+            return Ok(());
+        };
+        if pos + 1 < self.entries.len() {
+            self.pos = Some(pos + 1);
+            return Ok(());
+        }
+        self.pos = None;
+        if self.block + 1 < self.table.index.len() {
+            self.load(self.block + 1, false)?;
+        }
+        Ok(())
+    }
+
+    /// To the previous version, or past the start.
+    pub fn move_prev(&mut self) -> Result<()> {
+        let Some(pos) = self.pos else {
+            return Ok(());
+        };
+        if pos > 0 {
+            self.pos = Some(pos - 1);
+            return Ok(());
+        }
+        self.pos = None;
+        if self.block > 0 {
+            self.load(self.block - 1, true)?;
+        }
+        Ok(())
+    }
+}

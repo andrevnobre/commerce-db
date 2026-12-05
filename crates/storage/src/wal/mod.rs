@@ -27,7 +27,7 @@
 //! reasoning behind each choice is in `docs/design.md` §13.
 
 mod compaction;
-mod crc32c;
+pub(crate) mod crc32c;
 mod record;
 mod recovery;
 mod segment;

@@ -37,6 +37,7 @@ mod log_storage;
 mod memory;
 mod range;
 mod seq;
+pub mod table;
 pub mod vfs;
 pub mod wal;
 

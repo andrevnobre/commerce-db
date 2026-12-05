@@ -1247,6 +1247,64 @@ decisions:
    to a new segment, leaving a torn record in the middle of the log, which
    recovery rightly refuses.
 
+### The table file
+
+The LSM flushes its memtable to sorted, immutable files and compaction
+merges them; #65 writes and reads one such file on its own, before any
+storage uses it (`storage::table`). The layout is the one LevelDB made
+common: data blocks, a Bloom filter, an index of the blocks, and a fixed
+footer at the end pointing back to both. A table holds versions — key,
+sequence number, put or deletion, value — sorted by key, then newest
+first, so a snapshot reads a table the way it reads the in-memory index
+today, and a deletion stays in the file to hide older versions in older
+files. Five decisions:
+
+1. **4 KiB blocks, a restart point every 16 keys.** Keys are
+   prefix-compressed against the previous one, with a full key every 16
+   entries so a block can be binary-searched. Measured on the benchmark
+   catalog's 223,000 live keys (`cargo run --release -p bench --example
+   table`): the file is 8.6 MiB for 7.9 MiB of keys and values at any
+   block size, prefix compression paying for the 8 bytes of sequence
+   number and kind each version carries; a `get` takes 1.9 µs with 1 KiB
+   blocks, 3.4 µs with 4 KiB and 9.2 µs with 16 KiB, while the index held
+   in memory shrinks from 747 KiB to 401 KiB to 307 KiB. 4 KiB is the
+   middle, and the page size.
+2. **Our own Bloom filter, one per file, 10 bits per key.** Seven probes
+   from one 64-bit hash by double hashing, about 1% false positives
+   (tested). The filter hashes the user key alone, since a `get` does not
+   know which version it will find. A read of a missing key took 42 ns,
+   touching no block. One filter per file is simplest; per-block or
+   partitioned filters are for files far larger than a memtable. The hash
+   and the probes are part of the format — a table written before a change
+   to either would answer "surely not" for keys it holds — so a test pins
+   them to fixed values.
+3. **The index is held in memory while the table is open.** One entry per
+   data block, decoded when the table opens: 401 KiB for those 223,000
+   keys, against 86 MiB for `LogStorage`'s index of the same keys. Reading
+   it on demand would need a cache of index blocks, which is what the
+   block cache (#66) will be; until a table's index is too large to hold,
+   it is not worth it.
+4. **Varints inside blocks; sequence and kind in one fixed word.** The
+   write-ahead log is fixed-width on purpose. A block entry has three
+   small lengths, and fixed width would spend 12 bytes on them where
+   LEB128 varints spend about 3 — often more than the key costs after
+   prefix compression. Sequence number and kind share 8 bytes, LevelDB's
+   packing: 56 bits of sequence, 8 of kind.
+5. **A CRC-32C on every block and on the footer; no compression yet, room
+   for it.** Each block ends with a compression byte (0, none) and a
+   checksum over the block and that byte, so compression can come later
+   without a new format version. Posting blocks, the largest values, are
+   already compressed bitmaps, and prefix compression handles keys. A
+   flipped bit at any position of a table, and a table cut at any length,
+   are refused (tested exhaustively on a small one); a block that passes
+   its checksum is still checked against the index as it is read. The
+   measurements showed the checksum itself was most of a read: computed a
+   byte at a time it took 11 µs per 4 KiB block. The log never noticed,
+   behind a sync per write, and the write-ahead log decision 3 left room
+   for exactly this. It is now computed eight bytes at a time
+   (slicing-by-8), still in safe Rust: 3 µs per 4 KiB instead of 11.5,
+   which brought a `get` from 10 µs to 3.4 µs. Hardware instructions would need `unsafe`.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
