@@ -7,14 +7,14 @@ use super::*;
 use crate::LogStorage;
 
 /// Memtables of a few hundred bytes, so a handful of writes flushes.
-fn tiny(background_flush: bool) -> LsmOptions {
+fn tiny(background: bool) -> LsmOptions {
     LsmOptions {
         memtable_size: 256,
         table: TableOptions {
             block_size: 128,
             ..TableOptions::default()
         },
-        background_flush,
+        background,
         ..LsmOptions::default()
     }
 }
@@ -72,7 +72,10 @@ fn reads_back_writes_through_flushes_and_reopening() {
         }
         storage.put("gone", "x").unwrap();
         storage.delete("gone").unwrap();
-        assert!(storage.stats().unwrap().tables > 3, "small memtables flush");
+        assert!(
+            storage.stats().unwrap().written.flushed > 0,
+            "small memtables flush"
+        );
         assert_eq!(storage.get(b"k").unwrap(), Some(Bytes::from("v49")));
         assert_eq!(storage.get(b"gone").unwrap(), None);
     }
@@ -135,8 +138,9 @@ fn a_flush_keeps_one_version_per_key() {
     }
     storage.flush().unwrap();
     let stats = storage.stats().unwrap();
-    assert_eq!(stats.tables, 1);
-    let table = &storage.shared.read_state().unwrap().version.tables[0];
+    assert_eq!(stats.tables.iter().sum::<usize>(), 1);
+    let version = storage.shared.read_state().unwrap().version.clone();
+    let table = version.tables().next().unwrap();
     assert_eq!(table.meta.entries, 1);
     assert_eq!(storage.get(b"price").unwrap(), Some(Bytes::from("99")));
 }
@@ -368,7 +372,7 @@ fn only_one_storage_opens_a_directory() {
 }
 
 #[test]
-fn readers_and_writers_run_concurrently_with_background_flushes() {
+fn readers_and_writers_run_concurrently_with_backgroundes() {
     let dir = TempDir::new().unwrap();
     let storage = open_with(&dir, tiny(true));
     thread::scope(|scope| {
@@ -412,7 +416,11 @@ fn readers_and_writers_run_concurrently_with_background_flushes() {
     storage.flush().unwrap();
     let stats = storage.stats().unwrap();
     assert_eq!(stats.memtables, 1);
-    assert!(stats.tables > 10);
+    assert!(stats.tables.iter().sum::<usize>() > 0);
+    assert!(
+        stats.written.compacted > 0,
+        "compactions ran in the background"
+    );
     drop(storage);
     assert_eq!(all(&open(&dir)).len(), 800);
 }
@@ -425,10 +433,67 @@ fn hot_reads_come_from_the_block_cache() {
         storage.put(format!("k{i:02}"), "v".repeat(30)).unwrap();
     }
     storage.flush().unwrap();
+    // Compactions read around the cache: so far, nothing went through it.
+    let before = storage.stats().unwrap().cache;
+    assert_eq!((before.hits, before.misses, before.blocks), (0, 0, 0));
     for _ in 0..10 {
         storage.get(b"k05").unwrap().unwrap();
     }
     let cache = storage.stats().unwrap().cache;
     assert_eq!(cache.misses, 1);
     assert_eq!(cache.hits, 9);
+}
+
+#[test]
+fn a_table_that_overlaps_nothing_below_moves_down_unwritten() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(
+        &dir,
+        LsmOptions {
+            l0_trigger: 1,
+            l1_size: 1 << 20,
+            ..tiny(false)
+        },
+    );
+    storage.put("a", "1").unwrap();
+    storage.flush().unwrap();
+    let stats = storage.stats().unwrap();
+    assert_eq!(stats.tables[..2], [0, 1], "moved to level 1");
+    assert_eq!(stats.written.compacted, 0, "without being rewritten");
+    // The next one overlaps it, so it is merged.
+    storage.put("a", "2").unwrap();
+    storage.flush().unwrap();
+    let stats = storage.stats().unwrap();
+    assert_eq!(stats.tables[..2], [0, 1]);
+    assert!(stats.written.compacted > 0);
+    drop(storage);
+    let storage = open(&dir);
+    assert_eq!(storage.get(b"a").unwrap(), Some(Bytes::from("2")));
+}
+
+#[test]
+fn compaction_keeps_reads_to_a_few_tables() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for round in 0..40 {
+        for k in 0..20 {
+            storage
+                .put(format!("key/{k:02}"), format!("{round}-{}", "x".repeat(20)))
+                .unwrap();
+        }
+        storage.delete(format!("key/{:02}", round % 20)).unwrap();
+    }
+    storage.compact().unwrap();
+    let stats = storage.stats().unwrap();
+    assert!(
+        stats.tables[0] < 4,
+        "level 0 below its trigger: {:?}",
+        stats.tables
+    );
+    let total: usize = stats.tables.iter().sum();
+    assert!(total < 20, "{:?}", stats.tables);
+    // Every key was rewritten 40 times; what is left is about one version
+    // of each.
+    assert!(stats.table_bytes < 20 * 200, "{} bytes", stats.table_bytes);
+    assert_eq!(all(&storage).len(), 19);
 }

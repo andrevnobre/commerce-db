@@ -1,11 +1,13 @@
 //! The LSM storage: writes go to the log and a memtable, full memtables are
-//! flushed to table files, and reads merge both.
+//! flushed to table files, compaction merges the tables into levels, and
+//! reads merge it all.
 //!
 //! ```text
 //! dir/
 //!   LOCK                          held while the storage is open
-//!   MANIFEST                      the live tables, and where the log resumes
-//!   00000000000000000007.sst      a table: one flushed memtable
+//!   MANIFEST                      the live tables and their levels, and
+//!                                 where the log resumes
+//!   00000000000000000007.sst      a table
 //!   wal/                          the write-ahead log, as in LogStorage
 //! ```
 //!
@@ -22,32 +24,46 @@
 //! # Flushes
 //!
 //! A background thread writes each frozen memtable, oldest first, to a table
-//! file, keeping only the newest version of each key, and syncs it and the
-//! directory. The manifest naming the table is the commit point. Only then
-//! does the table replace the memtable for new readers, and the memtable's
-//! log segments go. A crash before the commit leaves a stray table, removed
-//! on open, and the log still holds every batch; after it, the log replays
-//! only what follows the flushed point.
+//! in level 0, keeping only the newest version of each key, and syncs it and
+//! the directory. The manifest naming the table is the commit point. Only
+//! then does the table replace the memtable for new readers, and the
+//! memtable's log segments go. A crash before the commit leaves a stray
+//! table, removed on open, and the log still holds every batch; after it,
+//! the log replays only what follows the flushed point.
+//!
+//! # Compaction
+//!
+//! A second background thread merges tables down the levels
+//! (`compaction.rs`), committing each merge through the manifest the same
+//! way, then removing its inputs. Flushes never wait for it. One compaction
+//! runs at a time.
 //!
 //! # Reads
 //!
 //! The storage's current sources — the active memtable, the frozen ones and
 //! the tables, newest first — form a [`Version`], shared by pointer. A
 //! snapshot holds the version it started from and its sequence number, so a
-//! flush that happens while it reads changes nothing it sees. A `get` asks
-//! each source in turn and stops at the first version at or before the
-//! snapshot; a scan merges them all (`merge.rs`).
+//! flush or a compaction that happens while it reads changes nothing it
+//! sees, and the files it reads stay open after they are removed. A `get`
+//! asks each source in turn — in level 1 and below, only the one table whose
+//! key range holds the key — and stops at the first version at or before
+//! the snapshot; a scan merges every source whose range overlaps its own
+//! (`merge.rs`).
 //!
-//! The decisions are in `docs/design.md` §13, *The LSM storage*.
+//! The decisions are in `docs/design.md` §13, *The LSM storage* and
+//! *Compaction*.
 
+mod compaction;
 mod manifest;
 mod memtable;
 mod merge;
 
+use std::collections::HashMap;
 use std::io;
 #[cfg(test)]
 use std::ops::Bound;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{
     Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
@@ -55,16 +71,17 @@ use std::thread::JoinHandle;
 
 use bytes::Bytes;
 
+use self::compaction::Plan;
 use self::manifest::{Manifest, TableMeta};
 use self::memtable::Memtable;
 pub use self::merge::Scan;
 use crate::fault::{self, Point};
-use crate::table::{BlockCache, CacheStats, Kind, Table, TableOptions, TableWriter};
-use crate::vfs::{Dir, Lock};
+use crate::table::{BlockCache, CacheStats, Kind, Table, TableInfo, TableOptions, TableWriter};
+use crate::vfs::{Dir, File, Lock};
 use crate::wal::{self, Wal};
 use crate::{Direction, Error, KeyRange, Result, SeqNo, Snapshot, Storage, WriteBatch};
 
-/// How an [`LsmStorage`] sizes its memtables, cache and files.
+/// How an [`LsmStorage`] sizes its memtables, levels, cache and files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LsmOptions {
     /// A memtable is frozen and flushed once it holds about this many bytes
@@ -72,15 +89,26 @@ pub struct LsmOptions {
     pub memtable_size: usize,
     /// How many frozen memtables may wait for a flush before writes wait.
     pub max_frozen: usize,
+    /// Level 0 is compacted once it holds this many tables.
+    pub l0_trigger: usize,
+    /// Level 1 is compacted once its tables hold more than this many bytes.
+    pub l1_size: u64,
+    /// Each level below 1 may hold this many times more than the one above.
+    pub level_ratio: u64,
+    /// Levels, level 0 included. The last one is never compacted.
+    pub levels: usize,
+    /// A compaction starts a new output table once the current one reaches
+    /// about this many bytes.
+    pub table_size: u64,
     /// Bytes of data blocks kept in memory, already checked. Zero turns the
     /// cache off.
     pub block_cache: usize,
     /// How tables are laid out.
     pub table: TableOptions,
-    /// Flush on a thread of its own. When `false`, the write that freezes a
-    /// memtable flushes it before returning, which makes crash tests
-    /// deterministic.
-    pub background_flush: bool,
+    /// Flush and compact on threads of their own. When `false`, the write
+    /// that freezes a memtable flushes it and runs every compaction due
+    /// before returning, which makes crash tests deterministic.
+    pub background: bool,
     /// Size at which the log starts a new segment, besides at every freeze.
     pub segment_size: u64,
 }
@@ -90,36 +118,77 @@ impl Default for LsmOptions {
         LsmOptions {
             memtable_size: 4 * 1024 * 1024,
             max_frozen: 2,
+            l0_trigger: 4,
+            l1_size: 10 * 1024 * 1024,
+            level_ratio: 10,
+            levels: 7,
+            table_size: 2 * 1024 * 1024,
             block_cache: 32 * 1024 * 1024,
             table: TableOptions::default(),
-            background_flush: true,
+            background: true,
             segment_size: wal::SEGMENT_SIZE,
         }
     }
 }
 
 /// What an [`LsmStorage`] holds, for reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LsmStats {
     /// Memtables, the active one included.
     pub memtables: usize,
     /// Bytes in them, roughly.
     pub memtable_bytes: usize,
-    /// Live table files.
-    pub tables: usize,
+    /// Live tables in each level, level 0 first.
+    pub tables: Vec<usize>,
     /// Their total size on disk.
     pub table_bytes: u64,
     /// Bytes the open tables keep in memory: indexes and filters.
     pub table_memory: usize,
     /// The block cache.
     pub cache: CacheStats,
+    /// Bytes written since the storage was opened, by kind.
+    pub written: WrittenBytes,
+}
+
+/// Bytes a storage wrote to disk since it was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WrittenBytes {
+    /// Records appended to the log.
+    pub log: u64,
+    /// Tables written by flushes.
+    pub flushed: u64,
+    /// Tables written by compactions.
+    pub compacted: u64,
+}
+
+impl WrittenBytes {
+    /// Everything written.
+    pub fn total(&self) -> u64 {
+        self.log + self.flushed + self.compacted
+    }
+}
+
+/// Counts bytes written; readable after the storage is closed, so that a
+/// flush or compaction finishing as it closes is counted too.
+#[derive(Debug, Clone, Default)]
+pub struct WrittenCounter(Arc<[AtomicU64; 3]>);
+
+impl WrittenCounter {
+    /// The counts so far.
+    pub fn get(&self) -> WrittenBytes {
+        WrittenBytes {
+            log: self.0[0].load(Ordering::Relaxed),
+            flushed: self.0[1].load(Ordering::Relaxed),
+            compacted: self.0[2].load(Ordering::Relaxed),
+        }
+    }
 }
 
 /// Storage as a log-structured merge tree.
 #[derive(Debug)]
 pub struct LsmStorage {
     shared: Arc<Shared>,
-    flusher: Option<JoinHandle<()>>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 #[derive(Debug)]
@@ -130,15 +199,24 @@ struct Shared {
     _lock: Box<dyn Lock>,
     writer: Mutex<Writer>,
     state: RwLock<State>,
-    /// The committed manifest. Held for the whole of a flush, so one runs at
-    /// a time.
+    /// The committed manifest, held only to change it.
     manifest: Mutex<Manifest>,
+    /// The next table number to hand out.
+    next_file: AtomicU64,
+    /// Held for a whole flush, so one runs at a time.
+    flushing: Mutex<()>,
+    /// Held for a whole compaction, so one runs at a time; holds, per
+    /// level, the last key a compaction took from it.
+    compacting: Mutex<Vec<Option<Bytes>>>,
     cache: Arc<BlockCache>,
-    /// Wakes the flusher when a memtable freezes, and writers waiting for
-    /// room when a flush ends. Holds whether the storage is closing.
+    written: WrittenCounter,
+    /// Wakes the background threads when there is work, and writers
+    /// waiting for room when a flush ends. Holds whether the storage is
+    /// closing.
     signal: Mutex<bool>,
     wake: Condvar,
-    /// Why the storage stopped taking writes, after a failed flush.
+    /// Why the storage stopped taking writes, after a failed flush or
+    /// compaction.
     failed: Mutex<Option<String>>,
 }
 
@@ -155,17 +233,41 @@ struct State {
     last_seq: SeqNo,
 }
 
-/// The sources a read looks in, newest first.
+/// The sources a read looks in.
 #[derive(Debug)]
 pub(crate) struct Version {
-    /// The active memtable, then the frozen ones.
+    /// The active memtable, then the frozen ones, newest first.
     memtables: Vec<Arc<Memtable>>,
-    tables: Vec<Arc<TableFile>>,
+    /// Level 0 newest first; every other level by key, its tables'
+    /// ranges apart.
+    levels: Vec<Vec<Arc<TableFile>>>,
 }
 
 impl Version {
     fn frozen(&self) -> &[Arc<Memtable>] {
         &self.memtables[1..]
+    }
+
+    fn tables(&self) -> impl Iterator<Item = &Arc<TableFile>> {
+        self.levels.iter().flatten()
+    }
+
+    /// The same tables, as `manifest` arranges them, with `memtables`.
+    fn arrange(
+        manifest: &Manifest,
+        levels: usize,
+        memtables: Vec<Arc<Memtable>>,
+        files: &HashMap<u64, Arc<TableFile>>,
+    ) -> Version {
+        let levels = (0..levels)
+            .map(|level| {
+                compaction::level(manifest, level)
+                    .iter()
+                    .map(|meta| files[&meta.number].clone())
+                    .collect()
+            })
+            .collect();
+        Version { memtables, levels }
     }
 }
 
@@ -173,6 +275,12 @@ impl Version {
 struct TableFile {
     meta: TableMeta,
     table: Table,
+}
+
+impl TableFile {
+    fn may_hold(&self, key: &[u8]) -> bool {
+        self.meta.first_key.as_ref() <= key && key <= self.meta.last_key.as_ref()
+    }
 }
 
 fn poisoned<T>(_: PoisonError<T>) -> Error {
@@ -199,10 +307,15 @@ impl LsmStorage {
 
     /// [`open_in`](LsmStorage::open_in), with options.
     pub fn open_with(dir: &Dir, options: LsmOptions) -> Result<LsmStorage> {
-        if options.memtable_size == 0 || options.max_frozen == 0 {
-            return Err(Error::InvalidInput(
-                "memtable size and frozen memtables must be at least 1".into(),
-            ));
+        if options.memtable_size == 0
+            || options.max_frozen == 0
+            || options.l0_trigger == 0
+            || options.l1_size == 0
+            || options.level_ratio < 2
+            || options.levels < 2
+            || options.levels > usize::from(u8::MAX)
+        {
+            return Err(Error::InvalidInput(format!("invalid options: {options:?}")));
         }
         let dir = dir.clone();
         dir.fs().create_dir_all(dir.path())?;
@@ -216,10 +329,20 @@ impl LsmStorage {
                 manifest
             }
         };
+        if let Some(deep) = manifest
+            .tables
+            .iter()
+            .find(|t| usize::from(t.level) >= options.levels)
+        {
+            return Err(Error::InvalidInput(format!(
+                "table {} is in level {}, but the storage is opened with {} levels",
+                deep.number, deep.level, options.levels
+            )));
+        }
         remove_strays(&dir, &manifest)?;
 
         let cache = Arc::new(BlockCache::new(options.block_cache));
-        let mut tables = Vec::new();
+        let mut files = HashMap::new();
         for meta in &manifest.tables {
             let path = dir.join(&Manifest::table_name(meta.number));
             let file = dir.fs().open(&path).map_err(|error| match error.kind() {
@@ -237,10 +360,13 @@ impl LsmStorage {
                 )));
             }
             let table = Table::open_cached(file, meta.number, cache.clone())?;
-            tables.push(Arc::new(TableFile {
-                meta: meta.clone(),
-                table,
-            }));
+            files.insert(
+                meta.number,
+                Arc::new(TableFile {
+                    meta: meta.clone(),
+                    table,
+                }),
+            );
         }
 
         let wal_dir = dir.child("wal");
@@ -250,44 +376,54 @@ impl LsmStorage {
             Ok(())
         })?;
         let last_seq = wal.last_seq();
+        let version = Version::arrange(&manifest, options.levels, vec![active.clone()], &files);
 
         let shared = Arc::new(Shared {
             dir,
             wal_dir,
             options,
             _lock: lock,
-            writer: Mutex::new(Writer {
-                wal,
-                active: active.clone(),
-            }),
+            writer: Mutex::new(Writer { wal, active }),
             state: RwLock::new(State {
-                version: Arc::new(Version {
-                    memtables: vec![active],
-                    tables,
-                }),
+                version: Arc::new(version),
                 last_seq,
             }),
+            next_file: AtomicU64::new(manifest.next_file),
             manifest: Mutex::new(manifest),
+            flushing: Mutex::new(()),
+            compacting: Mutex::new(vec![None; options.levels]),
             cache,
+            written: WrittenCounter::default(),
             signal: Mutex::new(false),
             wake: Condvar::new(),
             failed: Mutex::new(None),
         });
-        let flusher = if options.background_flush {
-            let shared = shared.clone();
-            Some(
-                std::thread::Builder::new()
-                    .name("lsm-flush".into())
-                    .spawn(move || shared.run_flusher())?,
-            )
-        } else {
-            None
-        };
-        Ok(LsmStorage { shared, flusher })
+        let mut threads = Vec::new();
+        if !options.background {
+            // A crash may have come between a flush and the compactions it
+            // made due; the compaction thread would start on them at once.
+            while shared.compact_once_or_fail()? {}
+        }
+        if options.background {
+            for (name, work) in [
+                ("lsm-flush", Shared::run_flusher as fn(&Shared)),
+                ("lsm-compact", Shared::run_compactor),
+            ] {
+                let shared = shared.clone();
+                threads.push(
+                    std::thread::Builder::new()
+                        .name(name.into())
+                        .spawn(move || work(&shared))?,
+                );
+            }
+        }
+        Ok(LsmStorage { shared, threads })
     }
 
     /// Freezes the active memtable, if it holds anything, and flushes every
-    /// frozen memtable, returning once they are all in tables.
+    /// frozen memtable, returning once they are all in tables. Without
+    /// [`LsmOptions::background`], it then runs the compactions they made
+    /// due, as a write that freezes a memtable does.
     pub fn flush(&self) -> Result<()> {
         let shared = &self.shared;
         {
@@ -298,6 +434,17 @@ impl LsmStorage {
             }
         }
         while shared.flush_oldest_or_fail()? {}
+        if !shared.options.background {
+            while shared.compact_once_or_fail()? {}
+        }
+        Ok(())
+    }
+
+    /// Flushes, then runs compactions until no level needs one, returning
+    /// once they are done.
+    pub fn compact(&self) -> Result<()> {
+        self.flush()?;
+        while self.shared.compact_once_or_fail()? {}
         Ok(())
     }
 
@@ -307,25 +454,28 @@ impl LsmStorage {
         Ok(LsmStats {
             memtables: version.memtables.len(),
             memtable_bytes: version.memtables.iter().map(|m| m.size()).sum(),
-            tables: version.tables.len(),
-            table_bytes: version.tables.iter().map(|t| t.meta.len).sum(),
-            table_memory: version.tables.iter().map(|t| t.table.memory()).sum(),
+            tables: version.levels.iter().map(Vec::len).collect(),
+            table_bytes: version.tables().map(|t| t.meta.len).sum(),
+            table_memory: version.tables().map(|t| t.table.memory()).sum(),
             cache: self.shared.cache.stats(),
+            written: self.shared.written.get(),
         })
+    }
+
+    /// A counter of the bytes this storage writes, still readable after it
+    /// is closed.
+    pub fn written(&self) -> WrittenCounter {
+        self.shared.written.clone()
     }
 }
 
 impl Drop for LsmStorage {
     fn drop(&mut self) {
-        if let Some(flusher) = self.flusher.take() {
-            *self
-                .shared
-                .signal
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = true;
-            self.shared.wake.notify_all();
-            // A flusher that panicked has nothing more to say here.
-            let _ = flusher.join();
+        *self.shared.signal() = true;
+        self.shared.wake.notify_all();
+        for thread in self.threads.drain(..) {
+            // A thread that panicked has nothing more to say here.
+            let _ = thread.join();
         }
     }
 }
@@ -363,7 +513,8 @@ fn refuse_log_storage(dir: &Dir) -> Result<()> {
 }
 
 /// Removes what a crash left behind: a manifest never renamed into place,
-/// and tables written by a flush that never committed.
+/// tables written by a flush or compaction that never committed, and the
+/// inputs of a compaction that committed.
 fn remove_strays(dir: &Dir, manifest: &Manifest) -> Result<()> {
     let mut removed = false;
     for name in dir.fs().list(dir.path())? {
@@ -381,6 +532,23 @@ fn remove_strays(dir: &Dir, manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// What a table writer produced, as the manifest records it.
+fn meta(number: u64, level: usize, info: TableInfo) -> TableMeta {
+    let (Some(first), Some(last), Some(seqs)) = (info.first, info.last, info.seqs) else {
+        unreachable!("only tables holding a version are kept");
+    };
+    TableMeta {
+        number,
+        level: level as u8,
+        len: info.len,
+        entries: info.entries,
+        smallest_seq: seqs.0,
+        largest_seq: seqs.1,
+        first_key: first.0,
+        last_key: last.0,
+    }
+}
+
 impl Shared {
     fn read_state(&self) -> Result<RwLockReadGuard<'_, State>> {
         self.state.read().map_err(poisoned)
@@ -394,7 +562,17 @@ impl Shared {
         self.signal.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Fails if a flush has failed: the storage then takes no more writes.
+    fn notify(&self) {
+        let _signal = self.signal();
+        self.wake.notify_all();
+    }
+
+    fn is_failed(&self) -> bool {
+        self.failed.lock().map_or(true, |failed| failed.is_some())
+    }
+
+    /// Fails if a flush or a compaction has failed: the storage then takes
+    /// no more writes.
     fn check(&self) -> Result<()> {
         match &*self.failed.lock().map_err(poisoned)? {
             Some(reason) => Err(Error::Failed(reason.clone())),
@@ -402,12 +580,57 @@ impl Shared {
         }
     }
 
-    fn fail(&self, error: &Error) -> Error {
-        let reason = format!("flush failed: {error}");
+    fn fail(&self, what: &str, error: &Error) -> Error {
+        let reason = format!("{what} failed: {error}");
         *self.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-        let _signal = self.signal();
-        self.wake.notify_all();
+        self.notify();
         Error::Failed(reason)
+    }
+
+    /// A new table file, under the next number.
+    fn create_table(&self) -> Result<(u64, Arc<dyn File>)> {
+        let number = self.next_file.fetch_add(1, Ordering::Relaxed);
+        let file = self
+            .dir
+            .fs()
+            .create_new(&self.dir.join(&Manifest::table_name(number)))?;
+        Ok((number, file))
+    }
+
+    /// Commits `next` as the manifest, then shows readers what it holds:
+    /// the tables in it, the newly written `opened` among them, and the
+    /// memtables but `flushed`.
+    fn install(
+        &self,
+        manifest: &mut Manifest,
+        mut next: Manifest,
+        opened: Vec<Arc<TableFile>>,
+        flushed: Option<&Arc<Memtable>>,
+    ) -> Result<()> {
+        next.next_file = self.next_file.load(Ordering::Relaxed);
+        next.commit(&self.dir)?;
+        *manifest = next;
+        let mut state = self.write_state()?;
+        let mut files: HashMap<u64, Arc<TableFile>> = state
+            .version
+            .tables()
+            .map(|t| (t.meta.number, t.clone()))
+            .collect();
+        files.extend(opened.into_iter().map(|t| (t.meta.number, t)));
+        let memtables = state
+            .version
+            .memtables
+            .iter()
+            .filter(|m| flushed.is_none_or(|flushed| !Arc::ptr_eq(m, flushed)))
+            .cloned()
+            .collect();
+        state.version = Arc::new(Version::arrange(
+            manifest,
+            self.options.levels,
+            memtables,
+            &files,
+        ));
+        Ok(())
     }
 
     /// Makes the active memtable a frozen one and starts a fresh one, after
@@ -425,12 +648,11 @@ impl Shared {
             memtables.extend(state.version.memtables.iter().cloned());
             state.version = Arc::new(Version {
                 memtables,
-                tables: state.version.tables.clone(),
+                levels: state.version.levels.clone(),
             });
         }
         writer.active = fresh;
-        let _signal = self.signal();
-        self.wake.notify_all();
+        self.notify();
         Ok(())
     }
 
@@ -449,19 +671,17 @@ impl Shared {
         }
     }
 
-    fn run_flusher(&self) {
+    /// Runs `work` whenever `ready` says there is some, until the storage
+    /// closes or fails.
+    fn run_while(&self, ready: impl Fn(&Shared) -> bool, work: impl Fn(&Shared) -> Result<bool>) {
         loop {
             {
                 let mut closing = self.signal();
                 loop {
-                    if *closing || self.failed.lock().map_or(true, |failed| failed.is_some()) {
+                    if *closing || self.is_failed() {
                         return;
                     }
-                    let waiting = self
-                        .state
-                        .read()
-                        .is_ok_and(|state| !state.version.frozen().is_empty());
-                    if waiting {
+                    if ready(self) {
                         break;
                     }
                     closing = self
@@ -470,28 +690,59 @@ impl Shared {
                         .unwrap_or_else(PoisonError::into_inner);
                 }
             }
-            if self.flush_oldest_or_fail().is_err() {
+            if work(self).is_err() {
                 return;
             }
         }
     }
 
+    fn run_flusher(&self) {
+        self.run_while(
+            |shared| {
+                shared
+                    .state
+                    .read()
+                    .is_ok_and(|state| !state.version.frozen().is_empty())
+            },
+            Shared::flush_oldest_or_fail,
+        );
+    }
+
+    fn run_compactor(&self) {
+        self.run_while(
+            |shared| {
+                shared.manifest.lock().is_ok_and(|manifest| {
+                    compaction::scores(&manifest, &shared.options)
+                        .iter()
+                        .any(|score| *score >= 1.0)
+                })
+            },
+            Shared::compact_once_or_fail,
+        );
+    }
+
     /// [`flush_oldest`](Self::flush_oldest); a failure stops the storage
     /// taking writes.
     fn flush_oldest_or_fail(&self) -> Result<bool> {
-        self.flush_oldest().map_err(|error| self.fail(&error))
+        self.flush_oldest()
+            .map_err(|error| self.fail("flush", &error))
+    }
+
+    /// [`compact_once`](Self::compact_once); a failure stops the storage
+    /// taking writes.
+    fn compact_once_or_fail(&self) -> Result<bool> {
+        self.compact_once()
+            .map_err(|error| self.fail("compaction", &error))
     }
 
     /// Flushes the oldest frozen memtable, if there is one, and says whether
     /// there was.
     fn flush_oldest(&self) -> Result<bool> {
-        let mut manifest = self.manifest.lock().map_err(poisoned)?;
+        let _one_at_a_time = self.flushing.lock().map_err(poisoned)?;
         let Some(memtable) = self.read_state()?.version.frozen().last().cloned() else {
             return Ok(false);
         };
-        let number = manifest.next_file;
-        let path = self.dir.join(&Manifest::table_name(number));
-        let file = self.dir.fs().create_new(&path)?;
+        let (number, file) = self.create_table()?;
         let mut writer = TableWriter::new(file.clone(), self.options.table);
         for entry in memtable.newest_versions() {
             writer.add(&entry.key, entry.seq, entry.kind, &entry.value)?;
@@ -500,50 +751,127 @@ impl Shared {
         let info = writer.finish()?;
         // The table's name must be durable before the manifest names it.
         self.dir.sync()?;
+        self.written.0[1].fetch_add(info.len, Ordering::Relaxed);
 
-        let (first, last, seqs) = match (info.first, info.last, info.seqs) {
-            (Some(first), Some(last), Some(seqs)) => (first, last, seqs),
-            _ => unreachable!("a frozen memtable holds a version"),
-        };
-        let meta = TableMeta {
-            number,
-            len: info.len,
-            entries: info.entries,
-            smallest_seq: seqs.0,
-            largest_seq: seqs.1,
-            first_key: first.0,
-            last_key: last.0,
-        };
+        let meta = meta(number, 0, info);
         let flushed = memtable.last_seq();
-        let mut next = manifest.clone();
-        next.next_file += 1;
-        next.flushed = flushed;
-        next.tables.insert(0, meta.clone());
-        next.commit(&self.dir)?;
-        *manifest = next;
-
         let table = Table::open_cached(file, number, self.cache.clone())?;
         {
-            let mut state = self.write_state()?;
-            let mut tables = vec![Arc::new(TableFile { meta, table })];
-            tables.extend(state.version.tables.iter().cloned());
-            let memtables = state
-                .version
-                .memtables
-                .iter()
-                .filter(|m| !Arc::ptr_eq(m, &memtable))
-                .cloned()
-                .collect();
-            state.version = Arc::new(Version { memtables, tables });
+            let mut manifest = self.manifest.lock().map_err(poisoned)?;
+            let mut next = manifest.clone();
+            next.flushed = flushed;
+            next.tables.push(meta.clone());
+            let opened = vec![Arc::new(TableFile { meta, table })];
+            self.install(&mut manifest, next, opened, Some(&memtable))?;
         }
-        {
-            let _signal = self.signal();
-            self.wake.notify_all();
-        }
+        self.notify();
         // The flush is committed whatever happens here: segments left behind
         // are removed by the next flush, or on open.
         let _ = wal::remove_through(&self.wal_dir, flushed);
         Ok(true)
+    }
+
+    /// Runs the compaction a level needs most, if any does, and says
+    /// whether one ran.
+    fn compact_once(&self) -> Result<bool> {
+        let mut pointers = self.compacting.lock().map_err(poisoned)?;
+        let plan = {
+            let manifest = self.manifest.lock().map_err(poisoned)?;
+            compaction::pick(&manifest, &self.options, &mut pointers)
+        };
+        let Some(plan) = plan else {
+            return Ok(false);
+        };
+        if plan.is_move() {
+            let mut manifest = self.manifest.lock().map_err(poisoned)?;
+            let mut next = manifest.clone();
+            let number = plan.inputs[0].number;
+            for table in &mut next.tables {
+                if table.number == number {
+                    table.level = plan.output_level() as u8;
+                }
+            }
+            self.install(&mut manifest, next, Vec::new(), None)?;
+        } else {
+            let outputs = self.merge(&plan)?;
+            {
+                let mut manifest = self.manifest.lock().map_err(poisoned)?;
+                let mut next = manifest.clone();
+                next.tables
+                    .retain(|t| !plan.tables().any(|input| input.number == t.number));
+                next.tables.extend(outputs.iter().map(|t| t.meta.clone()));
+                self.install(&mut manifest, next, outputs, None)?;
+            }
+            // Committed: the inputs are strays now. Readers still holding
+            // them keep reading, since an open file outlives its name.
+            let _ = self.remove_tables(&plan);
+        }
+        self.notify();
+        Ok(true)
+    }
+
+    /// Merges the tables `plan` names into new tables for its output level,
+    /// written and synced, with their names durable.
+    fn merge(&self, plan: &Plan) -> Result<Vec<Arc<TableFile>>> {
+        let sources: Vec<Arc<TableFile>> = {
+            let state = self.read_state()?;
+            let files: HashMap<u64, &Arc<TableFile>> =
+                state.version.tables().map(|t| (t.meta.number, t)).collect();
+            plan.tables()
+                .map(|meta| files[&meta.number].clone())
+                .collect()
+        };
+        let mut merged =
+            compaction::Merged::new(sources.iter().map(|t| t.table.cursor_uncached()).collect())?;
+        let level = plan.output_level();
+        let mut outputs = Vec::new();
+        let mut current: Option<(u64, Arc<dyn File>, TableWriter)> = None;
+        let finish = |(number, file, writer): (u64, Arc<dyn File>, TableWriter)| -> Result<_> {
+            let info = writer.finish()?;
+            self.written.0[2].fetch_add(info.len, Ordering::Relaxed);
+            let meta = meta(number, level, info);
+            let table = Table::open_cached(file, number, self.cache.clone())?;
+            Ok(Arc::new(TableFile { meta, table }))
+        };
+        while let Some(entry) = merged.next_kept(|key| !plan.may_be_below(key))? {
+            if current
+                .as_ref()
+                .is_some_and(|(_, _, writer)| writer.len() >= self.options.table_size)
+            {
+                outputs.push(finish(current.take().expect("checked"))?);
+            }
+            if current.is_none() {
+                let (number, file) = self.create_table()?;
+                current = Some((
+                    number,
+                    file.clone(),
+                    TableWriter::new(file, self.options.table),
+                ));
+                fault::inject(Point::LevelWrite)?;
+            }
+            let (_, _, writer) = current.as_mut().expect("just made");
+            writer.add(&entry.key, entry.seq, entry.kind, &entry.value)?;
+        }
+        if let Some(last) = current.take() {
+            outputs.push(finish(last)?);
+        }
+        // The tables' names must be durable before the manifest names them.
+        self.dir.sync()?;
+        Ok(outputs)
+    }
+
+    /// Removes a committed compaction's input files.
+    fn remove_tables(&self, plan: &Plan) -> Result<()> {
+        for (index, meta) in plan.tables().enumerate() {
+            if index > 0 {
+                fault::inject(Point::LevelRemove)?;
+            }
+            self.dir
+                .fs()
+                .remove_file(&self.dir.join(&Manifest::table_name(meta.number)))?;
+        }
+        self.dir.sync()?;
+        Ok(())
     }
 }
 
@@ -561,13 +889,15 @@ impl Storage for LsmStorage {
             return Ok(writer.wal.last_seq());
         }
         if writer.active.size() >= shared.options.memtable_size {
-            let background = shared.options.background_flush;
+            let background = shared.options.background;
             shared.freeze(&mut writer, background)?;
             if !background {
                 while shared.flush_oldest_or_fail()? {}
+                while shared.compact_once_or_fail()? {}
             }
         }
         let (seq, _) = writer.wal.append(&batch)?;
+        shared.written.0[0].store(writer.wal.bytes_written(), Ordering::Relaxed);
         // Durable: from here nothing can fail. Readers see the batch once
         // its sequence number is published, all of it at once.
         writer.active.insert(seq, batch.ops());
@@ -604,7 +934,21 @@ impl Snapshot for LsmSnapshot {
                 return Ok(found);
             }
         }
-        for table in &self.version.tables {
+        let (level_0, deeper) = self
+            .version
+            .levels
+            .split_first()
+            .expect("there is a level 0");
+        // Level 0 newest first; below it, at most one table per level can
+        // hold the key.
+        let candidates = level_0.iter().chain(deeper.iter().filter_map(|tables| {
+            let at = tables.partition_point(|t| t.meta.last_key.as_ref() < key);
+            tables.get(at)
+        }));
+        for table in candidates {
+            if !table.may_hold(key) {
+                continue;
+            }
             if let Some(entry) = table.table.get(key, self.seq)? {
                 return Ok((entry.kind == Kind::Put).then_some(entry.value));
             }

@@ -159,3 +159,15 @@ fn the_lsm_runs_through_the_same_harness() {
     assert_eq!(report.scan_reverse.count(), 50);
     assert!(report.disk_written >= report.live_bytes);
 }
+
+#[test]
+fn the_lsm_counts_what_it_writes() {
+    let config = small();
+    let recording = record(&config).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = run::<LsmStorage>(&recording, dir.path(), &config).unwrap();
+    let written = report.written.expect("the LSM counts its bytes");
+    // At least the log: every batch, framed.
+    assert!(written >= report.logical_bytes);
+    assert!(report.to_string().contains("counted by the storage"));
+}

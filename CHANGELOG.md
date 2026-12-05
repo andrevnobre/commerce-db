@@ -34,6 +34,11 @@ SDKs without notice: nothing here is for production yet.
   the probe use it (#66).
 - **Breaking:** a data directory written by v0.2.0 is refused; load the
   data again. `bench --storage lsm` measures the new storage.
+- Compaction: leveled, with level 0 merged as a group, on a background
+  thread of its own; old versions and deletions nothing below can hide
+  are dropped; a table that overlaps nothing below moves down unwritten.
+  Compaction reads around the block cache. The benchmark reports exact
+  write amplification for the LSM (#67).
 
 ## v0.2.0 — 2026-12-05
 

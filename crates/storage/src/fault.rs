@@ -44,6 +44,11 @@ pub(crate) enum Point {
     ManifestWrite,
     /// Syncing the new manifest before its rename.
     ManifestSync,
+    /// Writing a compaction's output tables. What was written before it
+    /// stays.
+    LevelWrite,
+    /// Removing a compaction's input tables, after its commit.
+    LevelRemove,
 }
 
 #[cfg(test)]

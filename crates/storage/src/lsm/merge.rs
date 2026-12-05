@@ -165,7 +165,10 @@ impl<'a> Scan<'a> {
                 exhausted,
             });
         }
-        for table in &version.tables {
+        for table in version.tables() {
+            if !overlaps(&scan.range, &table.meta.first_key, &table.meta.last_key) {
+                continue;
+            }
             let mut cursor = table.table.cursor();
             if let Err(error) = position(&mut cursor, &scan.range, direction) {
                 scan.error = Some(error);
@@ -276,6 +279,22 @@ fn visible((_, version): (Bytes, Option<Entry>)) -> Option<Result<(Bytes, Bytes)
     version
         .filter(|entry| entry.kind == Kind::Put)
         .map(|entry| Ok((entry.key, entry.value)))
+}
+
+/// Whether a table holding keys from `first` to `last` may hold one in
+/// `range`.
+fn overlaps(range: &KeyRange, first: &[u8], last: &[u8]) -> bool {
+    let after_start = match range.start() {
+        Bound::Included(start) => last >= start.as_ref(),
+        Bound::Excluded(start) => last > start.as_ref(),
+        Bound::Unbounded => true,
+    };
+    let before_end = match range.end() {
+        Bound::Included(end) => first <= end.as_ref(),
+        Bound::Excluded(end) => first < end.as_ref(),
+        Bound::Unbounded => true,
+    };
+    after_start && before_end
 }
 
 /// Places a table cursor on the first version a scan of `range` in

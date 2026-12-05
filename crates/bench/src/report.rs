@@ -31,7 +31,7 @@ impl Report {
              \"scans\":{},\"scan_len\":{},\"seed\":{}}},\
              \"keys\":{},\"live_bytes\":{},\"logical_bytes\":{},\"load_batches\":{},\
              \"load_ns\":{},\"reopen_ns\":{},\"open_heap_bytes\":{},\
-             \"disk_written_bytes\":{},\"compact_ns\":{},\"compact_written_bytes\":{},\
+             \"disk_written_bytes\":{},\"written_bytes\":{},\"compact_ns\":{},\"compact_written_bytes\":{},\
              \"disk_compacted_bytes\":{},\"reopen_compacted_ns\":{},\
              \"write_amplification\":{:.3},\"space_amplification\":{:.3},\
              \"space_amplification_compacted\":{:.3},\"latency\":{{",
@@ -53,6 +53,8 @@ impl Report {
             self.open_heap
                 .map_or_else(|| "null".to_owned(), |heap| heap.to_string()),
             self.disk_written,
+            self.written
+                .map_or_else(|| "null".to_owned(), |written| written.to_string()),
             self.compact_time.as_nanos(),
             self.compact_written,
             self.disk_compacted,
@@ -142,10 +144,18 @@ impl fmt::Display for Report {
             self.space_amplification_compacted(),
             short(self.reopen_compacted)
         )?;
-        write!(
-            f,
-            "write amplification at least {:.2}",
-            self.write_amplification()
-        )
+        match self.written {
+            Some(written) => write!(
+                f,
+                "write amplification {:.2} ({} written, counted by the storage)",
+                self.write_amplification(),
+                bytes(written)
+            ),
+            None => write!(
+                f,
+                "write amplification at least {:.2}",
+                self.write_amplification()
+            ),
+        }
     }
 }
