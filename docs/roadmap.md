@@ -57,6 +57,8 @@ on screen ([§14](design.md#client-libraries)).
 
 ## M2 — Facets and search
 
+**Done** on 2026-12-05 ([v0.2.0](../CHANGELOG.md)).
+
 Every phase 1 read surface fresh
 ([§14](design.md#14-structures-above-the-storage-layer)).
 
@@ -70,6 +72,13 @@ Every phase 1 read surface fresh
 
 **Done when** the write-to-visible probe covers product, listing, facets and
 search, and none of them can be observed stale after acknowledgement.
+
+What it took, issue by issue (#47–#54): the attribute index as posting
+lists in the write path, range filters from bands and ordered keys, facet
+counts and search computed per read from the index rather than kept,
+Portuguese and English text analysis, a term index by field, both shapes
+on the wire and in the SDKs, and the probe and demo store covering them.
+Each decision is in [§14](design.md#14-structures-above-the-storage-layer).
 
 ## M3 — Storage becomes an LSM
 

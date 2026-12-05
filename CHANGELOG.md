@@ -4,7 +4,12 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
-## Unreleased
+## v0.2.0 — 2026-12-05
+
+M2: facets and search, as fresh as a product read. Every read surface of
+phase 1 — product page, listing, facet counts, search — is checked by the
+write-to-visible probe, and none is observed stale after a write's
+acknowledgement.
 
 ### Facets and search (M2)
 - An attribute index: for each enum and bool attribute value, the
@@ -36,6 +41,9 @@ SDKs without notice: nothing here is for production yet.
   `Storefront.SearchProducts`) and in the Go and TypeScript SDKs, with
   read-your-writes; the engine's `computed` statistic in `EngineStats`
   (#53).
+- The write-to-visible probe reads facet counts and search too, five
+  surfaces in all, with the same stale-read accounting; the demo store has
+  a search box and facet filters on the category page (#54).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

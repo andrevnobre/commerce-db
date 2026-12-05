@@ -2,9 +2,20 @@
 //!
 //! A writer changes prices on a schedule while probes read every surface
 //! that shows them — the product page, the category listing, the related
-//! block that shows the product — through the engine's public API, as a
-//! storefront would. Each write sets a price no other write sets, so a read
-//! tells exactly which write it reflects. From that the probe reports:
+//! block that shows the product, facet counts and search — through the
+//! engine's public API, as a storefront would. Each write sets a price no
+//! other write sets, and prices only go up, so a read tells which write it
+//! reflects:
+//!
+//! - a page or card shows the price;
+//! - a search for the product's own term, filtered to prices at least that
+//!   of its newest acknowledged write, must find it if the price index is
+//!   fresh, and its card shows the price;
+//! - a facet count filtered to the product alone, with price bands cut at
+//!   the writes in question, counts it in the band of the write the index
+//!   holds.
+//!
+//! From that the probe reports:
 //!
 //! - **Violations**: reads that started after a write was acknowledged and
 //!   still showed an older price. The closure runs before the
@@ -36,11 +47,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use catalog::{
-    AttributeKind, Catalog, CategoryInput, Link, Price, ProductInput, Request, Status, TenantId,
-    VariantInput, WriteOp,
+    AttributeKind, AttributeValue, Catalog, CategoryInput, Facet, FacetQuery, FacetValue, Filter,
+    Link, Price, ProductInput, Request, SearchQuery, Sort, Status, TenantId, VariantInput, WriteOp,
 };
 use shapes::{
-    Budget, Engine, GetProduct, ListCategoryPage, PageParams, RelatedBlock, RelatedParams, Stats,
+    Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
+    RelatedParams, SearchProducts, Stats,
 };
 use storage::Storage;
 
@@ -103,11 +115,25 @@ pub enum Surface {
     Listing,
     /// `related_block` of the product that shows it.
     Related,
+    /// `facet_counts` of its category, filtered to the product, by price
+    /// band.
+    Facets,
+    /// `search_products` for the product's own term, filtered by price.
+    Search,
 }
+
+/// How many surfaces there are.
+const SURFACES: usize = 5;
 
 impl Surface {
     /// Every surface, in report order.
-    pub const ALL: [Surface; 3] = [Surface::Page, Surface::Listing, Surface::Related];
+    pub const ALL: [Surface; SURFACES] = [
+        Surface::Page,
+        Surface::Listing,
+        Surface::Related,
+        Surface::Facets,
+        Surface::Search,
+    ];
 
     fn index(self) -> usize {
         self as usize
@@ -119,6 +145,8 @@ impl Surface {
             Surface::Page => "page",
             Surface::Listing => "listing",
             Surface::Related => "related",
+            Surface::Facets => "facets",
+            Surface::Search => "search",
         }
     }
 }
@@ -134,9 +162,9 @@ pub struct Report {
     pub ack: Histogram,
     /// Per surface, in [`Surface::ALL`] order: from each write due to the
     /// first read showing it.
-    pub visible: [Histogram; 3],
+    pub visible: [Histogram; SURFACES],
     /// Per surface: writes no probe saw before the settle time ran out.
-    pub unseen: [u64; 3],
+    pub unseen: [u64; SURFACES],
     /// Reads made by probes and readers.
     pub reads: u64,
     /// Reads that started after a write was acknowledged and showed an
@@ -269,11 +297,12 @@ fn shown_by(i: usize, config: &Config) -> usize {
 }
 
 /// Every product active and in stock at a price under [`WRITTEN`], one
-/// listing page per category, and each product's related block showing
-/// the product before it.
+/// listing page per category, each product's related block showing the
+/// product before it, and each carrying its own number in attribute `n`,
+/// which lets a facet count be narrowed to it.
 fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Result<()> {
     let catalog = engine.catalog();
-    catalog.define_attribute(tenant, "size", AttributeKind::Text)?;
+    catalog.define_attribute(tenant, "n", AttributeKind::Integer { scale: 0 })?;
     let mut ops = Vec::new();
     let categories = config.products.div_ceil(config.per_category);
     for c in 0..categories {
@@ -291,7 +320,7 @@ fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Re
             status: Status::Active,
             title: format!("Product {i}"),
             description: String::new(),
-            attributes: Default::default(),
+            attributes: [("n".to_owned(), AttributeValue::Integer(i as i64))].into(),
             variants: vec![VariantInput {
                 external_id: sku(i),
                 attributes: Default::default(),
@@ -344,8 +373,8 @@ struct State {
     acked: Vec<AtomicUsize>,
     /// Per surface: the writes no read has shown yet, by product, oldest
     /// first.
-    pending: [Mutex<BTreeMap<usize, VecDeque<usize>>>; 3],
-    visible: [Mutex<Histogram>; 3],
+    pending: [Mutex<BTreeMap<usize, VecDeque<usize>>>; SURFACES],
+    visible: [Mutex<Histogram>; SURFACES],
     ack: Mutex<Histogram>,
     reads: AtomicU64,
     violations: AtomicU64,
@@ -510,19 +539,137 @@ impl<S: Storage> World<'_, S> {
     fn observe(&self, surface: Surface, p: usize) -> Result<(Option<usize>, Instant)> {
         let state = self.state;
         let floor = state.acked[p].load(Ordering::SeqCst);
-        let price = self.price_on(surface, p)?;
+        let shown = self.shown_on(surface, p, floor)?;
         let ended = Instant::now();
         state.reads.fetch_add(1, Ordering::Relaxed);
-        let shown = price
-            .checked_sub(WRITTEN)
-            .map(|n| usize::try_from(n).expect("a write index"));
         if floor > 0 && shown.is_none_or(|n| n + 1 < floor) {
             state.violations.fetch_add(1, Ordering::SeqCst);
         }
         Ok((shown, ended))
     }
 
-    /// The price `surface` shows for product `p`.
+    /// The write `surface` shows for product `p`, if any: for a facet
+    /// count, the newest of the writes it asked about that the count is at
+    /// or above. `floor` is 1 + the newest write to `p` acknowledged before
+    /// the read started, or 0.
+    fn shown_on(&self, surface: Surface, p: usize, floor: usize) -> Result<Option<usize>> {
+        let written = |price: u64| {
+            price
+                .checked_sub(WRITTEN)
+                .map(|n| usize::try_from(n).expect("a write index"))
+        };
+        let (engine, tenant) = (self.engine, self.tenant);
+        let missing = |what: &str| {
+            Error::Missing(format!(
+                "{} has no {what} for {}",
+                surface.name(),
+                product(p)
+            ))
+        };
+        match surface {
+            Surface::Page | Surface::Listing | Surface::Related => {
+                Ok(written(self.price_on(surface, p)?))
+            }
+            Surface::Search => {
+                // At least the newest acknowledged write's price: a fresh
+                // index cannot leave the product out.
+                let min = WRITTEN + floor.saturating_sub(1) as u64;
+                let query = SearchQuery {
+                    text: format!("{} ", product(p)),
+                    category: None,
+                    filters: vec![Filter::Price {
+                        currency: "BRL".into(),
+                        min: Some(min),
+                        max: None,
+                    }],
+                    facets: vec![],
+                    only_purchasable: false,
+                    sort: Sort::Newest,
+                    page: 0,
+                    size: 1,
+                };
+                let answer = engine.answer::<SearchProducts>(tenant, &query, None)?;
+                let page = answer
+                    .output
+                    .as_ref()
+                    .as_ref()
+                    .ok_or_else(|| missing("page"))?;
+                match page.products.first() {
+                    None => Ok(None),
+                    Some(card) if card.id == product(p) => {
+                        let price = card.price_from.as_ref().ok_or_else(|| missing("price"))?;
+                        Ok(written(price.amount_minor))
+                    }
+                    Some(_) => Err(missing("card of its own")),
+                }
+            }
+            Surface::Facets => {
+                // The writes in question, as band boundaries: the newest
+                // acknowledged one, always, so that a fresh count is never
+                // below it; and the newest of those no probe has seen past
+                // it, up to the cap. Older ones need no boundary: a fresh
+                // count is past them.
+                let acknowledged = floor.checked_sub(1);
+                let mut newer: Vec<usize> = lock(&self.state.pending[surface.index()])
+                    .get(&p)
+                    .map(|pending| {
+                        pending
+                            .iter()
+                            .copied()
+                            .filter(|&n| acknowledged.is_none_or(|a| n > a))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                newer.sort_unstable();
+                newer.dedup();
+                let room = catalog::MAX_BOUNDARIES - usize::from(acknowledged.is_some());
+                if newer.len() > room {
+                    newer.drain(..newer.len() - room);
+                }
+                let writes: Vec<usize> = acknowledged.into_iter().chain(newer).collect();
+                let boundaries: Vec<u64> = if writes.is_empty() {
+                    vec![WRITTEN]
+                } else {
+                    writes.iter().map(|&n| WRITTEN + n as u64).collect()
+                };
+                let n = i64::try_from(p).expect("a product number");
+                let query = FacetQuery {
+                    category: category_of(p, self.config),
+                    filters: vec![Filter::Integer {
+                        attribute: "n".into(),
+                        min: Some(n),
+                        max: Some(n),
+                    }],
+                    facets: vec![Facet::Price {
+                        currency: "BRL".into(),
+                        boundaries,
+                    }],
+                    only_purchasable: false,
+                };
+                let answer = engine.answer::<FacetCountsShape>(tenant, &query, None)?;
+                let counts = answer
+                    .output
+                    .as_ref()
+                    .as_ref()
+                    .ok_or_else(|| missing("counts"))?;
+                // In no band, the index has lost the product's price: as
+                // stale as showing an older one.
+                let Some(band) = counts.facets[0]
+                    .iter()
+                    .position(|count| count.products == 1)
+                else {
+                    return Ok(None);
+                };
+                match &counts.facets[0][band].value {
+                    FacetValue::Price { min: None, .. } => Ok(None),
+                    FacetValue::Price { min: Some(min), .. } => Ok(written(*min)),
+                    _ => Err(missing("price band")),
+                }
+            }
+        }
+    }
+
+    /// The price `surface` shows for product `p`, on a page or a card.
     fn price_on(&self, surface: Surface, p: usize) -> Result<u64> {
         let (engine, tenant) = (self.engine, self.tenant);
         let missing = |what: &str| {
@@ -578,6 +725,7 @@ impl<S: Storage> World<'_, S> {
                     .price_from
                     .clone()
             }
+            Surface::Facets | Surface::Search => unreachable!("read by shown_on"),
         };
         Ok(price.ok_or_else(|| missing("price"))?.amount_minor)
     }

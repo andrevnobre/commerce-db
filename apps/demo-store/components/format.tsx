@@ -22,13 +22,22 @@ export function attributeText(value: AttributeValue): string {
 }
 
 /** Where an answer came from: its version, and a link to explain it. */
-export function AnswerFooter({ version, explain }: { version: Version; explain: string }) {
+/**
+ * The version an answer was read at, and a link to what it is made from;
+ * without `explain`, the answer was computed for this read and kept by
+ * nothing, so there is nothing to explain.
+ */
+export function AnswerFooter({ version, explain }: { version: Version; explain?: string }) {
   return (
     <div className="answer">
       <span>
         answer at <span className="mono">{version.toString()}</span>
       </span>
-      <a href={explain}>explain this answer →</a>
+      {explain ? (
+        <a href={explain}>explain this answer →</a>
+      ) : (
+        <span className="muted">computed for this read from the index, never kept</span>
+      )}
     </div>
   );
 }
