@@ -1,0 +1,22 @@
+[package]
+name = "bench"
+version = "0.0.0"
+description = "The storage benchmark: a catalog's real writes recorded once, replayed into each storage implementation, and the costs reported"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+catalog = { path = "../catalog" }
+measure = { path = "../measure" }
+stats_alloc = "0.1.10"
+storage = { path = "../storage" }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"

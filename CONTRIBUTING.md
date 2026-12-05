@@ -23,7 +23,7 @@ The repository holds a Rust workspace, two SDKs and an example app. CI
 runs everything below on every pull request.
 
 ```sh
-# Rust: storage, keys, catalog, shapes, probe, server
+# Rust: storage, keys, catalog, shapes, probe, bench, server
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked
 cargo test --workspace --locked

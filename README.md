@@ -87,6 +87,14 @@ To measure write-to-visible latency
 cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 ```
 
+To measure the storage layer itself
+([§17](docs/design.md#the-storage-benchmark), results in
+[benchmarks.md](docs/benchmarks.md)):
+
+```sh
+cargo run --release -p bench -- --products 10000 [--json]
+```
+
 ## What is here
 
 | Path | What |
@@ -99,6 +107,8 @@ cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract |
 | [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search |
+| [`crates/bench`](crates/bench) | the storage benchmark: a catalog's real batches replayed into each storage implementation |
+| [`crates/measure`](crates/measure) | latency histogram and seeded randomness shared by the probe and the benchmark |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
 | [`apps/demo-store`](apps/demo-store) | the demo store (Next.js) |
 
