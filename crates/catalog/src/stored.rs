@@ -208,10 +208,42 @@ pub(crate) struct EnumSet {
 
 /// `(t, Documents, chunk)`: the product of each document in the chunk, by
 /// the document's offset in it.
+///
+/// A packed list rather than a map, because a facet count decodes every
+/// chunk its documents are in, and a map of a thousand entries decodes
+/// slowly. Tag 1, the map, is retired.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct DocumentChunk {
-    #[prost(btree_map = "uint32, uint64", tag = "1")]
-    pub products: BTreeMap<u32, u64>,
+    /// The product of the document at each offset, 0 where there is none
+    /// (product ids start at 1), without trailing zeros.
+    #[prost(uint64, repeated, tag = "2")]
+    pub products: Vec<u64>,
+}
+
+impl DocumentChunk {
+    /// The product of the document at `offset`.
+    pub(crate) fn get(&self, offset: u32) -> Option<u64> {
+        self.products
+            .get(offset as usize)
+            .copied()
+            .filter(|&product| product != 0)
+    }
+
+    /// Maps the document at `offset` to `product`, or to none.
+    pub(crate) fn set(&mut self, offset: u32, product: Option<u64>) {
+        let offset = offset as usize;
+        if self.products.len() <= offset {
+            self.products.resize(offset + 1, 0);
+        }
+        self.products[offset] = product.unwrap_or(0);
+        while self.products.last() == Some(&0) {
+            self.products.pop();
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.products.is_empty()
+    }
 }
 
 /// `(t, Idempotency, key)`: what a successful request returned.

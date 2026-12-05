@@ -44,10 +44,6 @@ pub(crate) enum Field {
     },
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 impl Field {
     /// The lowest and highest value the field can hold.
     pub(crate) fn domain(self) -> (i128, i128) {
@@ -92,10 +88,6 @@ pub(crate) fn band(value: i128) -> i64 {
 }
 
 /// The lowest and highest value in `band`, inclusive.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 pub(crate) fn band_bounds(band: i64) -> (i128, i128) {
     let k = band.unsigned_abs();
     if k == 0 {
@@ -123,19 +115,11 @@ fn magnitude_band(magnitude: u128) -> i64 {
 }
 
 /// The `k`-th boundary of the series, from 1: 1, 2, 5, 10, 20, 50, ….
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 fn boundary(k: u64) -> u128 {
     let (decade, step) = ((k - 1) / 3, (k - 1) % 3);
     [1, 2, 5][step as usize] * 10u128.pow(decade as u32)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 impl<Sn: Snapshot> View<Sn> {
     /// The documents whose `field` is between `min` and `max`, both
     /// inclusive; a missing bound is open. Empty when `min` is above `max`.
@@ -203,9 +187,10 @@ impl<Sn: Snapshot> View<Sn> {
     /// ordered keys.
     fn values(&self, field: Field, low: i128, high: i128) -> Result<Postings> {
         let tenant = self.tenant();
+        let documents = layout::RangeDocuments::new(tenant, field);
         self.scan(&layout::range_values(tenant, field, low, high))?
             .iter()
-            .map(|(key, _)| Ok(layout::decode_range_value(tenant, key)?.2))
+            .map(|(key, _)| documents.document(key))
             .collect()
     }
 }

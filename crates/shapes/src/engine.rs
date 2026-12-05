@@ -9,7 +9,7 @@ use catalog::{Ack, Catalog, Observer, Request, Tag, TenantId, Version};
 use storage::Storage;
 
 use crate::store::{Answers, Inserted, Key, Output};
-use crate::{Answer, Error, Result, Shape, evaluate};
+use crate::{Answer, Error, Result, Shape, answer_from, evaluate};
 
 /// How much memory materialized answers may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +33,11 @@ impl Default for Budget {
 pub struct Stats {
     /// Reads answered from a materialized answer.
     pub hits: u64,
-    /// Reads that computed their answer.
+    /// Reads that computed their answer, of shapes whose answers are
+    /// kept.
     pub misses: u64,
+    /// Reads of shapes whose answers are never kept: computed every time.
+    pub computed: u64,
     /// Reads that waited for another read computing the same answer.
     pub coalesced: u64,
     /// Answers kept.
@@ -179,6 +182,7 @@ impl Drop for Landing<'_> {
 struct Counters {
     hits: AtomicU64,
     misses: AtomicU64,
+    computed: AtomicU64,
     coalesced: AtomicU64,
     stored: AtomicU64,
     stale: AtomicU64,
@@ -239,6 +243,14 @@ impl<S: Storage> Engine<S> {
         params: &Sh::Params,
         at_least: Option<Version>,
     ) -> Result<Answer<Arc<Sh::Output>>> {
+        if !Sh::KEPT {
+            bump(&self.shared.stats.computed, 1);
+            let answer = answer_from::<Sh, _>(&self.catalog.read(tenant)?, params, at_least)?;
+            return Ok(Answer {
+                output: Arc::new(answer.output),
+                version: answer.version,
+            });
+        }
         let key = Key::new::<Sh>(params);
         let state = self.shared.tenant(tenant);
         let mut waited = false;
@@ -358,6 +370,7 @@ impl<S: Storage> Engine<S> {
         Stats {
             hits: read(&counters.hits),
             misses: read(&counters.misses),
+            computed: read(&counters.computed),
             coalesced: read(&counters.coalesced),
             stored: read(&counters.stored),
             stale: read(&counters.stale),

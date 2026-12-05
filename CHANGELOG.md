@@ -16,6 +16,10 @@ SDKs without notice: nothing here is for production yet.
   index (#48).
 - Signed integers in the key encoding (`keys`), ordered and in the fewest
   bytes.
+- The `facet_counts` shape: for a category and its subcategories, under
+  the ticked filters, how many products carry each value of each facet
+  asked for, with disjunctive counts and price and integer bands, computed
+  per read from the index (#49).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

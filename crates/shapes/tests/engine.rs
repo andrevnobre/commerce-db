@@ -8,12 +8,13 @@ use std::thread;
 use std::time::Duration;
 
 use catalog::{
-    AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Link, Price, ProductInput,
-    Reader, Request, Status, Tag, TenantId, VariantInput, WriteOp,
+    AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetCount,
+    FacetQuery, FacetValue, Link, Price, ProductInput, Reader, Request, Status, Tag, TenantId,
+    VariantInput, WriteOp,
 };
 use shapes::{
-    Budget, Deps, Engine, GetProduct, ListCategoryPage, PageParams, RelatedBlock, RelatedParams,
-    Shape, Stats,
+    Budget, Deps, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
+    RelatedParams, Shape, Stats,
 };
 use storage::{MemoryStorage, Snapshot};
 
@@ -478,5 +479,54 @@ fn only_the_latest_closures_are_kept() {
     assert!(
         closures.windows(2).all(|w| w[0].version > w[1].version),
         "newest first"
+    );
+}
+
+#[test]
+fn facet_counts_are_computed_on_every_read_and_never_stale() {
+    let (engine, t, _) = engine(Budget::default());
+    let query = FacetQuery {
+        category: "camisetas".into(),
+        filters: vec![],
+        facets: vec![Facet::Values {
+            attribute: "size".into(),
+        }],
+        only_purchasable: false,
+    };
+    let counts = |at_least| {
+        engine
+            .answer::<FacetCountsShape>(t, &query, at_least)
+            .unwrap()
+            .output
+            .as_ref()
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(counts(None).total, 2);
+    assert_eq!(counts(None).total, 2);
+    let stats = engine.stats();
+    assert_eq!((stats.computed, stats.misses, stats.stored), (2, 0, 0));
+    assert_eq!(engine.materialized(t), 0);
+
+    // Read right after the ack: the write is in the counts.
+    let ack = engine
+        .apply(
+            t,
+            &request(
+                "k1",
+                WriteOp::DeleteProduct {
+                    product: "p1".into(),
+                },
+            ),
+        )
+        .unwrap();
+    let after = counts(Some(ack.version));
+    assert_eq!(after.total, 1);
+    assert_eq!(
+        after.facets[0],
+        [FacetCount {
+            value: FacetValue::Value("G".into()),
+            products: 1
+        }]
     );
 }

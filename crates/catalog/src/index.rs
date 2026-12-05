@@ -52,6 +52,12 @@ pub(crate) enum PostingKey {
         /// The value, as above.
         value: u64,
     },
+    /// Documents whose product is directly in category `category`. A
+    /// subtree is the union of its categories' lists.
+    Category {
+        /// The category's id.
+        category: u64,
+    },
     /// Documents whose `field` is in a band of the 1-2-5 series, see
     /// [`ranges::band`].
     Band {
@@ -163,12 +169,9 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
             .get::<stored::DocumentChunk>(&key)?
             .unwrap_or_default();
         for (offset, product) in edits {
-            match product {
-                Some(product) => map.products.insert(offset, product),
-                None => map.products.remove(&offset),
-            };
+            map.set(offset, product);
         }
-        if map.products.is_empty() {
+        if map.is_empty() {
             tx.delete(key)?;
         } else {
             tx.put(key, &map)?;
@@ -189,6 +192,7 @@ pub(crate) fn entries(
     let mut prices: HashMap<u64, stored::Price> = HashMap::new();
     let mut in_stock = HashSet::new();
     let mut withdrawn = HashSet::new();
+    let mut categories = Vec::new();
     for (key, value) in family {
         match ProductKey::decode(tenant, product, key)? {
             ProductKey::Header => header = Some(stored::decode::<stored::ProductHeader>(value)?),
@@ -208,7 +212,8 @@ pub(crate) fn entries(
                     withdrawn.insert(v);
                 }
             }
-            ProductKey::Category(_) | ProductKey::Related(_) => {}
+            ProductKey::Category(c) => categories.push(c),
+            ProductKey::Related(_) => {}
         }
     }
     let Some(header) = header else {
@@ -263,6 +268,9 @@ pub(crate) fn entries(
         if active {
             lists.insert(Entry::List(PostingKey::Active));
         }
+        for &category in &categories {
+            lists.insert(Entry::List(PostingKey::Category { category }));
+        }
         if prices.contains_key(&v) && in_stock.contains(&v) && !withdrawn.contains(&v) {
             lists.insert(Entry::List(PostingKey::Purchasable));
         }
@@ -291,11 +299,6 @@ fn decode_container(bytes: &[u8], key: &[u8]) -> Result<Container> {
         .map_err(|error| Error::Corruption(format!("posting block {key:02X?}: {error}")))
 }
 
-// Read by the tests now, and by the facet and search shapes next.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 impl<Sn: Snapshot> View<Sn> {
     /// The documents in one posting list.
     pub(crate) fn postings(&self, list: &PostingKey) -> Result<Postings> {
@@ -309,21 +312,51 @@ impl<Sn: Snapshot> View<Sn> {
     }
 
     /// The products the documents belong to.
+    #[cfg(test)]
     pub(crate) fn products_of(&self, documents: &Postings) -> Result<Postings> {
-        let mut products = Postings::new();
-        let mut chunk: Option<(u64, stored::DocumentChunk)> = None;
+        Fold::new(self).products(documents)
+    }
+}
+
+/// Folds sets of documents into their products, keeping the `Documents`
+/// chunks it reads, so that the folds of one request read each chunk once.
+pub(crate) struct Fold<'v, Sn> {
+    view: &'v View<Sn>,
+    chunks: HashMap<u64, stored::DocumentChunk>,
+}
+
+impl<'v, Sn: Snapshot> Fold<'v, Sn> {
+    pub(crate) fn new(view: &'v View<Sn>) -> Fold<'v, Sn> {
+        Fold {
+            view,
+            chunks: HashMap::new(),
+        }
+    }
+
+    /// The products the documents belong to.
+    pub(crate) fn products(&mut self, documents: &Postings) -> Result<Postings> {
+        let mut products = Vec::new();
+        let mut current: Option<(u64, &stored::DocumentChunk)> = None;
         for document in documents.iter() {
             let (number, offset) = chunk_of(document);
-            if chunk.as_ref().is_none_or(|(loaded, _)| *loaded != number) {
-                let key = layout::documents(self.tenant(), number);
-                chunk = Some((number, self.get(&key)?.unwrap_or_default()));
-            }
-            let (_, map) = chunk.as_ref().expect("loaded above");
-            let product = map.products.get(&offset).ok_or_else(|| {
+            let map = match current {
+                Some((loaded, map)) if loaded == number => map,
+                _ => {
+                    if !self.chunks.contains_key(&number) {
+                        let key = layout::documents(self.view.tenant(), number);
+                        let chunk = self.view.get(&key)?.unwrap_or_default();
+                        self.chunks.insert(number, chunk);
+                    }
+                    let map = &self.chunks[&number];
+                    current = Some((number, map));
+                    map
+                }
+            };
+            let product = map.get(offset).ok_or_else(|| {
                 Error::Corruption(format!("document {document} belongs to no product"))
             })?;
-            products.insert(*product);
+            products.push(product);
         }
-        Ok(products)
+        Ok(products.into_iter().collect())
     }
 }

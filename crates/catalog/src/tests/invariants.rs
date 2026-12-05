@@ -249,6 +249,7 @@ fn derive_index(
         price: BTreeMap<u64, stored::Price>,
         stock: BTreeMap<u64, i64>,
         unavailable: BTreeSet<u64>,
+        categories: Vec<u64>,
     }
     let mut families: BTreeMap<u64, Family> = BTreeMap::new();
     for (key, value) in stored {
@@ -274,7 +275,8 @@ fn derive_index(
             ProductKey::Availability(v) => {
                 family.unavailable.insert(v);
             }
-            ProductKey::Category(_) | ProductKey::Related(_) => {}
+            ProductKey::Category(c) => family.categories.push(c),
+            ProductKey::Related(_) => {}
         }
     }
 
@@ -291,17 +293,22 @@ fn derive_index(
             assert_ne!(d, 0, "variant {v} of {p} has no document");
             assert!(documents.insert(d), "document {d} used twice");
             bump(max_ids, RecordType::Documents, d);
-            owners
-                .entry(d / DOCUMENTS_PER_CHUNK)
-                .or_default()
-                .products
-                .insert((d % DOCUMENTS_PER_CHUNK) as u32, p);
+            // The packed list, built by hand: offsets, zeros between.
+            let owned = &mut owners.entry(d / DOCUMENTS_PER_CHUNK).or_default().products;
+            let offset = (d % DOCUMENTS_PER_CHUNK) as usize;
+            if owned.len() <= offset {
+                owned.resize(offset + 1, 0);
+            }
+            owned[offset] = p;
 
             let mut add = |list: PostingKey| {
                 lists.entry(list).or_default().insert(d);
             };
             if header.status == stored::Status::Active as i32 {
                 add(PostingKey::Active);
+            }
+            for &category in &family.categories {
+                add(PostingKey::Category { category });
             }
             // The numbers range filters read: its price and integers.
             let mut numbers: Vec<(Field, i128)> = Vec::new();

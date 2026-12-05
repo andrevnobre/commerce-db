@@ -128,3 +128,29 @@ fn decoding_refuses_what_is_not_canonical() {
     sparse[1] = 1;
     assert_eq!(Container::decode(&sparse), Err(DecodeError::SparseBitmap));
 }
+
+proptest! {
+    #[test]
+    fn ids_in_any_order_and_repeated_collect_into_the_set(
+        set in ids(),
+        repeats in proptest::collection::vec(any::<prop::sample::Index>(), 0..64),
+        seed in any::<u64>(),
+    ) {
+        // The ids shuffled by a seeded permutation, with some repeated.
+        let mut list: Vec<u64> = set.iter().copied().collect();
+        if !list.is_empty() {
+            let extra: Vec<u64> = repeats.iter().map(|at| list[at.index(list.len())]).collect();
+            list.extend(extra);
+        }
+        let mut state = seed | 1;
+        for i in (1..list.len()).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            list.swap(i, (state % (i as u64 + 1)) as usize);
+        }
+        let postings: Postings = list.into_iter().collect();
+        check(&postings, &set);
+        prop_assert_eq!(postings, of(&set));
+    }
+}

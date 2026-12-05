@@ -175,7 +175,7 @@ pub(crate) fn rename_enum_value<Sn: Snapshot>(
     )
 }
 
-fn kind_of(def: &stored::Attribute) -> Result<AttributeKind> {
+pub(crate) fn kind_of(def: &stored::Attribute) -> Result<AttributeKind> {
     Ok(match def.kind() {
         stored::AttributeKind::Enum => AttributeKind::Enum,
         stored::AttributeKind::EnumSet => AttributeKind::EnumSet,
@@ -192,7 +192,7 @@ fn kind_of(def: &stored::Attribute) -> Result<AttributeKind> {
 }
 
 impl<Sn: Snapshot> View<Sn> {
-    fn attribute(&self, name: &str) -> Result<Option<(u64, stored::Attribute)>> {
+    pub(crate) fn attribute(&self, name: &str) -> Result<Option<(u64, stored::Attribute)>> {
         let tenant = self.tenant();
         let Some(found) = self.get::<stored::IdRef>(&layout::attribute_by_name(tenant, name))?
         else {

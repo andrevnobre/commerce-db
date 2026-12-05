@@ -255,6 +255,17 @@ impl Container {
         }
     }
 
+    /// The container holding `ids`, which must be ascending, without
+    /// repeats, and not empty.
+    pub(crate) fn from_sorted(ids: Vec<u16>) -> Container {
+        debug_assert!(ids.is_sorted_by(|a, b| a < b));
+        if ids.len() > ARRAY_MAX {
+            Container(Form::Bitmap(to_bitmap(&ids)))
+        } else {
+            Container(Form::Array(ids))
+        }
+    }
+
     /// The canonical container holding the bits of `words`.
     fn from_words(words: Box<[u64; WORDS]>) -> Container {
         let mut container = Container(Form::Bitmap(words));

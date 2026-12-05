@@ -183,12 +183,21 @@ fn by_size<'a>(a: &'a Postings, b: &'a Postings) -> (&'a Postings, &'a Postings)
 }
 
 impl FromIterator<u64> for Postings {
+    /// Sorts the ids first and builds each block whole, so ids in any order
+    /// cost a sort rather than an insertion each into a sorted array.
     fn from_iter<I: IntoIterator<Item = u64>>(ids: I) -> Postings {
-        let mut postings = Postings::new();
-        for id in ids {
-            postings.insert(id);
-        }
-        postings
+        let mut ids: Vec<u64> = ids.into_iter().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let blocks = ids
+            .chunk_by(|a, b| split(*a).0 == split(*b).0)
+            .map(|run| {
+                let block = split(run[0]).0;
+                let lows = run.iter().map(|&id| split(id).1).collect();
+                (block, Container::from_sorted(lows))
+            })
+            .collect();
+        Postings { blocks }
     }
 }
 

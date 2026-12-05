@@ -23,6 +23,12 @@ pub const MAX_RELATED: usize = 100;
 /// `i64`.
 pub const MAX_SCALE: u32 = 18;
 
+/// Most facets one [`FacetQuery`] may count.
+pub const MAX_FACETS: usize = 32;
+
+/// Most boundaries one band facet may cut its values at.
+pub const MAX_BOUNDARIES: usize = 32;
+
 /// A product's lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -448,4 +454,126 @@ pub enum Tag {
     CategoryMembers(String),
     /// An attribute's definition and the names of its enum values.
     Attribute(String),
+}
+
+/// What [`Reader::facet_counts`](crate::Reader::facet_counts) counts: the
+/// products of a category and its subcategories that a storefront shows,
+/// narrowed by filters, and how many of them carry each value of each facet.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FacetQuery {
+    /// The category's external id. Its subcategories are included.
+    pub category: String,
+    /// What the shopper has ticked. At most one filter per attribute and
+    /// one for price; a variant must pass every filter.
+    pub filters: Vec<Filter>,
+    /// What to count, at most [`MAX_FACETS`], each at most once.
+    pub facets: Vec<Facet>,
+    /// Count only variants that can be bought: available, in stock and
+    /// priced. Otherwise every variant of an active product counts.
+    pub only_purchasable: bool,
+}
+
+/// One filter of a [`FacetQuery`]. Bounds are inclusive and in the unit
+/// values are written in: minor units for prices, the scaled integer for
+/// integer attributes. A missing bound is open.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Filter {
+    /// Any of these values of an enum, enum set or bool attribute; `true`
+    /// and `false` for a bool.
+    Values {
+        /// The attribute's name.
+        attribute: String,
+        /// The values, at least one.
+        values: Vec<String>,
+    },
+    /// A range of an integer attribute.
+    Integer {
+        /// The attribute's name.
+        attribute: String,
+        /// The lowest value, inclusive.
+        min: Option<i64>,
+        /// The highest value, inclusive.
+        max: Option<i64>,
+    },
+    /// A range of prices in one currency. Variants priced in another
+    /// currency, or not priced, do not pass it.
+    Price {
+        /// The ISO 4217 code.
+        currency: String,
+        /// The lowest amount, inclusive.
+        min: Option<u64>,
+        /// The highest amount, inclusive.
+        max: Option<u64>,
+    },
+}
+
+/// One facet of a [`FacetQuery`]: what to count. A facet's counts ignore
+/// the filter on its own attribute, or for a price facet, the price
+/// filter, and apply every other one: what the shopper would get by also
+/// ticking that value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Facet {
+    /// Each value of an enum, enum set or bool attribute.
+    Values {
+        /// The attribute's name.
+        attribute: String,
+    },
+    /// Bands of an integer attribute, cut at `boundaries`: below the first,
+    /// from each to just below the next, and from the last up.
+    Integer {
+        /// The attribute's name.
+        attribute: String,
+        /// Strictly increasing, 1 to [`MAX_BOUNDARIES`], above `i64::MIN`.
+        boundaries: Vec<i64>,
+    },
+    /// Bands of prices in one currency, cut as for integers.
+    Price {
+        /// The ISO 4217 code.
+        currency: String,
+        /// Strictly increasing, 1 to [`MAX_BOUNDARIES`], above 0.
+        boundaries: Vec<u64>,
+    },
+}
+
+/// The answer to a [`FacetQuery`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetCounts {
+    /// How many products pass every filter.
+    pub total: u64,
+    /// The counts of each facet, in the query's order.
+    pub facets: Vec<Vec<FacetCount>>,
+}
+
+/// How many products would remain with one more value ticked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetCount {
+    /// The value or band.
+    pub value: FacetValue,
+    /// How many products.
+    pub products: u64,
+}
+
+/// What a [`FacetCount`] counts.
+///
+/// A values facet lists only the values with products, in the order they
+/// were declared, plus any value its own filter ticks, so that a ticked
+/// value never disappears; a band facet lists every band, empty or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FacetValue {
+    /// An attribute value, `true` or `false` for a bool.
+    Value(String),
+    /// A band of an integer attribute, both bounds inclusive.
+    Integer {
+        /// The lowest value; `None` for the first band.
+        min: Option<i64>,
+        /// The highest value; `None` for the last band.
+        max: Option<i64>,
+    },
+    /// A band of prices, both bounds inclusive.
+    Price {
+        /// The lowest amount; `None` for the first band.
+        min: Option<u64>,
+        /// The highest amount; `None` for the last band.
+        max: Option<u64>,
+    },
 }
