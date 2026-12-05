@@ -56,8 +56,13 @@ pub(crate) struct Recovered {
 /// Replays every file of the log in `dir` into `apply`, in order, repairing
 /// a torn tail in the last segment and clearing what an interrupted rewrite
 /// left behind.
+///
+/// `after` is the last batch already kept elsewhere — in the LSM, in table
+/// files — or [`SeqNo::ZERO`]. Segments holding only batches up to it are
+/// removed unread, and the log must continue right after it.
 pub(crate) fn recover(
     dir: &Dir,
+    after: SeqNo,
     apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
 ) -> Result<Recovered> {
     segment::remove_temporaries(dir)?;
@@ -93,6 +98,28 @@ pub(crate) fn recover(
             .partition(|(first, _)| *first <= through);
         covered.extend(old.into_iter().map(|(_, path)| path));
         segments = live;
+    }
+
+    if after > last_seq {
+        // A segment ends where the next one starts, so one is entirely at or
+        // before `after` when its successor starts by `after + 1`. The
+        // segments are removed oldest first, but a crash keeps any subset of
+        // the removals, so any of them may still be here.
+        let next = after.next();
+        let firsts: Vec<SeqNo> = segments.iter().map(|(first, _)| *first).collect();
+        let mut live = Vec::new();
+        for (index, segment) in segments.into_iter().enumerate() {
+            if firsts
+                .get(index + 1)
+                .is_some_and(|following| *following <= next)
+            {
+                covered.push(segment.1);
+            } else {
+                live.push(segment);
+            }
+        }
+        segments = live;
+        last_seq = after;
     }
 
     let recovered = replay_segments(dir, segments, last_seq, apply)?;

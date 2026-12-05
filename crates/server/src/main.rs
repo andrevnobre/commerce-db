@@ -5,13 +5,14 @@
 //! ```
 //!
 //! Listens on 127.0.0.1:50051 by default. Without `--dir` the catalog lives
-//! in memory and is lost on exit; with it, in a log in `PATH`.
+//! in memory and is lost on exit; with it, in an LSM storage in `PATH`. A
+//! directory written by v0.2.0 is refused: load its data again.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use server::{Service, bind};
-use storage::{LogStorage, MemoryStorage};
+use storage::{LsmStorage, MemoryStorage};
 
 const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH]";
 
@@ -59,7 +60,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             Service::on(MemoryStorage::new()).serve(listener).await
         }
         Some(dir) => {
-            let storage = LogStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
+            let storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
             eprintln!("commerce-db: serving on {bound}, from {dir}");
             Service::on(storage).serve(listener).await
         }

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::thread;
 
-use storage::{LogStorage, MemoryStorage, Storage};
+use storage::{LogStorage, LsmStorage, MemoryStorage, Storage};
 
 use super::*;
 use crate::layout;
@@ -504,15 +504,20 @@ fn a_related_block_shows_at_most_100() {
 
 #[test]
 fn ids_survive_a_reopen_and_are_never_reused() {
+    ids_survive_a_reopen(|dir| LogStorage::open(dir).unwrap());
+    ids_survive_a_reopen(|dir| LsmStorage::open(dir).unwrap());
+}
+
+fn ids_survive_a_reopen<S: Storage>(open: impl Fn(&std::path::Path) -> S) {
     let dir = tempfile::tempdir().unwrap();
-    let product_id = |catalog: &Catalog<LogStorage>, t, id: &str| {
+    let product_id = |catalog: &Catalog<S>, t, id: &str| {
         let key = layout::product_by_external_id(t, id);
         let value = catalog.storage().get(&key).unwrap().unwrap();
         stored::decode::<stored::IdRef>(&value).unwrap().id
     };
 
     let (t, first) = {
-        let catalog = Catalog::new(LogStorage::open(dir.path()).unwrap());
+        let catalog = Catalog::new(open(dir.path()));
         let t = catalog.create_tenant("acme").unwrap();
         schema(&catalog, t);
         catalog.put_product(t, &tshirt("p1", &["P"])).unwrap();
@@ -522,7 +527,7 @@ fn ids_survive_a_reopen_and_are_never_reused() {
         (t, second)
     };
 
-    let catalog = Catalog::new(LogStorage::open(dir.path()).unwrap());
+    let catalog = Catalog::new(open(dir.path()));
     assert_eq!(catalog.tenant("acme").unwrap(), Some(t));
     assert!(catalog.product(t, "p1").unwrap().is_some());
     catalog.put_product(t, &tshirt("p3", &["P"])).unwrap();

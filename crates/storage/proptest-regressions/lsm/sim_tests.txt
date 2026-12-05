@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc dfb9cb63c57171751ec633c5a68ac4e9486fa0bdecebbb2ae21393943c408426 # shrinks to actions = [Fault(FlushWrite), CrashDuringWrite { ops: [(0, None)], changes: 11, seed: 15302641787060414948 }]

@@ -1305,6 +1305,92 @@ files. Five decisions:
    (slicing-by-8), still in safe Rust: 3 µs per 4 KiB instead of 11.5,
    which brought a `get` from 10 µs to 3.4 µs. Hardware instructions would need `unsafe`.
 
+### The LSM storage
+
+`LsmStorage` (#66) is the second durable implementation behind the trait:
+a write goes to the log and an ordered memtable; a full memtable is
+frozen and flushed to a table file; a read merges the memtables and the
+tables at its snapshot's sequence number. There is no compaction yet
+(#67), so tables only accumulate. Six decisions:
+
+1. **The memtable is a `BTreeMap` under a read-write lock.** A skip list
+   lets readers run beside an inserting writer with no lock, which is
+   why LevelDB and RocksDB use one, but it needs `unsafe` and memory
+   ordering, for a gain no measurement has shown: the writer holds the
+   lock only for the microseconds an insert takes, after the sync, as
+   `LogStorage`'s index already does, and scans copy 256 versions at a
+   time. A frozen memtable is never written again, so its lock is never
+   contended. A crate (`crossbeam-skiplist`) would put the core of the
+   storage layer outside it. If the benchmark ever shows readers waiting
+   for the writer, the skip list replaces it behind the same type.
+2. **4 MiB memtables, two frozen at most, flushed on a thread of their
+   own.** The size is LevelDB's, not RocksDB's 64 MiB: the benchmark
+   catalog is 7.9 MiB live, and a memtable larger than what is measured
+   would never flush. A write that finds the memtable full freezes it,
+   and waits only if two frozen memtables are already waiting for the
+   flusher — a first, blunt backpressure that #69 refines. At every
+   freeze the log starts a new segment, so each memtable owns whole
+   segments, and once a flush commits, the segments before the flushed
+   point are removed: recovery replays only what no table holds yet. A
+   flush keeps only the newest version of each key, deletions included:
+   a snapshot taken before the freeze keeps reading the memtable itself,
+   and one taken after reads at a sequence number past every version in
+   it. So snapshots need no registry; each holds the `Version` it
+   started from — its memtables and tables, by pointer — which keeps
+   them alive until it is dropped. Tests flush on the writing thread
+   instead, so that a crash after a given number of changes is
+   deterministic.
+3. **The manifest is one small file, rewritten whole and committed by a
+   rename.** It names the live tables, the next file number and the last
+   batch the tables hold. A new version is written under a temporary
+   name, synced, renamed over `MANIFEST`, and the directory synced — the
+   same commit as the log rewrite's. LevelDB's log of changes costs one
+   sync instead of two, but needs its own replay, torn-record handling
+   and periodic rewrite; the manifest changes once per flush, every few
+   MiB of writes, so the second sync is noise. A table is synced, and
+   then its directory, before the manifest names it: the simulated file
+   system keeps directory changes independently, and without that sync a
+   crash kept the manifest's rename but lost the table's name. A crash
+   before the commit leaves a stray table, removed on open.
+4. **A block cache now: 32 MiB of checked data blocks, 16 shards, LRU.**
+   #65 measured that a block's checksum is most of a read; the cache
+   keeps blocks after their check, so a hot read skips the read, the
+   checksum and the copy. Each table's index and filter are held in
+   memory anyway, so only data blocks go through it. Each shard has its
+   own lock and a sixteenth of the capacity.
+5. **Data written by v0.2.0 is refused.** A directory with log files at
+   its top and no manifest is `InvalidInput`, with a message to load the
+   data again; `LogStorage` likewise refuses a directory with a
+   manifest. Migrating would be code that runs once per user, ever,
+   with its own crash cases, and reading both formats would keep two
+   read paths for good. The project is pre-1.0 and its one store, the
+   demo, is seeded by a script.
+6. **`LogStorage` stays through M3.** The benchmark compares v0 with the
+   LSM (`bench --storage log|lsm`), which needs both, and #71 publishes
+   that comparison. Whether it stays after that is decided there.
+
+The server and the probe open an `LsmStorage`. Generated histories run
+it against the in-memory model on the simulated file system — writes,
+reads, scans, snapshots held across flushes, reopenings, errors at each
+step of a flush, and power cuts between operations or after any number
+of changes inside a write or a flush — and the catalog's random request
+test runs on it as well as in memory. Ten bugs were planted to test the
+tests. Eight were caught at once, among them the missing directory sync
+above, removing log segments before the commit, a tombstone that did not
+hide older versions, and tables read oldest first. The ninth showed that
+a check was dead code: a scan skipped tables whose versions were all
+newer than its snapshot, but a snapshot only ever sees tables older than
+itself, so it was removed. The tenth, publishing a batch's sequence
+number before inserting it into the memtable, opens a window of
+nanoseconds that the concurrent test, which checks that each snapshot
+sees exactly its batches, did not hit in five runs; the order is kept by
+review.
+
+The benchmark ([benchmarks](benchmarks.md#lsmstorage-2026-12-05-66))
+shows the trade: 7.1 MiB of heap instead of 86 MiB and a 30 ms reopen
+instead of 0.6 s, against slower reads — 91 tables, each asked in turn,
+until compaction merges them.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:

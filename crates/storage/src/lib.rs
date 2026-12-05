@@ -3,10 +3,10 @@
 //! Everything above this crate — shapes, indexes, the invalidation closure —
 //! talks to storage only through the [`Storage`] and [`Snapshot`] traits, so
 //! the implementation can change underneath without the layers above
-//! noticing. It starts as a write-ahead log with an ordered in-memory index
-//! ([`LogStorage`]) and grows into an LSM in steps. [`MemoryStorage`] is the
-//! reference model the durable implementations are tested against. See
-//! `docs/design.md` §13 and `docs/roadmap.md` M0.
+//! noticing. It started as a write-ahead log with an ordered in-memory index
+//! ([`LogStorage`]) and grows into an LSM in steps ([`LsmStorage`]).
+//! [`MemoryStorage`] is the reference model the durable implementations are
+//! tested against. See `docs/design.md` §13 and `docs/roadmap.md` M0 and M3.
 //!
 //! # The contract
 //!
@@ -34,6 +34,7 @@ mod batch;
 mod error;
 mod fault;
 mod log_storage;
+mod lsm;
 mod memory;
 mod range;
 mod seq;
@@ -45,6 +46,7 @@ pub use batch::{Op, WriteBatch};
 pub use bytes::Bytes;
 pub use error::{Error, Result};
 pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
+pub use lsm::{LsmOptions, LsmSnapshot, LsmStats, LsmStorage};
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;

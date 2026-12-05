@@ -1,0 +1,434 @@
+use std::fs;
+use std::thread;
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::LogStorage;
+
+/// Memtables of a few hundred bytes, so a handful of writes flushes.
+fn tiny(background_flush: bool) -> LsmOptions {
+    LsmOptions {
+        memtable_size: 256,
+        table: TableOptions {
+            block_size: 128,
+            ..TableOptions::default()
+        },
+        background_flush,
+        ..LsmOptions::default()
+    }
+}
+
+fn open_with(dir: &TempDir, options: LsmOptions) -> LsmStorage {
+    LsmStorage::open_with(&Dir::real(dir.path()), options).unwrap()
+}
+
+fn open(dir: &TempDir) -> LsmStorage {
+    open_with(dir, tiny(false))
+}
+
+fn scan<S: Snapshot>(snapshot: &S, range: KeyRange, direction: Direction) -> Vec<(Bytes, Bytes)> {
+    snapshot
+        .scan(&range, direction)
+        .collect::<Result<_>>()
+        .unwrap()
+}
+
+fn all<S: Storage>(storage: &S) -> Vec<(Bytes, Bytes)> {
+    scan(
+        &storage.snapshot().unwrap(),
+        KeyRange::all(),
+        Direction::Forward,
+    )
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn tables(dir: &TempDir) -> usize {
+    names(dir.path())
+        .iter()
+        .filter(|name| name.ends_with(".sst"))
+        .count()
+}
+
+#[test]
+fn reads_back_writes_through_flushes_and_reopening() {
+    let dir = TempDir::new().unwrap();
+    {
+        let storage = open(&dir);
+        assert_eq!(storage.get(b"k").unwrap(), None);
+        for i in 0..50 {
+            storage.put("k", format!("v{i}")).unwrap();
+            storage
+                .put(format!("other/{i:02}"), "x".repeat(20))
+                .unwrap();
+        }
+        storage.put("gone", "x").unwrap();
+        storage.delete("gone").unwrap();
+        assert!(storage.stats().unwrap().tables > 3, "small memtables flush");
+        assert_eq!(storage.get(b"k").unwrap(), Some(Bytes::from("v49")));
+        assert_eq!(storage.get(b"gone").unwrap(), None);
+    }
+    let storage = open(&dir);
+    assert_eq!(storage.get(b"k").unwrap(), Some(Bytes::from("v49")));
+    assert_eq!(storage.get(b"gone").unwrap(), None);
+    assert_eq!(storage.snapshot().unwrap().seq(), SeqNo::new(102));
+    assert_eq!(storage.put("k", "v50").unwrap(), SeqNo::new(103));
+    assert_eq!(all(&storage).len(), 51);
+}
+
+#[test]
+fn empty_batch_returns_the_latest_sequence() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    storage.put("a", "1").unwrap();
+    assert_eq!(storage.write(WriteBatch::new()).unwrap(), SeqNo::new(1));
+    storage.flush().unwrap();
+    drop(storage);
+    let storage = open(&dir);
+    assert_eq!(storage.write(WriteBatch::new()).unwrap(), SeqNo::new(1));
+}
+
+#[test]
+fn a_snapshot_reads_the_same_through_flushes() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    storage.put("stock", "10").unwrap();
+    let before = storage.snapshot().unwrap();
+    for stock in (0..30).rev() {
+        storage.put("stock", stock.to_string()).unwrap();
+        storage
+            .put(format!("filler/{stock:02}"), "y".repeat(30))
+            .unwrap();
+    }
+    storage.delete("stock").unwrap();
+    storage.flush().unwrap();
+
+    assert_eq!(before.get(b"stock").unwrap(), Some(Bytes::from("10")));
+    assert_eq!(all(&storage).len(), 30);
+    assert_eq!(
+        scan(&before, KeyRange::all(), Direction::Reverse),
+        vec![(Bytes::from("stock"), Bytes::from("10"))]
+    );
+    assert_eq!(storage.get(b"stock").unwrap(), None);
+}
+
+#[test]
+fn a_flush_keeps_one_version_per_key() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(
+        &dir,
+        LsmOptions {
+            memtable_size: 1 << 20,
+            ..tiny(false)
+        },
+    );
+    for i in 0..100 {
+        storage.put("price", i.to_string()).unwrap();
+    }
+    storage.flush().unwrap();
+    let stats = storage.stats().unwrap();
+    assert_eq!(stats.tables, 1);
+    let table = &storage.shared.read_state().unwrap().version.tables[0];
+    assert_eq!(table.meta.entries, 1);
+    assert_eq!(storage.get(b"price").unwrap(), Some(Bytes::from("99")));
+}
+
+#[test]
+fn scans_merge_memtables_and_tables_in_both_directions() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    // Spread versions of the same keys over several tables and the
+    // memtable: puts, overwrites and deletions.
+    for round in 0..4 {
+        for key in ["a", "b", "c", "d", "e", "f"] {
+            storage.put(key, format!("{key}{round}")).unwrap();
+        }
+        storage.delete(["b", "d", "f", "a"][round]).unwrap();
+        if round < 3 {
+            storage.flush().unwrap();
+        }
+    }
+    let snapshot = storage.snapshot().unwrap();
+    let pairs = |items: &[&str]| -> Vec<(Bytes, Bytes)> {
+        items
+            .iter()
+            .map(|k| (Bytes::from(k.to_string()), Bytes::from(format!("{k}3"))))
+            .collect()
+    };
+    assert_eq!(
+        scan(&snapshot, KeyRange::all(), Direction::Forward),
+        pairs(&["b", "c", "d", "e", "f"])
+    );
+    assert_eq!(
+        scan(&snapshot, KeyRange::between("b", "e"), Direction::Reverse),
+        pairs(&["d", "c", "b"])
+    );
+    let open_ends = KeyRange::new(Bound::Excluded("b".into()), Bound::Included("e".into()));
+    assert_eq!(
+        scan(&snapshot, open_ends.clone(), Direction::Forward),
+        pairs(&["c", "d", "e"])
+    );
+    assert_eq!(
+        scan(&snapshot, open_ends, Direction::Reverse),
+        pairs(&["e", "d", "c"])
+    );
+    assert!(scan(&snapshot, KeyRange::between("e", "a"), Direction::Forward).is_empty());
+}
+
+#[test]
+fn scans_lazily_across_chunks_while_writes_and_flushes_continue() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(&dir, tiny(true));
+    let count = 3 * 256 + 7;
+    let key = |i: usize| format!("product/{i:05}");
+    let mut batch = WriteBatch::new();
+    for i in 0..count {
+        batch.put(key(i), format!("v{i}")).unwrap();
+    }
+    storage.write(batch).unwrap();
+
+    let snapshot = storage.snapshot().unwrap();
+    let expected = all(&storage);
+    for direction in [Direction::Forward, Direction::Reverse] {
+        let mut seen = Vec::new();
+        for pair in snapshot.scan(&KeyRange::prefix("product/"), direction) {
+            seen.push(pair.unwrap());
+            if seen.len() % 100 == 0 {
+                let i = seen.len();
+                storage.put(key(i), "changed").unwrap();
+                storage.delete(key(i + 1)).unwrap();
+                storage.put(format!("{}-new", key(i)), "new").unwrap();
+            }
+        }
+        if direction == Direction::Reverse {
+            seen.reverse();
+        }
+        assert_eq!(seen, expected, "{direction:?}");
+    }
+}
+
+#[test]
+fn the_log_keeps_only_what_is_not_flushed() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..40 {
+        storage.put(format!("k{i:02}"), "z".repeat(40)).unwrap();
+    }
+    storage.flush().unwrap();
+    // Every memtable is in a table: only the active segment is left.
+    assert_eq!(
+        names(&dir.path().join("wal")).len(),
+        2,
+        "LOCK and one segment"
+    );
+    storage.put("after", "flush").unwrap();
+    drop(storage);
+    let storage = open(&dir);
+    assert_eq!(storage.get(b"after").unwrap(), Some(Bytes::from("flush")));
+    assert_eq!(
+        storage.get(b"k00").unwrap(),
+        Some(Bytes::from("z".repeat(40)))
+    );
+}
+
+#[test]
+fn strays_from_an_unfinished_flush_are_removed() {
+    let dir = TempDir::new().unwrap();
+    {
+        let storage = open(&dir);
+        storage.put("a", "1").unwrap();
+        storage.flush().unwrap();
+    }
+    fs::write(dir.path().join(Manifest::table_name(99)), b"half a table").unwrap();
+    fs::write(dir.path().join(manifest::TEMPORARY), b"half a manifest").unwrap();
+    let storage = open(&dir);
+    assert_eq!(tables(&dir), 1);
+    assert!(!dir.path().join(manifest::TEMPORARY).exists());
+    assert_eq!(storage.get(b"a").unwrap(), Some(Bytes::from("1")));
+}
+
+#[test]
+fn a_failed_flush_stops_writes_and_loses_nothing() {
+    let dir = TempDir::new().unwrap();
+    for point in [Point::FlushWrite, Point::ManifestWrite, Point::ManifestSync] {
+        {
+            let storage = open(&dir);
+            storage.put(format!("{point:?}"), "kept").unwrap();
+            fault::arm(point);
+            assert!(
+                matches!(storage.flush(), Err(Error::Failed(_))),
+                "{point:?}"
+            );
+            assert!(!fault::disarm());
+            assert!(matches!(storage.put("b", "2"), Err(Error::Failed(_))));
+            // Reads still work.
+            assert_eq!(
+                storage.get(format!("{point:?}").as_bytes()).unwrap(),
+                Some(Bytes::from("kept"))
+            );
+        }
+        let storage = open(&dir);
+        assert_eq!(
+            storage.get(format!("{point:?}").as_bytes()).unwrap(),
+            Some(Bytes::from("kept"))
+        );
+        storage.put("b", "2").unwrap();
+    }
+}
+
+#[test]
+fn damage_in_a_table_is_reported_not_served() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    storage.put("price/1", "a-distinctive-value").unwrap();
+    storage.put("price/2", "fine").unwrap();
+    storage.flush().unwrap();
+    drop(storage);
+
+    let path = dir.path().join(Manifest::table_name(1));
+    let mut data = fs::read(&path).unwrap();
+    let at = data
+        .windows(19)
+        .position(|w| w == b"a-distinctive-value")
+        .unwrap();
+    data[at] ^= 0x01;
+    fs::write(&path, data).unwrap();
+
+    let storage = open_with(
+        &dir,
+        LsmOptions {
+            block_cache: 0,
+            ..tiny(false)
+        },
+    );
+    assert!(matches!(storage.get(b"price/1"), Err(Error::Corruption(_))));
+    let results: Vec<_> = storage
+        .snapshot()
+        .unwrap()
+        .scan(&KeyRange::all(), Direction::Forward)
+        .collect();
+    assert!(matches!(results[..], [Err(Error::Corruption(_))]));
+}
+
+#[test]
+fn a_missing_table_is_corruption() {
+    let dir = TempDir::new().unwrap();
+    {
+        let storage = open(&dir);
+        storage.put("a", "1").unwrap();
+        storage.flush().unwrap();
+    }
+    fs::remove_file(dir.path().join(Manifest::table_name(1))).unwrap();
+    assert!(matches!(
+        LsmStorage::open_with(&Dir::real(dir.path()), tiny(false)),
+        Err(Error::Corruption(_))
+    ));
+}
+
+#[test]
+fn the_two_storages_refuse_each_others_directories() {
+    let old = TempDir::new().unwrap();
+    {
+        let storage = LogStorage::open(old.path()).unwrap();
+        storage.put("a", "1").unwrap();
+    }
+    let refused = LsmStorage::open(old.path()).unwrap_err();
+    assert!(
+        matches!(&refused, Error::InvalidInput(m) if m.contains("LogStorage")),
+        "{refused}"
+    );
+    assert!(!old.path().join(manifest::NAME).exists(), "left as it was");
+
+    let new = TempDir::new().unwrap();
+    open(&new).put("a", "1").unwrap();
+    assert!(matches!(
+        LogStorage::open(new.path()),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn only_one_storage_opens_a_directory() {
+    let dir = TempDir::new().unwrap();
+    let first = open(&dir);
+    assert!(matches!(
+        LsmStorage::open_with(&Dir::real(dir.path()), tiny(false)),
+        Err(Error::Io(_))
+    ));
+    drop(first);
+    open(&dir);
+}
+
+#[test]
+fn readers_and_writers_run_concurrently_with_background_flushes() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(&dir, tiny(true));
+    thread::scope(|scope| {
+        for writer in 0..4 {
+            let storage = &storage;
+            scope.spawn(move || {
+                for i in 0..100 {
+                    let mut batch = WriteBatch::new();
+                    // Both keys of a pair always land together.
+                    batch
+                        .put(format!("w{writer}/{i:03}/a"), "x")
+                        .unwrap()
+                        .put(format!("w{writer}/{i:03}/b"), "x")
+                        .unwrap();
+                    storage.write(batch).unwrap();
+                }
+            });
+        }
+        for _ in 0..4 {
+            let storage = &storage;
+            scope.spawn(move || {
+                for _ in 0..100 {
+                    let snapshot = storage.snapshot().unwrap();
+                    let forward = scan(&snapshot, KeyRange::all(), Direction::Forward);
+                    // Every batch adds two new keys: a snapshot sees exactly
+                    // the batches up to its sequence number.
+                    assert_eq!(
+                        forward.len() as u64,
+                        2 * snapshot.seq().get(),
+                        "saw a batch partly or not at all"
+                    );
+                    let mut reverse = scan(&snapshot, KeyRange::all(), Direction::Reverse);
+                    reverse.reverse();
+                    assert_eq!(forward, reverse);
+                }
+            });
+        }
+    });
+    assert_eq!(storage.snapshot().unwrap().seq(), SeqNo::new(400));
+    assert_eq!(all(&storage).len(), 800);
+    storage.flush().unwrap();
+    let stats = storage.stats().unwrap();
+    assert_eq!(stats.memtables, 1);
+    assert!(stats.tables > 10);
+    drop(storage);
+    assert_eq!(all(&open(&dir)).len(), 800);
+}
+
+#[test]
+fn hot_reads_come_from_the_block_cache() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..20 {
+        storage.put(format!("k{i:02}"), "v".repeat(30)).unwrap();
+    }
+    storage.flush().unwrap();
+    for _ in 0..10 {
+        storage.get(b"k05").unwrap().unwrap();
+    }
+    let cache = storage.stats().unwrap().cache;
+    assert_eq!(cache.misses, 1);
+    assert_eq!(cache.hits, 9);
+}

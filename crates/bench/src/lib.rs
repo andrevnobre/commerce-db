@@ -33,7 +33,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use measure::{Histogram, Rng};
-use storage::{Bytes, Direction, KeyRange, LogStorage, Snapshot as _, Storage};
+use storage::{Bytes, Direction, KeyRange, LogStorage, LsmStorage, Snapshot as _, Storage};
 
 pub use dataset::Recording;
 
@@ -86,6 +86,20 @@ pub trait Subject: Storage + Sized {
     /// Reclaims dead space the way this implementation does, finishing
     /// before it returns.
     fn compact(&self) -> storage::Result<()>;
+}
+
+impl Subject for LsmStorage {
+    const NAME: &'static str = "lsm";
+
+    fn open(dir: &Path) -> storage::Result<LsmStorage> {
+        LsmStorage::open(dir)
+    }
+
+    /// Until compaction exists (#67), the LSM's only way to reclaim space is
+    /// a flush: the log behind every flushed memtable is removed.
+    fn compact(&self) -> storage::Result<()> {
+        self.flush()
+    }
 }
 
 impl Subject for LogStorage {
@@ -303,17 +317,21 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
     })
 }
 
-/// The size of each file in `dir`, by name.
+/// The size of each file under `dir`, by its path inside it.
 fn files(dir: &Path) -> Result<BTreeMap<String, u64>> {
     let mut files = BTreeMap::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        if metadata.is_file() {
-            files.insert(
-                entry.file_name().to_string_lossy().into_owned(),
-                metadata.len(),
-            );
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(current) = dirs.pop() {
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                dirs.push(entry.path());
+            } else if metadata.is_file() {
+                let path = entry.path();
+                let name = path.strip_prefix(dir).unwrap_or(&path);
+                files.insert(name.to_string_lossy().into_owned(), metadata.len());
+            }
         }
     }
     Ok(files)

@@ -148,3 +148,14 @@ fn a_wrong_storage_gets_no_report() {
         Err(Error::Wrong(_))
     ));
 }
+
+#[test]
+fn the_lsm_runs_through_the_same_harness() {
+    let config = small();
+    let recording = record(&config).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = run::<LsmStorage>(&recording, dir.path(), &config).unwrap();
+    assert_eq!(report.get.count(), 200);
+    assert_eq!(report.scan_reverse.count(), 50);
+    assert!(report.disk_written >= report.live_bytes);
+}

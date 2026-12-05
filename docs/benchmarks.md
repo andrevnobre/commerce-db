@@ -57,6 +57,70 @@ What it says:
   64 MiB; a smaller store has everything in the active segment, and
   `compact()` reclaims nothing (try `--products 2000`).
 
+### `LsmStorage`, 2026-12-05 (#66)
+
+Same machine. Both storages were run one after the other, so the two
+compare; the `LogStorage` numbers differ a little from the baseline above. No compaction yet (#67): after the import, 91 tables.
+
+```sh
+cargo run --release -p bench -- --storage lsm
+cargo run --release -p bench -- --storage log
+```
+
+```text
+storage: lsm on macos aarch64
+data: 10000 products (40 per category), seed 1: 223034 live keys, 7.9 MiB live, 378.6 MiB written
+load: 989 batches in 5.96s (166 batches/s)
+latency (warm reads, closed loop):
+                 count       p50       p90       p99     p99.9    p99.99       max
+load               989    5.34ms   10.09ms   14.81ms   19.34ms   19.34ms   19.34ms
+write             2000    2.97ms    3.93ms    4.42ms    9.96ms   12.86ms   12.86ms
+get              20000     3.1µs     5.7µs    15.2µs    30.2µs    49.2µs    60.1µs
+get_missing      20000     3.6µs     5.0µs    11.8µs    23.8µs    42.2µs    43.8µs
+scan_forward      2000   593.9µs   872.4µs   974.8µs    1.01ms   11.59ms   11.59ms
+scan_reverse      2000   585.7µs   868.4µs   978.9µs    1.00ms    1.22ms    1.22ms
+open: reopen 40.00ms, heap held 7.1 MiB (32.0 MiB per million keys)
+disk: 76.6 MiB after writes (space amp 9.74), compaction 23.57ms wrote 92.8 KiB, 74.1 MiB after (space amp 9.42), reopen after 10.09ms
+write amplification at least 0.20
+
+storage: log (v0) on macos aarch64
+data: 10000 products (40 per category), seed 1: 223034 live keys, 7.9 MiB live, 378.6 MiB written
+load: 989 batches in 4.80s (206 batches/s)
+latency (warm reads, closed loop):
+                 count       p50       p90       p99     p99.9    p99.99       max
+load               989    4.95ms    7.11ms    9.57ms   13.43ms   13.43ms   13.43ms
+write             2000    1.95ms    3.46ms    4.06ms    6.06ms    8.91ms    8.91ms
+get              20000     1.2µs     1.4µs     2.3µs     5.0µs    12.7µs   735.7µs
+get_missing      20000     166ns     209ns     333ns     459ns     587ns     3.3µs
+scan_forward      2000    29.6µs    36.6µs    41.5µs    57.3µs   259.2µs   259.2µs
+scan_reverse      2000    30.0µs    36.6µs    41.2µs    53.2µs    58.1µs    58.1µs
+open: reopen 549.15ms, heap held 86.3 MiB (386.9 MiB per million keys)
+disk: 382.9 MiB after writes (space amp 48.64), compaction 589.48ms wrote 10.7 MiB, 11.0 MiB after (space amp 1.40), reopen after 60.29ms
+write amplification at least 1.04
+```
+
+What it says:
+
+- **Memory and start-up: what M3 is for.** 7.1 MiB of heap instead of
+  86 MiB — 12 times less, and it no longer grows with the keys: what is
+  left is the open tables' indexes and filters, the memtable and the
+  block cache. Reopening replays only the log after the last flush:
+  40 ms instead of 0.55 s.
+- **Reads pay for the missing compaction.** 91 tables, each asked in
+  turn. A missing key costs a Bloom filter probe per table, about 40 ns
+  each: 3.6 µs instead of 166 ns. A scan positions a cursor in every
+  table, reading and checking a block in each: 0.6 ms instead of 30 µs.
+  Compaction (#67) merges them into a few non-overlapping files.
+- **Less disk.** A flush keeps only the newest version of each key, so
+  the 378.6 MiB the catalog asked to write became 76.6 MiB of tables;
+  "compaction" here is only the last flush, which leaves the log empty.
+- **Writes got slower, and it is not yet explained.** 2.97 ms at the
+  median instead of 1.95 ms, and the import 24% slower. The likely cause
+  is the flusher's syncs — table, directory, manifest, directory, about
+  five `F_FULLFSYNC` per flush, each flushing the whole drive cache —
+  competing with the log's. To be checked in #71, before the comparison
+  is published.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

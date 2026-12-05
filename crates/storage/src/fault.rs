@@ -36,6 +36,14 @@ pub(crate) enum Point {
     CompactRetire,
     /// Removing a file of the log, after the first one of a removal.
     RemoveFile,
+    /// Writing a flushed memtable's table file. Half the table is written
+    /// before the error.
+    FlushWrite,
+    /// Writing the new manifest under its temporary name. Half of it is
+    /// written before the error.
+    ManifestWrite,
+    /// Syncing the new manifest before its rename.
+    ManifestSync,
 }
 
 #[cfg(test)]

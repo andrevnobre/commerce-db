@@ -26,6 +26,14 @@ SDKs without notice: nothing here is for production yet.
   snapshot or by a cursor in either direction (#65).
 - CRC-32C is computed eight bytes at a time: 3 µs per 4 KiB instead of
   11.5 µs.
+- `LsmStorage`: writes go to the log and a memtable, full memtables are
+  flushed to tables in the background, a manifest names the live tables,
+  and reads merge memtables and tables at their snapshot; a block cache
+  keeps checked data blocks. Only the log after the flushed point is
+  replayed on open, and keys no longer live in memory. The server and
+  the probe use it (#66).
+- **Breaking:** a data directory written by v0.2.0 is refused; load the
+  data again. `bench --storage lsm` measures the new storage.
 
 ## v0.2.0 — 2026-12-05
 

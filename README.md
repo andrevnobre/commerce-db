@@ -57,7 +57,8 @@ npm run seed -- loja-demo                     # a store with 24 products
 npm run dev                                   # http://localhost:3000
 ```
 
-Add `-- --dir PATH` to the server to keep the data in a log on disk.
+Add `-- --dir PATH` to the server to keep the data on disk (a directory
+written by v0.2.0 is refused: seed it again).
 
 From code, through an SDK — [Go](sdk/go) or [TypeScript](sdk/ts):
 
