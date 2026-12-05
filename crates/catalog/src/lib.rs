@@ -35,6 +35,7 @@ mod model;
 mod products;
 mod ranges;
 mod record;
+mod search;
 mod stored;
 mod tags;
 mod terms;

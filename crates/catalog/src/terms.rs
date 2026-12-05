@@ -133,10 +133,6 @@ pub(crate) struct PrefixMatches {
 /// walk crosses pages.
 const PAGE: usize = if cfg!(test) { 7 } else { 512 };
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until search uses it")
-)]
 impl<Sn: Snapshot> View<Sn> {
     /// The documents carrying `term`, as `text::analyze` makes it, by where
     /// they carry it. A field without the term is absent.

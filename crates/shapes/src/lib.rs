@@ -12,6 +12,8 @@
 //! - [`RelatedBlock`]: the products a product's related block shows.
 //! - [`FacetCountsShape`]: the facet counts of a category, under filters;
 //!   computed per read from the attribute index, never kept.
+//! - [`SearchProducts`]: text, filters and facet counts in one query,
+//!   ordered and paginated; computed per read, never kept.
 //!
 //! Answers are projections for a storefront, not records: variant
 //! attributes come merged with the product's, whether a variant can be
@@ -31,6 +33,7 @@ mod facet_counts;
 mod get_product;
 mod list_category_page;
 mod related_block;
+mod search_products;
 mod store;
 mod view;
 
@@ -46,6 +49,7 @@ pub use facet_counts::FacetCountsShape;
 pub use get_product::GetProduct;
 pub use list_category_page::{CategoryPage, ListCategoryPage, MAX_PAGE_SIZE, PageParams};
 pub use related_block::{MAX_RELATED_LIMIT, RelatedBlock, RelatedParams};
+pub use search_products::{SearchPage, SearchProducts};
 pub use view::{CategoryRef, ProductCard, ProductView, VariantView};
 
 /// A read with a name, typed parameters and a typed answer.

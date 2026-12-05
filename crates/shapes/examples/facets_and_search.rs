@@ -1,7 +1,8 @@
-//! How long `facet_counts` takes on a large catalog, computed per read.
+//! How long `facet_counts` and `search_products` take on a large catalog,
+//! computed per read.
 //!
 //! ```text
-//! cargo run --release -p shapes --example facet_counts [-- PRODUCTS]
+//! cargo run --release -p shapes --example facets_and_search [-- PRODUCTS]
 //! ```
 //!
 //! Builds a tenant in memory: PRODUCTS products (20,000 by default) of five
@@ -23,7 +24,8 @@ use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetQuery, Filter,
     Price, ProductInput, Status, VariantInput,
 };
-use shapes::{FacetCountsShape, answer};
+use catalog::{SearchQuery, Sort};
+use shapes::{FacetCountsShape, SearchProducts, answer};
 use storage::MemoryStorage;
 
 const SIZES: [&str; 5] = ["PP", "P", "M", "G", "GG"];
@@ -32,6 +34,24 @@ const COLOURS: [&str; 8] = [
 ];
 const MATERIALS: [&str; 4] = ["cotton", "polyester", "linen", "elastane"];
 const LEAVES: usize = 10;
+const KINDS: [&str; 6] = [
+    "Camiseta", "Regata", "Camisa", "Moletom", "Bermuda", "Jaqueta",
+];
+const ADJECTIVES: [&str; 6] = [
+    "Básica",
+    "Estampada",
+    "Lisa",
+    "Oversized",
+    "Slim",
+    "Esportiva",
+];
+const PHRASES: [&str; 5] = [
+    "Tecido macio e confortável, ideal para o dia a dia",
+    "Algodão orgânico com toque suave",
+    "Modelagem ampla, gola redonda e mangas curtas",
+    "Peça versátil que combina com jeans e bermudas",
+    "Lavar à mão, não usar alvejante",
+];
 
 /// A small deterministic generator, so every run builds the same catalog.
 struct Rng(u64);
@@ -119,8 +139,16 @@ fn main() {
             } else {
                 Status::Active
             },
-            title: id.clone(),
-            description: String::new(),
+            title: format!(
+                "{} {} {}",
+                KINDS[rng.below(KINDS.len() as u64) as usize],
+                ADJECTIVES[rng.below(ADJECTIVES.len() as u64) as usize],
+                colour
+            ),
+            description: (0..2)
+                .map(|_| PHRASES[rng.below(PHRASES.len() as u64) as usize])
+                .collect::<Vec<_>>()
+                .join(". "),
             attributes: Attributes::from([
                 ("colour".into(), AttributeValue::Enum(colour.into())),
                 ("material".into(), AttributeValue::EnumSet(materials)),
@@ -234,6 +262,65 @@ fn main() {
                 .unwrap();
             times.push(started.elapsed());
             total = counts.total;
+        }
+        times.sort();
+        println!(
+            "{name:<34} {total:>10} {:>10.2?} {:>10.2?}",
+            times[times.len() / 2],
+            times[times.len() * 99 / 100]
+        );
+    }
+
+    let searches = [
+        ("\"camiseta\", relevance", "camiseta ", Sort::Relevance),
+        (
+            "\"camiseta preta\", relevance",
+            "camiseta black ",
+            Sort::Relevance,
+        ),
+        ("\"cami\" (typing), relevance", "cami", Sort::Relevance),
+        (
+            "\"camiseta\", lowest price",
+            "camiseta ",
+            Sort::PriceLowest {
+                currency: "BRL".into(),
+            },
+        ),
+        ("\"algodao\", newest", "algodao ", Sort::Newest),
+        (
+            "no text, lowest price",
+            "",
+            Sort::PriceLowest {
+                currency: "BRL".into(),
+            },
+        ),
+    ];
+    println!();
+    println!(
+        "{:<34} {:>10} {:>10} {:>10}",
+        "search (6 facets, page of 24)", "products", "p50", "p99"
+    );
+    for (name, text, sort) in searches {
+        let query = SearchQuery {
+            text: text.into(),
+            category: None,
+            filters: vec![],
+            facets: facets(vec![200, 500]),
+            only_purchasable: false,
+            sort,
+            page: 0,
+            size: 24,
+        };
+        let mut times: Vec<Duration> = Vec::new();
+        let mut total = 0;
+        for _ in 0..50 {
+            let started = Instant::now();
+            let page = answer::<SearchProducts, _>(&catalog, t, &query, None)
+                .unwrap()
+                .output
+                .unwrap();
+            times.push(started.elapsed());
+            total = page.total;
         }
         times.sort();
         println!(

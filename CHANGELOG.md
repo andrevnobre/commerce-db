@@ -28,6 +28,10 @@ SDKs without notice: nothing here is for production yet.
   attributes and SKU, by field, kept in the write path, with prefix lookup
   over the sorted keys and enum value names searchable through a
   dictionary that a rename rewrites without touching products (#51).
+- The `search_products` shape: every word typed, the last as a prefix,
+  combined with filters and facet counts, ordered by a weighted match
+  score, newest, price or category rank, a stable page at a time, computed
+  per read (#52).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

@@ -362,8 +362,22 @@ impl<'v, Sn: Snapshot> Fold<'v, Sn> {
     }
 
     /// The products the documents belong to.
+    ///
+    /// Documents come in order, so consecutive ones share a chunk: the
+    /// chunk in hand serves until a document leaves it, which keeps the
+    /// cost per document at one vector index rather than a map lookup.
     pub(crate) fn products(&mut self, documents: &Postings) -> Result<Postings> {
-        let mut products = Vec::new();
+        let mut products = Vec::with_capacity(documents.len() as usize);
+        self.each(documents, |_, product| products.push(product))?;
+        Ok(products.into_iter().collect())
+    }
+
+    /// Calls `visit` with each document and its product, in document order.
+    pub(crate) fn each(
+        &mut self,
+        documents: &Postings,
+        mut visit: impl FnMut(u64, u64),
+    ) -> Result<()> {
         let mut current: Option<(u64, &stored::DocumentChunk)> = None;
         for document in documents.iter() {
             let (number, offset) = chunk_of(document);
@@ -371,8 +385,7 @@ impl<'v, Sn: Snapshot> Fold<'v, Sn> {
                 Some((loaded, map)) if loaded == number => map,
                 _ => {
                     if !self.chunks.contains_key(&number) {
-                        let key = layout::documents(self.view.tenant(), number);
-                        let chunk = self.view.get(&key)?.unwrap_or_default();
+                        let chunk = self.read(number)?;
                         self.chunks.insert(number, chunk);
                     }
                     let map = &self.chunks[&number];
@@ -380,11 +393,29 @@ impl<'v, Sn: Snapshot> Fold<'v, Sn> {
                     map
                 }
             };
-            let product = map.get(offset).ok_or_else(|| {
-                Error::Corruption(format!("document {document} belongs to no product"))
-            })?;
-            products.push(product);
+            visit(document, map.get(offset).ok_or_else(|| orphan(document))?);
         }
-        Ok(products.into_iter().collect())
+        Ok(())
     }
+
+    /// The product a document belongs to.
+    pub(crate) fn product(&mut self, document: u64) -> Result<u64> {
+        let (number, offset) = chunk_of(document);
+        if !self.chunks.contains_key(&number) {
+            let chunk = self.read(number)?;
+            self.chunks.insert(number, chunk);
+        }
+        self.chunks[&number]
+            .get(offset)
+            .ok_or_else(|| orphan(document))
+    }
+
+    fn read(&self, number: u64) -> Result<stored::DocumentChunk> {
+        let key = layout::documents(self.view.tenant(), number);
+        Ok(self.view.get(&key)?.unwrap_or_default())
+    }
+}
+
+fn orphan(document: u64) -> Error {
+    Error::Corruption(format!("document {document} belongs to no product"))
 }

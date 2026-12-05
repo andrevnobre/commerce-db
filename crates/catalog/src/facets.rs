@@ -45,30 +45,65 @@ impl<Sn: Snapshot> Reader<Sn> {
     /// exist.
     pub fn facet_counts(&self, query: &FacetQuery) -> Result<Option<FacetCounts>> {
         let view = &self.view;
-        if query.facets.len() > MAX_FACETS {
-            return Err(Error::Invalid(format!(
-                "{} facets, more than {MAX_FACETS}",
-                query.facets.len()
-            )));
-        }
-        if query.facets.iter().collect::<HashSet<_>>().len() < query.facets.len() {
-            return Err(Error::Invalid("a facet is asked for twice".into()));
-        }
+        check_facets(&query.facets)?;
         let Some(category) = view.category_id(&query.category)? else {
             return Ok(None);
         };
+        let scope = visible(view, in_subtree(view, category)?, query.only_purchasable)?;
+        let narrowed = Narrowed::new(view, scope, &query.filters)?;
+        let mut fold = Fold::new(view);
+        let total = fold.products(&narrowed.matched())?.len();
+        let facets = narrowed.counts(&mut fold, &query.facets)?;
+        Ok(Some(FacetCounts { total, facets }))
+    }
+}
 
-        let mut scope =
-            in_subtree(view, category)?.intersection(&view.postings(&PostingKey::Active)?);
-        if query.only_purchasable {
-            scope = scope.intersection(&view.postings(&PostingKey::Purchasable)?);
-        }
+/// Checks a request's facets: not too many, none twice.
+pub(crate) fn check_facets(facets: &[Facet]) -> Result<()> {
+    if facets.len() > MAX_FACETS {
+        return Err(Error::Invalid(format!(
+            "{} facets, more than {MAX_FACETS}",
+            facets.len()
+        )));
+    }
+    if facets.iter().collect::<HashSet<_>>().len() < facets.len() {
+        return Err(Error::Invalid("a facet is asked for twice".into()));
+    }
+    Ok(())
+}
 
-        let mut filters: BTreeMap<Dimension, Postings> = BTreeMap::new();
+/// `documents` that a storefront shows: active, and purchasable if asked.
+pub(crate) fn visible<Sn: Snapshot>(
+    view: &View<Sn>,
+    documents: Postings,
+    only_purchasable: bool,
+) -> Result<Postings> {
+    let mut documents = documents.intersection(&view.postings(&PostingKey::Active)?);
+    if only_purchasable {
+        documents = documents.intersection(&view.postings(&PostingKey::Purchasable)?);
+    }
+    Ok(documents)
+}
+
+/// The documents in a scope, and the filters that narrow them, kept apart
+/// so that each facet can be counted against every filter but its own.
+pub(crate) struct Narrowed<'v, Sn> {
+    view: &'v View<Sn>,
+    scope: Postings,
+    filters: BTreeMap<Dimension, Postings>,
+    /// The values each values filter ticks, by attribute.
+    ticked: BTreeMap<u64, BTreeSet<u64>>,
+}
+
+impl<'v, Sn: Snapshot> Narrowed<'v, Sn> {
+    /// Resolves `filters` over `scope`. At most one filter per attribute
+    /// and one for price.
+    pub(crate) fn new(view: &'v View<Sn>, scope: Postings, filters: &[Filter]) -> Result<Self> {
+        let mut resolved: BTreeMap<Dimension, Postings> = BTreeMap::new();
         let mut ticked: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-        for filter in &query.filters {
+        for filter in filters {
             let (dimension, documents) = resolve_filter(view, filter, &mut ticked)?;
-            if filters.insert(dimension, documents).is_some() {
+            if resolved.insert(dimension, documents).is_some() {
                 return Err(Error::Invalid(format!(
                     "two filters on the same {}",
                     match dimension {
@@ -78,25 +113,44 @@ impl<Sn: Snapshot> Reader<Sn> {
                 )));
             }
         }
-        // The documents in scope that pass every filter but `except`'s.
-        let base = |except: Option<Dimension>| {
-            filters
-                .iter()
-                .filter(|(dimension, _)| Some(**dimension) != except)
-                .fold(scope.clone(), |documents, (_, filter)| {
-                    documents.intersection(filter)
-                })
-        };
+        Ok(Narrowed {
+            view,
+            scope,
+            filters: resolved,
+            ticked,
+        })
+    }
 
-        let mut fold = Fold::new(view);
-        let total = fold.products(&base(None))?.len();
-        let mut facets = Vec::with_capacity(query.facets.len());
-        for facet in &query.facets {
+    /// The documents in scope that pass every filter.
+    pub(crate) fn matched(&self) -> Postings {
+        self.base(None)
+    }
+
+    /// The documents in scope that pass every filter but `except`'s.
+    fn base(&self, except: Option<Dimension>) -> Postings {
+        self.filters
+            .iter()
+            .filter(|(dimension, _)| Some(**dimension) != except)
+            .fold(self.scope.clone(), |documents, (_, filter)| {
+                documents.intersection(filter)
+            })
+    }
+
+    /// The counts of each facet, in order, each against every filter but
+    /// its own.
+    pub(crate) fn counts(
+        &self,
+        fold: &mut Fold<'_, Sn>,
+        facets: &[Facet],
+    ) -> Result<Vec<Vec<FacetCount>>> {
+        let view = self.view;
+        let mut all = Vec::with_capacity(facets.len());
+        for facet in facets {
             let counts = match facet {
                 Facet::Values { attribute } => {
                     let (id, values) = facet_values(view, attribute)?;
-                    let documents = base(Some(Dimension::Attribute(id)));
-                    let ticked = ticked.get(&id);
+                    let documents = self.base(Some(Dimension::Attribute(id)));
+                    let ticked = self.ticked.get(&id);
                     let mut counts = Vec::new();
                     for (value, name) in values {
                         let list = view.postings(&PostingKey::Value {
@@ -120,19 +174,14 @@ impl<Sn: Snapshot> Reader<Sn> {
                     let id = integer_attribute(view, attribute)?;
                     let boundaries: Vec<i128> = boundaries.iter().map(|&b| b.into()).collect();
                     check_boundaries(&boundaries, i64::MIN.into())?;
-                    let documents = base(Some(Dimension::Attribute(id)));
+                    let documents = self.base(Some(Dimension::Attribute(id)));
                     let field = Field::Integer { attribute: id };
-                    bands(
-                        view,
-                        &mut fold,
-                        field,
-                        &documents,
-                        &boundaries,
-                        |min, max| FacetValue::Integer {
+                    bands(view, fold, field, &documents, &boundaries, |min, max| {
+                        FacetValue::Integer {
                             min: min.map(|min| min as i64),
                             max: max.map(|max| max as i64),
-                        },
-                    )?
+                        }
+                    })?
                 }
                 Facet::Price {
                     currency,
@@ -141,28 +190,24 @@ impl<Sn: Snapshot> Reader<Sn> {
                     let currency = currency_of(currency)?;
                     let boundaries: Vec<i128> = boundaries.iter().map(|&b| b.into()).collect();
                     check_boundaries(&boundaries, 0)?;
-                    let documents = base(Some(Dimension::Price));
-                    bands(
-                        view,
-                        &mut fold,
-                        Field::Price { currency },
-                        &documents,
-                        &boundaries,
-                        |min, max| FacetValue::Price {
+                    let documents = self.base(Some(Dimension::Price));
+                    let field = Field::Price { currency };
+                    bands(view, fold, field, &documents, &boundaries, |min, max| {
+                        FacetValue::Price {
                             min: min.map(|min| min as u64),
                             max: max.map(|max| max as u64),
-                        },
-                    )?
+                        }
+                    })?
                 }
             };
-            facets.push(counts);
+            all.push(counts);
         }
-        Ok(Some(FacetCounts { total, facets }))
+        Ok(all)
     }
 }
 
 /// The documents of the products in `category` or any category under it.
-fn in_subtree<Sn: Snapshot>(view: &View<Sn>, category: u64) -> Result<Postings> {
+pub(crate) fn in_subtree<Sn: Snapshot>(view: &View<Sn>, category: u64) -> Result<Postings> {
     let tenant = view.tenant();
     let path = view.category_record(category)?.path;
     let mut documents = Postings::new();
@@ -269,7 +314,7 @@ fn defined<Sn: Snapshot>(view: &View<Sn>, name: &str) -> Result<(u64, stored::At
         .ok_or_else(|| Error::Invalid(format!("attribute {name:?} is not defined")))
 }
 
-fn currency_of(code: &str) -> Result<Currency> {
+pub(crate) fn currency_of(code: &str) -> Result<Currency> {
     Currency::new(code)
         .ok_or_else(|| Error::Invalid(format!("currency {code:?} is not an ISO 4217 code")))
 }

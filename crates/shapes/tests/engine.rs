@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetCount,
-    FacetQuery, FacetValue, Link, Price, ProductInput, Reader, Request, Status, Tag, TenantId,
-    VariantInput, WriteOp,
+    FacetQuery, FacetValue, Link, Price, ProductInput, Reader, Request, SearchQuery, Sort, Status,
+    Tag, TenantId, VariantInput, WriteOp,
 };
 use shapes::{
     Budget, Deps, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
-    RelatedParams, Shape, Stats,
+    RelatedParams, SearchProducts, Shape, Stats,
 };
 use storage::{MemoryStorage, Snapshot};
 
@@ -529,4 +529,54 @@ fn facet_counts_are_computed_on_every_read_and_never_stale() {
             products: 1
         }]
     );
+}
+
+#[test]
+fn searches_are_computed_on_every_read_and_see_a_write_at_once() {
+    let (engine, t, _) = engine(Budget::default());
+    let query = SearchQuery {
+        text: "t-shirt ".into(),
+        category: None,
+        filters: vec![],
+        facets: vec![],
+        only_purchasable: false,
+        sort: Sort::PriceLowest {
+            currency: "BRL".into(),
+        },
+        page: 0,
+        size: 10,
+    };
+    let search = |at_least| {
+        engine
+            .answer::<SearchProducts>(t, &query, at_least)
+            .unwrap()
+            .output
+            .as_ref()
+            .clone()
+            .unwrap()
+    };
+    let first = search(None);
+    assert_eq!(first.total, 2);
+    assert_eq!(engine.materialized(t), 0);
+
+    // A new price reorders the results as soon as the write is acknowledged.
+    let ack = engine
+        .apply(
+            t,
+            &request(
+                "k1",
+                WriteOp::SetPrice {
+                    sku: "p2-G".into(),
+                    price: Price {
+                        amount_minor: 990,
+                        currency: "BRL".into(),
+                    },
+                },
+            ),
+        )
+        .unwrap();
+    let after = search(Some(ack.version));
+    let ids: Vec<&str> = after.products.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids, ["p2", "p1"]);
+    assert_eq!(engine.stats().computed, 2);
 }

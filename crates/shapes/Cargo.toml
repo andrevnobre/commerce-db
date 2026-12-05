@@ -1,7 +1,7 @@
 [package]
 name = "shapes"
 version = "0.0.0"
-description = "The built-in read shapes: get_product, list_category_page, related_block, facet_counts"
+description = "The built-in read shapes: get_product, list_category_page, related_block, facet_counts, search_products"
 publish = false
 edition.workspace = true
 rust-version.workspace = true

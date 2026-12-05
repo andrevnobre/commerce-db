@@ -455,14 +455,19 @@ impl RangeDocuments {
 
     /// The document of `key`.
     pub(crate) fn document(&self, key: &[u8]) -> Result<u64> {
+        Ok(self.entry(key)?.1)
+    }
+
+    /// The value and document of `key`.
+    pub(crate) fn entry(&self, key: &[u8]) -> Result<(i128, u64)> {
         let rest = key
             .strip_prefix(self.prefix.as_slice())
             .ok_or_else(|| corrupt_key("outside its range field", key))?;
         let mut reader = KeyReader::new(rest);
-        read_value(self.field, &mut reader)?;
+        let value = read_value(self.field, &mut reader)?;
         let document = reader.u64()?;
         reader.finish()?;
-        Ok(document)
+        Ok((value, document))
     }
 }
 

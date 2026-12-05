@@ -12,12 +12,13 @@
 
 use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetQuery, Filter,
-    Link, Price, ProductInput, Request, Status, TenantId, Unlink, VariantInput, Version, WriteOp,
+    Link, Price, ProductInput, Request, SearchQuery, Sort, Status, TenantId, Unlink, VariantInput,
+    Version, WriteOp,
 };
 use proptest::prelude::*;
 use shapes::{
     Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
-    RelatedParams, Shape, answer,
+    RelatedParams, SearchProducts, Shape, answer,
 };
 use storage::MemoryStorage;
 
@@ -262,6 +263,34 @@ fn check_every_answer(
             RelatedParams {
                 product: product.into(),
                 limit: 2,
+            },
+        )?;
+    }
+    for (text, sort) in [
+        ("", Sort::Newest),
+        ("p", Sort::Relevance),
+        (
+            "",
+            Sort::PriceHighest {
+                currency: "BRL".into(),
+            },
+        ),
+    ] {
+        same::<SearchProducts>(
+            engine,
+            t,
+            at_least,
+            SearchQuery {
+                text: text.into(),
+                category: None,
+                filters: vec![],
+                facets: vec![Facet::Values {
+                    attribute: "size".into(),
+                }],
+                only_purchasable: false,
+                sort,
+                page: 0,
+                size: 3,
             },
         )?;
     }
