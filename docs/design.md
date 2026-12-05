@@ -2087,7 +2087,7 @@ each value of each facet. Five decisions:
    of whether facet counts are precomputed: the bitmaps are, the counts
    are not.
 
-Measured with `cargo run --release -p shapes --example facet_counts`, in
+Measured with `cargo run --release -p shapes --example facets_and_search`, in
 memory, on 20,000 products of five variants (100,000 documents) in ten
 leaf categories under one root, six facets per query: the median was
 3.9 ms for the root with no filters, 1.4 ms with three filters, and
@@ -2205,6 +2205,62 @@ with an empty description, 126 µs with 40 words and 169 µs with 200, in
 memory. Term and prefix lookups are checked against a brute force over the
 products as read; ten planted bugs, all but one caught at first, and a
 test of the exact cap catches the last.
+
+### Search
+
+`search_products` (#52) answers text, filters and facet counts in one
+query, ordered and a page at a time, computed per request from the index
+like facet counts. `Reader::search` does the index work and returns
+external ids; the shape turns the page into the listing's cards, so a
+search card and a listing card cannot differ. Four decisions:
+
+1. **Every word must match, in any field.** A product matches when one
+   of its variants carries every word — each in its title, description,
+   text attributes, SKU or an enum value's name — and the word being
+   typed matches the terms it starts. Results narrow as a shopper types,
+   which is what a storefront expects; any-word matching would answer
+   "camiseta azul" with blue mugs. A fallback to any-word matching when
+   nothing matches is left out: it hides that the search found nothing
+   and can be added if a store asks. Without text, a search lists its
+   scope, so one call serves "this category, these filters, by price". A
+   one-letter word being typed is ignored.
+2. **A weighted score, summed over words.** Each word adds the weight of
+   the best field it matched in — title 4, an enum value's name, text
+   attribute or SKU 2, description 1 — and a product scores as its best
+   variant. A word's rarity (the inverse document frequency of BM25) is
+   available for free from list sizes but barely moves results when
+   every result carries every word; full BM25 needs per-document term
+   counts and text lengths, more writes for every product, and §4 leaves
+   it out with synonyms and typo tolerance. This answers the open
+   question: for a storefront — short titles, one to three words — the
+   weighted score is enough on day one; a provider that needs learned
+   ranking, synonyms or typo tolerance keeps a search engine for that
+   layer.
+3. **Four orders, every one ending newest first.** Relevance (the default
+   with text), newest (the default without), price either way in one
+   currency, and the category's own order of its direct members followed
+   by its subcategories' products. Every order breaks its ties by the
+   product id, newest first, which never ties, so consecutive pages
+   neither repeat nor skip. Price uses the variants that matched: lowest
+   first by their lowest price, highest first by their highest; both
+   walk the range index's bands in their direction and stop once the page
+   is full, where ordering every result by its "from" price in both
+   directions would read every result's prices. Products without a price
+   in that currency come last.
+4. **Pages by number, up to 100, with the total and the facet counts
+   over the result,** the text always applied to them, and whether the
+   word being typed was cut to 64 terms. A query of more than 32 words is
+   refused.
+
+Measured with `cargo run --release -p shapes --example facets_and_search`
+on the 100,000 variants of *Facet counts*, now with real titles and
+descriptions, a page of 24 and six facets: 0.8 ms for "camiseta preta",
+2.0 ms for "camiseta" (3,059 products), 3.3 ms for "cami" being typed
+(6,036), and 8.2 ms with no text, every product by price. Results are
+checked against a brute force that matches words against analyzed text
+without the index. Of ten planted bugs, nine were caught at first; the
+tenth — scoring a product by its best word instead of the sum — by a case
+added for it, after which the generator leans towards relevance.
 
 ## 15. Behaviour under load
 
@@ -2450,8 +2506,6 @@ share a sync, is what that number asks for.
 - How the term index switches analyzer versions without a window of
   missing results (#51; see *Text analysis* in
   [§14](#14-structures-above-the-storage-layer))
-- What the simple match score is, and whether it is good enough that a provider
-  does not need an external search engine on day one
 - How write-to-visible latency is observed in production, so a provider can see
   it per tenant rather than trust the benchmark
   ([§5.1](#51-write-to-visible-latency-primary))

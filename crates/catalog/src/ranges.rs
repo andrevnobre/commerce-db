@@ -163,6 +163,64 @@ impl<Sn: Snapshot> View<Sn> {
         Ok(documents)
     }
 
+    /// Visits the documents of `among` that have a value in `field`, with
+    /// the value, in value order — ascending, or descending if
+    /// `descending` — until `visit` returns `false`.
+    ///
+    /// Only the bands that hold one of `among` are scanned, so a page of
+    /// results sorted by price reads the price order only as far as the
+    /// page needs.
+    pub(crate) fn walk_values(
+        &self,
+        field: Field,
+        among: &Postings,
+        descending: bool,
+        mut visit: impl FnMut(i128, u64) -> Result<bool>,
+    ) -> Result<()> {
+        let tenant = self.tenant();
+        let mut bands: BTreeMap<i64, Postings> = BTreeMap::new();
+        for (key, value) in self.scan(&layout::posting_bands(tenant, field, i64::MIN, i64::MAX))? {
+            let (list, block) = layout::decode_posting(tenant, &key)?;
+            let PostingKey::Band { band, .. } = list else {
+                return Err(Error::Corruption(format!("key {key:02X?}: not a band")));
+            };
+            let container = Container::decode(&value)
+                .map_err(|error| Error::Corruption(format!("posting block {key:02X?}: {error}")))?;
+            let documents = Postings::from_blocks([(block, container)]);
+            let union = bands.entry(band).or_default();
+            *union = union.union(&documents);
+        }
+        let order: Vec<(i64, Postings)> = if descending {
+            bands.into_iter().rev().collect()
+        } else {
+            bands.into_iter().collect()
+        };
+        let reader = layout::RangeDocuments::new(tenant, field);
+        let (lowest, highest) = field.domain();
+        for (band, documents) in order {
+            if documents.intersection_len(among) == 0 {
+                continue;
+            }
+            let (low, high) = band_bounds(band);
+            let mut keys = self.scan(&layout::range_values(
+                tenant,
+                field,
+                low.max(lowest),
+                high.min(highest),
+            ))?;
+            if descending {
+                keys.reverse();
+            }
+            for (key, _) in keys {
+                let (value, document) = reader.entry(&key)?;
+                if among.contains(document) && !visit(value, document)? {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The union of the band lists from `first` to `last`, inclusive; empty
     /// if `first` is above `last`.
     fn bands(&self, field: Field, first: i64, last: i64) -> Result<Postings> {

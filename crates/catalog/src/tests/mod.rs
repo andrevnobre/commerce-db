@@ -8,6 +8,7 @@ mod overlay;
 mod random;
 mod ranges;
 mod requests;
+mod search;
 mod tags;
 mod terms;
 

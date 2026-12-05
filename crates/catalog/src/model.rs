@@ -584,3 +584,77 @@ pub enum FacetValue {
         max: Option<u64>,
     },
 }
+
+/// Largest page [`Reader::search`](crate::Reader::search) returns.
+pub const MAX_SEARCH_PAGE: u32 = 100;
+
+/// Most words, the one being typed included, a search may hold.
+pub const MAX_SEARCH_WORDS: usize = 32;
+
+/// What [`Reader::search`](crate::Reader::search) looks for: products a
+/// storefront shows whose text has every word typed, narrowed by filters,
+/// in one order, a page at a time, with facet counts over the result.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SearchQuery {
+    /// What the shopper typed. Every word must match, in any searchable
+    /// field or an enum value's name; a last word not followed by a space
+    /// is a prefix. Empty searches everything in scope.
+    pub text: String,
+    /// The category to search in, with its subcategories; `None` for the
+    /// whole catalog.
+    pub category: Option<String>,
+    /// As in [`FacetQuery`].
+    pub filters: Vec<Filter>,
+    /// As in [`FacetQuery`]: counted over the result, text always applied.
+    pub facets: Vec<Facet>,
+    /// As in [`FacetQuery`].
+    pub only_purchasable: bool,
+    /// The order of the results.
+    pub sort: Sort,
+    /// The page, from 0.
+    pub page: u32,
+    /// Products per page, 1 to [`MAX_SEARCH_PAGE`].
+    pub size: u32,
+}
+
+/// The order of search results. Every order ends with the newest product
+/// first, which never ties, so pages are stable.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Sort {
+    /// By match score: for each word, the weight of the best field it
+    /// matched in — title 4, an enum value's name 2, a text attribute or
+    /// SKU 2, description 1 — summed, for the product's best variant.
+    /// Without text, as [`Sort::Newest`].
+    Relevance,
+    /// The most recently created first.
+    Newest,
+    /// By the lowest price, in `currency`, among the variants that matched;
+    /// products without one last.
+    PriceLowest {
+        /// The ISO 4217 code.
+        currency: String,
+    },
+    /// By the highest price, in `currency`, among the variants that
+    /// matched; products without one last.
+    PriceHighest {
+        /// The ISO 4217 code.
+        currency: String,
+    },
+    /// The category's own order of the products directly in it, then the
+    /// products of its subcategories. Needs a category.
+    CategoryRank,
+}
+
+/// The answer to a [`SearchQuery`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResult {
+    /// How many products matched.
+    pub total: u64,
+    /// The page's products, by external id, in order.
+    pub products: Vec<String>,
+    /// The facet counts over the result, in the query's order.
+    pub facets: Vec<Vec<FacetCount>>,
+    /// Whether the word being typed starts more terms than search expands
+    /// it into: typing more narrows it.
+    pub truncated: bool,
+}
