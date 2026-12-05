@@ -95,7 +95,7 @@ cargo run --release -p probe -- --writes 5000 --rate 500 [--dir PATH]
 | [`crates/keys`](crates/keys) | order-preserving key encoding, tenant-prefixed |
 | [`crates/postings`](crates/postings) | sets of ids as compressed bitmaps: the posting lists of the indexes |
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute index, inspection |
-| [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure |
+| [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract |
 | [`crates/probe`](crates/probe) | the write-to-visible probe |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |

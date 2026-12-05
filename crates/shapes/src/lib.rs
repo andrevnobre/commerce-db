@@ -10,6 +10,8 @@
 //! - [`GetProduct`]: a product page.
 //! - [`ListCategoryPage`]: one page of a category listing.
 //! - [`RelatedBlock`]: the products a product's related block shows.
+//! - [`FacetCountsShape`]: the facet counts of a category, under filters;
+//!   computed per read from the attribute index, never kept.
 //!
 //! Answers are projections for a storefront, not records: variant
 //! attributes come merged with the product's, whether a variant can be
@@ -25,6 +27,7 @@
 //! `docs/design.md` §14, *Materialized answers*.
 
 mod engine;
+mod facet_counts;
 mod get_product;
 mod list_category_page;
 mod related_block;
@@ -39,6 +42,7 @@ use storage::{Snapshot, Storage};
 
 pub use engine::{Budget, Closure, Engine, Explanation, RECENT_CLOSURES, Stats, TenantStats};
 
+pub use facet_counts::FacetCountsShape;
 pub use get_product::GetProduct;
 pub use list_category_page::{CategoryPage, ListCategoryPage, MAX_PAGE_SIZE, PageParams};
 pub use related_block::{MAX_RELATED_LIMIT, RelatedBlock, RelatedParams};
@@ -52,6 +56,11 @@ pub trait Shape: 'static {
     type Params: Clone + Eq + Hash + Send + Sync + 'static;
     /// What it answers.
     type Output: Send + Sync + 'static;
+    /// Whether the [`Engine`] keeps its answers. A shape computed from
+    /// structures the write path already keeps fresh, such as the
+    /// attribute index, is computed on every read instead: there is
+    /// nothing to invalidate, and nothing it depends on to declare.
+    const KEPT: bool = true;
 
     /// Computes the answer from one snapshot of the catalog, adding to
     /// `deps` every tag the answer depends on.

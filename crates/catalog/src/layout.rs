@@ -279,6 +279,18 @@ pub(crate) fn attribute_values(tenant: TenantId, attribute: u64) -> KeyRange {
     )
 }
 
+/// The value id in a key from [`attribute_values`].
+pub(crate) fn decode_attribute_value(tenant: TenantId, key: &[u8]) -> Result<u64> {
+    let mut reader = reader_after(tenant, RecordType::Attribute, key)?;
+    let _attribute = reader.u64()?;
+    if part(&mut reader, key)? != Part::Value {
+        return Err(corrupt_key("not an attribute value", key));
+    }
+    let value = reader.u64()?;
+    reader.finish()?;
+    Ok(value)
+}
+
 /// The index entries of an attribute's enum values, by name.
 pub(crate) fn attribute_values_by_name(tenant: TenantId, attribute: u64) -> KeyRange {
     KeyRange::prefix(
@@ -311,6 +323,7 @@ fn posting_list(tenant: TenantId, list: &PostingKey) -> Key {
             key.u64(Family::Value.number()).u64(attribute).u64(value)
         }
         PostingKey::Band { field, band } => field_key(key, field).i64(band),
+        PostingKey::Category { category } => key.u64(Family::Category.number()).u64(category),
     }
 }
 
@@ -342,7 +355,7 @@ fn read_field(family: Family, reader: &mut KeyReader<'_>, key: &[u8]) -> Result<
         Family::Integer => Ok(Field::Integer {
             attribute: reader.u64()?,
         }),
-        Family::Active | Family::Purchasable | Family::Value => {
+        Family::Active | Family::Purchasable | Family::Value | Family::Category => {
             Err(corrupt_key("not a range family", key))
         }
     }
@@ -361,10 +374,6 @@ pub(crate) fn posting(tenant: TenantId, list: &PostingKey, block: u64) -> Vec<u8
 }
 
 /// Every block of a posting list, in block order.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 pub(crate) fn posting_blocks(tenant: TenantId, list: &PostingKey) -> KeyRange {
     KeyRange::prefix(posting_list(tenant, list).finish())
 }
@@ -380,6 +389,9 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
             attribute: reader.u64()?,
             value: reader.u64()?,
         },
+        Ok(Family::Category) => PostingKey::Category {
+            category: reader.u64()?,
+        },
         Ok(family @ (Family::Price | Family::Integer)) => PostingKey::Band {
             field: read_field(family, &mut reader, key)?,
             band: reader.i64()?,
@@ -393,10 +405,6 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
 
 /// The band lists of `field` from band `first` to `last`, inclusive, in
 /// band order and then block order.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 pub(crate) fn posting_bands(tenant: TenantId, field: Field, first: i64, last: i64) -> KeyRange {
     let prefix = || field_key(key(tenant, RecordType::Postings), field);
     let end = KeyRange::prefix(prefix().i64(last).finish()).end().clone();
@@ -416,10 +424,6 @@ pub(crate) fn range_value(tenant: TenantId, field: Field, value: i128, document:
 
 /// The ordered keys of `field` with a value from `low` to `high`,
 /// inclusive, both in the field's domain.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the tests until the shapes use it")
-)]
 pub(crate) fn range_values(tenant: TenantId, field: Field, low: i128, high: i128) -> KeyRange {
     let prefix = || field_key(key(tenant, RecordType::Ranges), field);
     let end = KeyRange::prefix(field_value(prefix(), field, high).finish())
@@ -429,6 +433,35 @@ pub(crate) fn range_values(tenant: TenantId, field: Field, low: i128, high: i128
         Bound::Included(field_value(prefix(), field, low).finish().into()),
         end,
     )
+}
+
+/// Reads the documents of keys from [`range_values`] of one field, checking
+/// only the field's prefix once and the fields after it: the hot loop of a
+/// range scan.
+pub(crate) struct RangeDocuments {
+    prefix: Vec<u8>,
+    field: Field,
+}
+
+impl RangeDocuments {
+    pub(crate) fn new(tenant: TenantId, field: Field) -> RangeDocuments {
+        RangeDocuments {
+            prefix: field_key(key(tenant, RecordType::Ranges), field).finish(),
+            field,
+        }
+    }
+
+    /// The document of `key`.
+    pub(crate) fn document(&self, key: &[u8]) -> Result<u64> {
+        let rest = key
+            .strip_prefix(self.prefix.as_slice())
+            .ok_or_else(|| corrupt_key("outside its range field", key))?;
+        let mut reader = KeyReader::new(rest);
+        read_value(self.field, &mut reader)?;
+        let document = reader.u64()?;
+        reader.finish()?;
+        Ok(document)
+    }
 }
 
 /// The field, value and document of a key from [`range_values`] or the

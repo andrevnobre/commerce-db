@@ -109,6 +109,9 @@ pub(crate) enum Family {
     /// and `(t, Ranges, Integer, a, value, document)`, as for prices; bands
     /// and values are signed.
     Integer = 5,
+    /// `(t, Postings, Category, c, block)`: documents whose product is
+    /// directly in category `c`.
+    Category = 6,
 }
 
 /// Numbers once used and retired. Never assign them again.
@@ -159,12 +162,13 @@ impl TryFrom<u64> for RecordType {
 }
 
 impl Family {
-    pub(crate) const ALL: [Family; 5] = [
+    pub(crate) const ALL: [Family; 6] = [
         Family::Active,
         Family::Purchasable,
         Family::Value,
         Family::Price,
         Family::Integer,
+        Family::Category,
     ];
 
     pub(crate) const fn number(self) -> u64 {

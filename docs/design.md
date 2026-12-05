@@ -2035,6 +2035,77 @@ only by the brute force.
 Measured with the probe, alternating builds, the median acknowledgement
 went from 28 µs to 29–30 µs.
 
+### Facet counts
+
+`facet_counts` (#49), the first shape read from the attribute index: for
+a category and the filters a shopper has ticked, how many products carry
+each value of each facet. Five decisions:
+
+1. **Disjunctive counts of products, matched per variant.** Filters on
+   one attribute are a union of its values, filters on different
+   attributes an intersection. A facet is counted against every filter
+   but its own — a price facet against every filter but the price — so
+   with M ticked, P still shows how many products ticking P would add
+   rather than 0. A product counts for a value if one of its variants
+   has the value and passes the other filters, so the documents are
+   folded into products after the intersection, never before. Only
+   active products count, and, when asked, only purchasable variants.
+   Values with no products are left out, except a value the facet's own
+   filter ticks: an attribute shared across categories would otherwise
+   list sizes a category has none of, and a ticked value must stay where
+   the shopper can untick it. Band facets list every band.
+2. **Facets are named in the request.** A storefront asks for the facets
+   it shows; nothing in the schema marks an attribute as a facet. Every
+   enum, enum set and bool would have listed attributes no store filters
+   on, and a declared flag is one more field and one more schema change
+   for what the page already knows. The request bounds the answer, at
+   most 32 facets.
+3. **A category is a list in the index.** `(t, Postings, Category, c,
+   block)` holds the documents of the products directly in `c`; a
+   category with its subcategories is the union of its subtree's lists,
+   found by the materialized path at query time. A product's categories
+   are in its family, so the before/after diff of the index keeps the
+   lists with no new write code; a rank change writes nothing, and
+   moving a category in the tree changes no list. Walking the members of
+   every category in the subtree and reading each product's variants
+   would cost a read per product per request.
+4. **Band boundaries come with the request.** `price: [5000, 10000,
+   20000]` gives "up to R$ 49.99", "R$ 50–99.99", … Each band is whole
+   index bands plus the scans at its ends (*Range filters*), so any
+   boundaries work, and boundaries on the 1-2-5 series cost no scan at
+   all. The index's own bands would have fixed the store's choice of
+   bands to the series.
+5. **Computed per request, never kept.** An answer depends on every
+   product in the category's subtree; kept, it would need either a tag
+   per product — the unbounded dependency set §7 rules out — or a coarse
+   tag that almost every write to those products fires, dropping the
+   top categories' counts about as often as they are read. The index is
+   the state the write path keeps fresh; counts derived from it per
+   request are fresh by construction, with nothing to invalidate. Shapes
+   say whether the engine keeps them (`Shape::KEPT`), and the engine
+   counts reads of the ones it does not. This answers the open question
+   of whether facet counts are precomputed: the bitmaps are, the counts
+   are not.
+
+Measured with `cargo run --release -p shapes --example facet_counts`, in
+memory, on 20,000 products of five variants (100,000 documents) in ten
+leaf categories under one root, six facets per query: the median was
+3.9 ms for the root with no filters, 1.4 ms with three filters, and
+0.85 ms for one leaf; at 2,000 products, 0.47 ms, 0.37 ms and 0.2 ms.
+Cutting the weight bands at values off the series added 5.7 ms at
+100,000 documents, the scan of the edge bands over the whole tenant — a
+store with many integer facets cut off the series would want a finer
+series (*Range filters*, decision 2).
+
+The first measurement was 35 ms, and the profile was not the
+intersections. A third was the fold: `(t, Documents, chunk)` was a
+protobuf map of a thousand entries, and a category's documents touch
+every chunk, so every request decoded a hundred thousand map entries; it
+is a packed list indexed by offset now, which decodes in microseconds.
+Most of the rest was building sets one id at a time from scans and
+folds that return ids out of order; a set is built from a sorted list
+now. Neither format had been released.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -2246,8 +2317,6 @@ share a sync, is what that number asks for.
 
 ## Open questions
 
-- Whether facet counts are precomputed and replicated as materialized state
-  (likely yes — and this ties directly back to invalidation)
 - What the CDC ingest layer actually looks like — see the note in
   [§16](#16-adoption-strategy). On the critical path to the first adopter and
   the least designed; parked until the engine exists to be fed.

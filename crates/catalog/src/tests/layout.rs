@@ -73,6 +73,7 @@ fn posting_family_numbers_never_change() {
         (Family::Value, 3),
         (Family::Price, 4),
         (Family::Integer, 5),
+        (Family::Category, 6),
     ];
     assert_eq!(pinned.len(), Family::ALL.len());
     for (family, number) in pinned {
@@ -109,6 +110,11 @@ fn index_keys_have_pinned_bytes() {
         layout::documents(t, 5),
         [0x01, 0x07, 0x01, 0x13, 0x01, 0x05]
     );
+
+    let category = PostingKey::Category { category: 9 };
+    let key = layout::posting(t, &category, 0);
+    assert_eq!(key, [0x01, 0x07, 0x01, 0x12, 0x01, 0x06, 0x01, 0x09, 0x00]);
+    assert_eq!(layout::decode_posting(t, &key).unwrap(), (category, 0));
 
     // Bands and values: "BRL" as a string, integers signed.
     let brl = Field::Price {

@@ -27,6 +27,7 @@
 mod attributes;
 mod catalog;
 mod categories;
+mod facets;
 mod index;
 mod inspect;
 mod layout;

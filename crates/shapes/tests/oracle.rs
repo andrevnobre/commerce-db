@@ -11,13 +11,13 @@
 //! answers show. A tiny budget runs some cases with constant eviction.
 
 use catalog::{
-    AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Link, Price, ProductInput,
-    Request, Status, TenantId, Unlink, VariantInput, Version, WriteOp,
+    AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetQuery, Filter,
+    Link, Price, ProductInput, Request, Status, TenantId, Unlink, VariantInput, Version, WriteOp,
 };
 use proptest::prelude::*;
 use shapes::{
-    Budget, Engine, GetProduct, ListCategoryPage, PageParams, RelatedBlock, RelatedParams, Shape,
-    answer,
+    Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
+    RelatedParams, Shape, answer,
 };
 use storage::MemoryStorage;
 
@@ -266,6 +266,25 @@ fn check_every_answer(
         )?;
     }
     for category in CATEGORIES {
+        for only_purchasable in [false, true] {
+            same::<FacetCountsShape>(
+                engine,
+                t,
+                at_least,
+                FacetQuery {
+                    category: category.into(),
+                    filters: vec![Filter::Price {
+                        currency: "BRL".into(),
+                        min: None,
+                        max: Some(2000),
+                    }],
+                    facets: vec![Facet::Values {
+                        attribute: "size".into(),
+                    }],
+                    only_purchasable,
+                },
+            )?;
+        }
         for (page, size) in [(0, 1), (1, 1), (0, 3)] {
             same::<ListCategoryPage>(
                 engine,
