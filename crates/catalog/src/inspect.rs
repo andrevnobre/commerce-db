@@ -316,8 +316,26 @@ fn tuple(tenant: TenantId, key: &[u8]) -> Option<String> {
             parts.push(format!("{counted:?}"));
         }
         RecordType::Postings => {
-            let (list, block) = layout::decode_posting(tenant, key).ok()?;
-            parts.extend([format!("{list:?}"), format!("block {block}")]);
+            match layout::decode_posting(tenant, key) {
+                Ok((list, block)) => parts.extend([format!("{list:?}"), format!("block {block}")]),
+                Err(_) => {
+                    let (term, block) = layout::decode_term_posting(tenant, key).ok()?;
+                    parts.extend([
+                        format!("Term {:?}", term.term),
+                        format!("{:?}", term.field),
+                        format!("block {block}"),
+                    ]);
+                }
+            }
+            return Some(format!("({})", parts.join(", ")));
+        }
+        RecordType::ValueTerms => {
+            let (term, attribute, value) = layout::decode_value_term(tenant, key).ok()?;
+            parts.extend([
+                format!("{term:?}"),
+                attribute.to_string(),
+                value.to_string(),
+            ]);
             return Some(format!("({})", parts.join(", ")));
         }
         RecordType::Ranges => {

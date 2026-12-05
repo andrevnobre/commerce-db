@@ -12,7 +12,8 @@ use storage::KeyRange;
 
 use crate::index::PostingKey;
 use crate::ranges::{Currency, Field};
-use crate::record::{Family, Part, RecordType};
+use crate::record::{Family, Part, RecordType, TextField};
+use crate::terms::TermKey;
 use crate::{Error, Result};
 
 fn key(space: impl Into<Space>, record: RecordType) -> Key {
@@ -355,7 +356,7 @@ fn read_field(family: Family, reader: &mut KeyReader<'_>, key: &[u8]) -> Result<
         Family::Integer => Ok(Field::Integer {
             attribute: reader.u64()?,
         }),
-        Family::Active | Family::Purchasable | Family::Value | Family::Category => {
+        Family::Active | Family::Purchasable | Family::Value | Family::Category | Family::Term => {
             Err(corrupt_key("not a range family", key))
         }
     }
@@ -396,6 +397,7 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
             field: read_field(family, &mut reader, key)?,
             band: reader.i64()?,
         },
+        Ok(Family::Term) => return Err(corrupt_key("a term posting", key)),
         Err(_) => return Err(corrupt_key("unknown posting family", key)),
     };
     let block = reader.u64()?;
@@ -475,6 +477,95 @@ pub(crate) fn decode_range_value(tenant: TenantId, key: &[u8]) -> Result<(Field,
     let document = reader.u64()?;
     reader.finish()?;
     Ok((field, value, document))
+}
+
+// ---- The term index ---------------------------------------------------------
+
+/// `(t, Postings, Term, version)`: every term posting of the current
+/// analyzer.
+fn terms(tenant: TenantId) -> Key {
+    key(tenant, RecordType::Postings)
+        .u64(Family::Term.number())
+        .u64(text::VERSION.into())
+}
+
+/// One block of a term's posting list in one field.
+pub(crate) fn term_posting(tenant: TenantId, term: &TermKey, block: u64) -> Vec<u8> {
+    terms(tenant)
+        .str(&term.term)
+        .u64(term.field.number())
+        .u64(block)
+        .finish()
+}
+
+/// Every block of `term`, in every field: field order, then block order.
+pub(crate) fn term_blocks(tenant: TenantId, term: &str) -> KeyRange {
+    KeyRange::prefix(terms(tenant).str(term).finish())
+}
+
+/// Every block of every term that starts with `prefix`, in term order.
+///
+/// Strings are encoded byte for byte, with only `00` escaped, so the bytes
+/// of a prefix start the bytes of every term it is a prefix of. Terms are
+/// alphanumeric and never hold a `00`.
+pub(crate) fn term_prefix(tenant: TenantId, prefix: &str) -> KeyRange {
+    let mut start = terms(tenant).finish();
+    start.extend_from_slice(prefix.as_bytes());
+    KeyRange::prefix(start)
+}
+
+/// The term, field and block of a key from [`term_blocks`] or
+/// [`term_prefix`].
+pub(crate) fn decode_term_posting(tenant: TenantId, key: &[u8]) -> Result<(TermKey, u64)> {
+    let mut reader = reader_after(tenant, RecordType::Postings, key)?;
+    if reader.u64()? != Family::Term.number() || reader.u64()? != u64::from(text::VERSION) {
+        return Err(corrupt_key("not a term posting of this analyzer", key));
+    }
+    let term = reader.str()?;
+    let field =
+        TextField::try_from(reader.u64()?).map_err(|_| corrupt_key("unknown text field", key))?;
+    let block = reader.u64()?;
+    reader.finish()?;
+    Ok((TermKey { field, term }, block))
+}
+
+fn value_terms(tenant: TenantId) -> Key {
+    key(tenant, RecordType::ValueTerms).u64(text::VERSION.into())
+}
+
+/// `(t, ValueTerms, version, term, a, v)`
+pub(crate) fn value_term(tenant: TenantId, term: &str, attribute: u64, value: u64) -> Vec<u8> {
+    value_terms(tenant)
+        .str(term)
+        .u64(attribute)
+        .u64(value)
+        .finish()
+}
+
+/// The enum values with `term` in their names.
+pub(crate) fn value_term_entries(tenant: TenantId, term: &str) -> KeyRange {
+    KeyRange::prefix(value_terms(tenant).str(term).finish())
+}
+
+/// The enum values with a term starting with `prefix` in their names, as
+/// [`term_prefix`].
+pub(crate) fn value_term_prefix(tenant: TenantId, prefix: &str) -> KeyRange {
+    let mut start = value_terms(tenant).finish();
+    start.extend_from_slice(prefix.as_bytes());
+    KeyRange::prefix(start)
+}
+
+/// The term, attribute and value of a key from [`value_term_entries`] or
+/// [`value_term_prefix`].
+pub(crate) fn decode_value_term(tenant: TenantId, key: &[u8]) -> Result<(String, u64, u64)> {
+    let mut reader = reader_after(tenant, RecordType::ValueTerms, key)?;
+    if reader.u64()? != u64::from(text::VERSION) {
+        return Err(corrupt_key("a value term of another analyzer", key));
+    }
+    let term = reader.str()?;
+    let (attribute, value) = (reader.u64()?, reader.u64()?);
+    reader.finish()?;
+    Ok((term, attribute, value))
 }
 
 /// The chunk of the document → product map.

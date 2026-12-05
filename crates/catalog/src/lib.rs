@@ -37,6 +37,7 @@ mod ranges;
 mod record;
 mod stored;
 mod tags;
+mod terms;
 mod writes;
 
 pub use catalog::{Catalog, Clock, Observer, Reader, SystemClock};

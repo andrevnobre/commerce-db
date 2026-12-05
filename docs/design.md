@@ -2159,6 +2159,53 @@ lower-case, folded and alphanumeric, a finished query has the terms of the
 same text as a product minus stopwords, and a prefix being typed is a
 prefix of the finished word. Ten planted bugs were all caught.
 
+### The term index
+
+The terms of *Text analysis* in the attribute index (#51): for each term,
+the documents whose text carries it, kept by the same before/after diff
+as every other list, so search is as fresh as a product read. Four
+decisions:
+
+1. **Searchable text, kept by field.** A document's terms are its
+   product's title and description, the text attributes of the variant
+   over its product's, and the variant's external id — a SKU staff
+   search for. Each term's list is kept per field, `(t, Postings, Term,
+   version, term, field, block)`, so that search (#52) can weigh a title
+   above a description ("camiseta" in a title is a T-shirt; in a
+   description it may be "goes with a T-shirt") or search SKUs alone.
+   One list per term would have been fewer keys and made weighting
+   impossible without a rebuild.
+2. **Enum value names through a dictionary, not copied.** Shoppers type
+   colours ("camiseta vermelha"), so value names must be searchable. But
+   the index follows product families, and renaming a value touches
+   none: copying names into documents would need a rename to rewrite
+   every product with the value. Instead `(t, ValueTerms, version, term,
+   a, v)` maps each term of a value's name to the value, and a search
+   reads that value's own posting list, which the attribute index
+   already keeps. A rename rewrites a few dictionary keys and no product.
+3. **The keys are the term dictionary, and they carry the analyzer's
+   version.** Terms sort as strings and are encoded byte for byte, so the
+   terms a prefix starts are one prefix scan over the keys, with no
+   separate dictionary. `text::VERSION` sits before the term: a new
+   analyzer can be built beside the old one and switched to in one write
+   once complete — not written yet, with one version, but possible
+   without changing the key format. Like every list, a term's documents
+   are variants, folded into products by the caller.
+4. **A prefix of at least two characters expands into at most 64 terms,
+   the first in term order,** and says when it was cut. One letter
+   matches most of the dictionary; the first terms in order need no
+   reading past them, where the most common ones would need reading all.
+
+Most writes change no text: the index skips analysis for a product
+whose header and variants a write did not touch, so a price or stock
+change analyzes nothing — the probe's median acknowledgement stayed at
+29–31 µs, against 35 µs before the skip. A product write pays for its
+text: writing a product of five variants went from about 40 µs to 66 µs
+with an empty description, 126 µs with 40 words and 169 µs with 200, in
+memory. Term and prefix lookups are checked against a brute force over the
+products as read; ten planted bugs, all but one caught at first, and a
+test of the exact cap catches the last.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone

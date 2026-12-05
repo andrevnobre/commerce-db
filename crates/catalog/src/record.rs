@@ -63,6 +63,10 @@ pub(crate) enum RecordType {
     /// in a price or integer attribute, in value order, for range filters.
     /// See [`Family`].
     Ranges = 20,
+    /// `(t, ValueTerms, version, term, a, v)` → empty: enum value `v` of
+    /// attribute `a` has `term` in its name, as analyzer `version` makes
+    /// it. Search finds a value's products through its posting list.
+    ValueTerms = 21,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -112,6 +116,26 @@ pub(crate) enum Family {
     /// `(t, Postings, Category, c, block)`: documents whose product is
     /// directly in category `c`.
     Category = 6,
+    /// `(t, Postings, Term, version, term, field, block)`: documents whose
+    /// [`TextField`] `field` has `term`, as analyzer `version` makes it.
+    /// Terms sort as strings, so a term's prefix is a key prefix: the keys
+    /// are the term dictionary.
+    Term = 7,
+}
+
+/// Which text of a product a term comes from, after `(t, Postings, Term,
+/// version, term)`. One list, pinned like [`RecordType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u64)]
+pub(crate) enum TextField {
+    /// The product's title.
+    Title = 1,
+    /// The product's description.
+    Description = 2,
+    /// The text attributes of the variant, its product's under its own.
+    Text = 3,
+    /// The variant's external id, usually its SKU.
+    Sku = 4,
 }
 
 /// Numbers once used and retired. Never assign them again.
@@ -122,7 +146,7 @@ pub(crate) enum Family {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 20] = [
+    pub(crate) const ALL: [RecordType; 21] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -143,6 +167,7 @@ impl RecordType {
         RecordType::Postings,
         RecordType::Documents,
         RecordType::Ranges,
+        RecordType::ValueTerms,
     ];
 
     pub(crate) const fn number(self) -> u64 {
@@ -162,13 +187,14 @@ impl TryFrom<u64> for RecordType {
 }
 
 impl Family {
-    pub(crate) const ALL: [Family; 6] = [
+    pub(crate) const ALL: [Family; 7] = [
         Family::Active,
         Family::Purchasable,
         Family::Value,
         Family::Price,
         Family::Integer,
         Family::Category,
+        Family::Term,
     ];
 
     pub(crate) const fn number(self) -> u64 {
@@ -210,6 +236,30 @@ impl TryFrom<u64> for Part {
         Part::ALL
             .into_iter()
             .find(|part| part.number() == number)
+            .ok_or(number)
+    }
+}
+
+impl TextField {
+    pub(crate) const ALL: [TextField; 4] = [
+        TextField::Title,
+        TextField::Description,
+        TextField::Text,
+        TextField::Sku,
+    ];
+
+    pub(crate) const fn number(self) -> u64 {
+        self as u64
+    }
+}
+
+impl TryFrom<u64> for TextField {
+    type Error = u64;
+
+    fn try_from(number: u64) -> Result<TextField, u64> {
+        TextField::ALL
+            .into_iter()
+            .find(|field| field.number() == number)
             .ok_or(number)
     }
 }

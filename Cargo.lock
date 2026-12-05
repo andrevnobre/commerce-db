@@ -164,6 +164,7 @@ dependencies = [
  "sha2",
  "storage",
  "tempfile",
+ "text",
  "thiserror",
 ]
 

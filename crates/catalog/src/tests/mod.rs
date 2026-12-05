@@ -9,6 +9,7 @@ mod random;
 mod ranges;
 mod requests;
 mod tags;
+mod terms;
 
 use std::collections::BTreeSet;
 

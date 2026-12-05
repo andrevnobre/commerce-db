@@ -11,8 +11,9 @@ use prost::Message;
 use crate::index::PostingKey;
 use crate::layout::{self, ProductKey};
 use crate::ranges::{Currency, Field};
-use crate::record::{Family, Part, RESERVED, RecordType};
+use crate::record::{Family, Part, RESERVED, RecordType, TextField};
 use crate::stored;
+use crate::terms::TermKey;
 
 use super::tenant;
 
@@ -39,6 +40,7 @@ fn record_type_numbers_never_change() {
         (RecordType::Postings, 18),
         (RecordType::Documents, 19),
         (RecordType::Ranges, 20),
+        (RecordType::ValueTerms, 21),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {
@@ -74,6 +76,7 @@ fn posting_family_numbers_never_change() {
         (Family::Price, 4),
         (Family::Integer, 5),
         (Family::Category, 6),
+        (Family::Term, 7),
     ];
     assert_eq!(pinned.len(), Family::ALL.len());
     for (family, number) in pinned {
@@ -81,6 +84,21 @@ fn posting_family_numbers_never_change() {
         assert_eq!(Family::try_from(number), Ok(family));
     }
     assert!(Family::try_from(0).is_err());
+}
+
+#[test]
+fn text_field_numbers_never_change() {
+    let pinned = [
+        (TextField::Title, 1),
+        (TextField::Description, 2),
+        (TextField::Text, 3),
+        (TextField::Sku, 4),
+    ];
+    assert_eq!(pinned.len(), TextField::ALL.len());
+    for (field, number) in pinned {
+        assert_eq!(field.number(), number, "{field:?}");
+        assert_eq!(TextField::try_from(number), Ok(field));
+    }
 }
 
 #[test]
@@ -115,6 +133,33 @@ fn index_keys_have_pinned_bytes() {
     let key = layout::posting(t, &category, 0);
     assert_eq!(key, [0x01, 0x07, 0x01, 0x12, 0x01, 0x06, 0x01, 0x09, 0x00]);
     assert_eq!(layout::decode_posting(t, &key).unwrap(), (category, 0));
+
+    // Terms: the analyzer's version, the term as a string, the field.
+    let term = TermKey {
+        field: TextField::Title,
+        term: "cami".into(),
+    };
+    let key = layout::term_posting(t, &term, 0);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x12, 0x01, 0x07, 0x01, 0x01, 0x63, 0x61, 0x6D, 0x69, 0x00, 0x01,
+            0x01, 0x01, 0x00
+        ]
+    );
+    assert_eq!(layout::decode_term_posting(t, &key).unwrap(), (term, 0));
+    let key = layout::value_term(t, "azul", 3, 2);
+    assert_eq!(
+        key,
+        [
+            0x01, 0x07, 0x01, 0x15, 0x01, 0x01, 0x61, 0x7A, 0x75, 0x6C, 0x00, 0x01, 0x01, 0x03,
+            0x01, 0x02
+        ]
+    );
+    assert_eq!(
+        layout::decode_value_term(t, &key).unwrap(),
+        ("azul".into(), 3, 2)
+    );
 
     // Bands and values: "BRL" as a string, integers signed.
     let brl = Field::Price {

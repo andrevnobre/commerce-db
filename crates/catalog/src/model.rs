@@ -29,6 +29,13 @@ pub const MAX_FACETS: usize = 32;
 /// Most boundaries one band facet may cut its values at.
 pub const MAX_BOUNDARIES: usize = 32;
 
+/// Shortest prefix, in characters once analyzed, that search expands into
+/// the terms it starts: one letter would match most of the dictionary.
+pub const MIN_PREFIX_LEN: usize = 2;
+
+/// Most terms one prefix expands into, the first in term order.
+pub const MAX_PREFIX_TERMS: usize = 64;
+
 /// A product's lifecycle status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
