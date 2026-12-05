@@ -211,6 +211,691 @@ export declare type RelatedProducts = Message<"commerce.v1.RelatedProducts"> & {
 export declare const RelatedProductsSchema: GenMessage<RelatedProducts>;
 
 /**
+ * @generated from message commerce.v1.FacetCountsRequest
+ */
+export declare type FacetCountsRequest = Message<"commerce.v1.FacetCountsRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * The category, with its subcategories.
+   *
+   * @generated from field: string category = 2;
+   */
+  category: string;
+
+  /**
+   * A variant must pass every filter. At most one per attribute, and one
+   * for price.
+   *
+   * @generated from field: repeated commerce.v1.Filter filters = 3;
+   */
+  filters: Filter[];
+
+  /**
+   * What to count, at most 32, none twice. Each is counted against every
+   * filter but its own.
+   *
+   * @generated from field: repeated commerce.v1.Facet facets = 4;
+   */
+  facets: Facet[];
+
+  /**
+   * Count only variants that can be bought.
+   *
+   * @generated from field: bool only_purchasable = 5;
+   */
+  onlyPurchasable: boolean;
+
+  /**
+   * @generated from field: bytes at_least = 6;
+   */
+  atLeast: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.FacetCountsRequest.
+ * Use `create(FacetCountsRequestSchema)` to create a new message.
+ */
+export declare const FacetCountsRequestSchema: GenMessage<FacetCountsRequest>;
+
+/**
+ * @generated from message commerce.v1.FacetCountsResponse
+ */
+export declare type FacetCountsResponse = Message<"commerce.v1.FacetCountsResponse"> & {
+  /**
+   * Absent when the category does not exist.
+   *
+   * @generated from field: optional commerce.v1.FacetCountsResult result = 1;
+   */
+  result?: FacetCountsResult | undefined;
+
+  /**
+   * @generated from field: bytes version = 2;
+   */
+  version: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.FacetCountsResponse.
+ * Use `create(FacetCountsResponseSchema)` to create a new message.
+ */
+export declare const FacetCountsResponseSchema: GenMessage<FacetCountsResponse>;
+
+/**
+ * @generated from message commerce.v1.FacetCountsResult
+ */
+export declare type FacetCountsResult = Message<"commerce.v1.FacetCountsResult"> & {
+  /**
+   * How many products pass every filter.
+   *
+   * @generated from field: uint64 total = 1;
+   */
+  total: bigint;
+
+  /**
+   * The counts of each facet, in the request's order.
+   *
+   * @generated from field: repeated commerce.v1.FacetResult facets = 2;
+   */
+  facets: FacetResult[];
+};
+
+/**
+ * Describes the message commerce.v1.FacetCountsResult.
+ * Use `create(FacetCountsResultSchema)` to create a new message.
+ */
+export declare const FacetCountsResultSchema: GenMessage<FacetCountsResult>;
+
+/**
+ * @generated from message commerce.v1.SearchProductsRequest
+ */
+export declare type SearchProductsRequest = Message<"commerce.v1.SearchProductsRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * What the shopper typed. Every word must match; a last word not
+   * followed by a space is a prefix. Empty searches everything in scope.
+   *
+   * @generated from field: string text = 2;
+   */
+  text: string;
+
+  /**
+   * A category to search in, with its subcategories; absent for the whole
+   * catalog.
+   *
+   * @generated from field: optional string category = 3;
+   */
+  category?: string | undefined;
+
+  /**
+   * @generated from field: repeated commerce.v1.Filter filters = 4;
+   */
+  filters: Filter[];
+
+  /**
+   * Counted over the result, the text always applied.
+   *
+   * @generated from field: repeated commerce.v1.Facet facets = 5;
+   */
+  facets: Facet[];
+
+  /**
+   * @generated from field: bool only_purchasable = 6;
+   */
+  onlyPurchasable: boolean;
+
+  /**
+   * Absent is relevance.
+   *
+   * @generated from field: commerce.v1.Sort sort = 7;
+   */
+  sort?: Sort | undefined;
+
+  /**
+   * From 0.
+   *
+   * @generated from field: uint32 page = 8;
+   */
+  page: number;
+
+  /**
+   * 1 to 100.
+   *
+   * @generated from field: uint32 size = 9;
+   */
+  size: number;
+
+  /**
+   * @generated from field: bytes at_least = 10;
+   */
+  atLeast: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.SearchProductsRequest.
+ * Use `create(SearchProductsRequestSchema)` to create a new message.
+ */
+export declare const SearchProductsRequestSchema: GenMessage<SearchProductsRequest>;
+
+/**
+ * @generated from message commerce.v1.SearchProductsResponse
+ */
+export declare type SearchProductsResponse = Message<"commerce.v1.SearchProductsResponse"> & {
+  /**
+   * Absent when the category named does not exist.
+   *
+   * @generated from field: optional commerce.v1.SearchPage page = 1;
+   */
+  page?: SearchPage | undefined;
+
+  /**
+   * @generated from field: bytes version = 2;
+   */
+  version: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.SearchProductsResponse.
+ * Use `create(SearchProductsResponseSchema)` to create a new message.
+ */
+export declare const SearchProductsResponseSchema: GenMessage<SearchProductsResponse>;
+
+/**
+ * @generated from message commerce.v1.SearchPage
+ */
+export declare type SearchPage = Message<"commerce.v1.SearchPage"> & {
+  /**
+   * How many products matched.
+   *
+   * @generated from field: uint64 total = 1;
+   */
+  total: bigint;
+
+  /**
+   * The page, in order.
+   *
+   * @generated from field: repeated commerce.v1.ProductCard products = 2;
+   */
+  products: ProductCard[];
+
+  /**
+   * The facet counts over the result, in the request's order.
+   *
+   * @generated from field: repeated commerce.v1.FacetResult facets = 3;
+   */
+  facets: FacetResult[];
+
+  /**
+   * The word being typed starts more terms than search expands it into.
+   *
+   * @generated from field: bool truncated = 4;
+   */
+  truncated: boolean;
+};
+
+/**
+ * Describes the message commerce.v1.SearchPage.
+ * Use `create(SearchPageSchema)` to create a new message.
+ */
+export declare const SearchPageSchema: GenMessage<SearchPage>;
+
+/**
+ * One filter: some values of an attribute, or a range. Bounds are
+ * inclusive, in the unit values are written in (minor units, the scaled
+ * integer); an absent bound is open.
+ *
+ * @generated from message commerce.v1.Filter
+ */
+export declare type Filter = Message<"commerce.v1.Filter"> & {
+  /**
+   * @generated from oneof commerce.v1.Filter.filter
+   */
+  filter: {
+    /**
+     * @generated from field: commerce.v1.ValuesFilter values = 1;
+     */
+    value: ValuesFilter;
+    case: "values";
+  } | {
+    /**
+     * @generated from field: commerce.v1.IntegerRange integer = 2;
+     */
+    value: IntegerRange;
+    case: "integer";
+  } | {
+    /**
+     * @generated from field: commerce.v1.PriceRange price = 3;
+     */
+    value: PriceRange;
+    case: "price";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.Filter.
+ * Use `create(FilterSchema)` to create a new message.
+ */
+export declare const FilterSchema: GenMessage<Filter>;
+
+/**
+ * Any of `values` of an enum, enum set or bool attribute ("true",
+ * "false" for a bool).
+ *
+ * @generated from message commerce.v1.ValuesFilter
+ */
+export declare type ValuesFilter = Message<"commerce.v1.ValuesFilter"> & {
+  /**
+   * @generated from field: string attribute = 1;
+   */
+  attribute: string;
+
+  /**
+   * @generated from field: repeated string values = 2;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message commerce.v1.ValuesFilter.
+ * Use `create(ValuesFilterSchema)` to create a new message.
+ */
+export declare const ValuesFilterSchema: GenMessage<ValuesFilter>;
+
+/**
+ * @generated from message commerce.v1.IntegerRange
+ */
+export declare type IntegerRange = Message<"commerce.v1.IntegerRange"> & {
+  /**
+   * @generated from field: string attribute = 1;
+   */
+  attribute: string;
+
+  /**
+   * @generated from field: optional sint64 min = 2;
+   */
+  min?: bigint | undefined;
+
+  /**
+   * @generated from field: optional sint64 max = 3;
+   */
+  max?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.IntegerRange.
+ * Use `create(IntegerRangeSchema)` to create a new message.
+ */
+export declare const IntegerRangeSchema: GenMessage<IntegerRange>;
+
+/**
+ * @generated from message commerce.v1.PriceRange
+ */
+export declare type PriceRange = Message<"commerce.v1.PriceRange"> & {
+  /**
+   * @generated from field: string currency = 1;
+   */
+  currency: string;
+
+  /**
+   * @generated from field: optional uint64 min = 2;
+   */
+  min?: bigint | undefined;
+
+  /**
+   * @generated from field: optional uint64 max = 3;
+   */
+  max?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.PriceRange.
+ * Use `create(PriceRangeSchema)` to create a new message.
+ */
+export declare const PriceRangeSchema: GenMessage<PriceRange>;
+
+/**
+ * What to count.
+ *
+ * @generated from message commerce.v1.Facet
+ */
+export declare type Facet = Message<"commerce.v1.Facet"> & {
+  /**
+   * @generated from oneof commerce.v1.Facet.facet
+   */
+  facet: {
+    /**
+     * Each value of an enum, enum set or bool attribute.
+     *
+     * @generated from field: commerce.v1.ValuesFacet values = 1;
+     */
+    value: ValuesFacet;
+    case: "values";
+  } | {
+    /**
+     * Bands of an integer attribute.
+     *
+     * @generated from field: commerce.v1.IntegerBands integer = 2;
+     */
+    value: IntegerBands;
+    case: "integer";
+  } | {
+    /**
+     * Bands of prices in one currency.
+     *
+     * @generated from field: commerce.v1.PriceBands price = 3;
+     */
+    value: PriceBands;
+    case: "price";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.Facet.
+ * Use `create(FacetSchema)` to create a new message.
+ */
+export declare const FacetSchema: GenMessage<Facet>;
+
+/**
+ * @generated from message commerce.v1.ValuesFacet
+ */
+export declare type ValuesFacet = Message<"commerce.v1.ValuesFacet"> & {
+  /**
+   * @generated from field: string attribute = 1;
+   */
+  attribute: string;
+};
+
+/**
+ * Describes the message commerce.v1.ValuesFacet.
+ * Use `create(ValuesFacetSchema)` to create a new message.
+ */
+export declare const ValuesFacetSchema: GenMessage<ValuesFacet>;
+
+/**
+ * Bands below the first boundary, from each to just below the next, and
+ * from the last up. Boundaries strictly increasing, 1 to 32.
+ *
+ * @generated from message commerce.v1.IntegerBands
+ */
+export declare type IntegerBands = Message<"commerce.v1.IntegerBands"> & {
+  /**
+   * @generated from field: string attribute = 1;
+   */
+  attribute: string;
+
+  /**
+   * @generated from field: repeated sint64 boundaries = 2;
+   */
+  boundaries: bigint[];
+};
+
+/**
+ * Describes the message commerce.v1.IntegerBands.
+ * Use `create(IntegerBandsSchema)` to create a new message.
+ */
+export declare const IntegerBandsSchema: GenMessage<IntegerBands>;
+
+/**
+ * @generated from message commerce.v1.PriceBands
+ */
+export declare type PriceBands = Message<"commerce.v1.PriceBands"> & {
+  /**
+   * @generated from field: string currency = 1;
+   */
+  currency: string;
+
+  /**
+   * @generated from field: repeated uint64 boundaries = 2;
+   */
+  boundaries: bigint[];
+};
+
+/**
+ * Describes the message commerce.v1.PriceBands.
+ * Use `create(PriceBandsSchema)` to create a new message.
+ */
+export declare const PriceBandsSchema: GenMessage<PriceBands>;
+
+/**
+ * @generated from message commerce.v1.FacetResult
+ */
+export declare type FacetResult = Message<"commerce.v1.FacetResult"> & {
+  /**
+   * Values with products, in declared order, plus any value its own filter
+   * ticks; or every band.
+   *
+   * @generated from field: repeated commerce.v1.FacetCount counts = 1;
+   */
+  counts: FacetCount[];
+};
+
+/**
+ * Describes the message commerce.v1.FacetResult.
+ * Use `create(FacetResultSchema)` to create a new message.
+ */
+export declare const FacetResultSchema: GenMessage<FacetResult>;
+
+/**
+ * @generated from message commerce.v1.FacetCount
+ */
+export declare type FacetCount = Message<"commerce.v1.FacetCount"> & {
+  /**
+   * @generated from oneof commerce.v1.FacetCount.value
+   */
+  value: {
+    /**
+     * An attribute value's name.
+     *
+     * @generated from field: string name = 1;
+     */
+    value: string;
+    case: "name";
+  } | {
+    /**
+     * @generated from field: commerce.v1.IntegerBand integer = 2;
+     */
+    value: IntegerBand;
+    case: "integer";
+  } | {
+    /**
+     * @generated from field: commerce.v1.PriceBand price = 3;
+     */
+    value: PriceBand;
+    case: "price";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * How many products.
+   *
+   * @generated from field: uint64 products = 4;
+   */
+  products: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.FacetCount.
+ * Use `create(FacetCountSchema)` to create a new message.
+ */
+export declare const FacetCountSchema: GenMessage<FacetCount>;
+
+/**
+ * Both bounds inclusive; absent at an open end.
+ *
+ * @generated from message commerce.v1.IntegerBand
+ */
+export declare type IntegerBand = Message<"commerce.v1.IntegerBand"> & {
+  /**
+   * @generated from field: optional sint64 min = 1;
+   */
+  min?: bigint | undefined;
+
+  /**
+   * @generated from field: optional sint64 max = 2;
+   */
+  max?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.IntegerBand.
+ * Use `create(IntegerBandSchema)` to create a new message.
+ */
+export declare const IntegerBandSchema: GenMessage<IntegerBand>;
+
+/**
+ * @generated from message commerce.v1.PriceBand
+ */
+export declare type PriceBand = Message<"commerce.v1.PriceBand"> & {
+  /**
+   * @generated from field: optional uint64 min = 1;
+   */
+  min?: bigint | undefined;
+
+  /**
+   * @generated from field: optional uint64 max = 2;
+   */
+  max?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.PriceBand.
+ * Use `create(PriceBandSchema)` to create a new message.
+ */
+export declare const PriceBandSchema: GenMessage<PriceBand>;
+
+/**
+ * The order of search results. Every order ends with the newest product
+ * first, so pages are stable.
+ *
+ * @generated from message commerce.v1.Sort
+ */
+export declare type Sort = Message<"commerce.v1.Sort"> & {
+  /**
+   * @generated from oneof commerce.v1.Sort.sort
+   */
+  sort: {
+    /**
+     * By match score; without text, newest.
+     *
+     * @generated from field: commerce.v1.Relevance relevance = 1;
+     */
+    value: Relevance;
+    case: "relevance";
+  } | {
+    /**
+     * @generated from field: commerce.v1.Newest newest = 2;
+     */
+    value: Newest;
+    case: "newest";
+  } | {
+    /**
+     * By the lowest price among the variants that matched.
+     *
+     * @generated from field: commerce.v1.PriceLowest price_lowest = 3;
+     */
+    value: PriceLowest;
+    case: "priceLowest";
+  } | {
+    /**
+     * By the highest price among the variants that matched.
+     *
+     * @generated from field: commerce.v1.PriceHighest price_highest = 4;
+     */
+    value: PriceHighest;
+    case: "priceHighest";
+  } | {
+    /**
+     * The category's own order, then its subcategories' products. Needs a
+     * category.
+     *
+     * @generated from field: commerce.v1.CategoryRank category_rank = 5;
+     */
+    value: CategoryRank;
+    case: "categoryRank";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.Sort.
+ * Use `create(SortSchema)` to create a new message.
+ */
+export declare const SortSchema: GenMessage<Sort>;
+
+/**
+ * @generated from message commerce.v1.Relevance
+ */
+export declare type Relevance = Message<"commerce.v1.Relevance"> & {
+};
+
+/**
+ * Describes the message commerce.v1.Relevance.
+ * Use `create(RelevanceSchema)` to create a new message.
+ */
+export declare const RelevanceSchema: GenMessage<Relevance>;
+
+/**
+ * @generated from message commerce.v1.Newest
+ */
+export declare type Newest = Message<"commerce.v1.Newest"> & {
+};
+
+/**
+ * Describes the message commerce.v1.Newest.
+ * Use `create(NewestSchema)` to create a new message.
+ */
+export declare const NewestSchema: GenMessage<Newest>;
+
+/**
+ * @generated from message commerce.v1.PriceLowest
+ */
+export declare type PriceLowest = Message<"commerce.v1.PriceLowest"> & {
+  /**
+   * @generated from field: string currency = 1;
+   */
+  currency: string;
+};
+
+/**
+ * Describes the message commerce.v1.PriceLowest.
+ * Use `create(PriceLowestSchema)` to create a new message.
+ */
+export declare const PriceLowestSchema: GenMessage<PriceLowest>;
+
+/**
+ * @generated from message commerce.v1.PriceHighest
+ */
+export declare type PriceHighest = Message<"commerce.v1.PriceHighest"> & {
+  /**
+   * @generated from field: string currency = 1;
+   */
+  currency: string;
+};
+
+/**
+ * Describes the message commerce.v1.PriceHighest.
+ * Use `create(PriceHighestSchema)` to create a new message.
+ */
+export declare const PriceHighestSchema: GenMessage<PriceHighest>;
+
+/**
+ * @generated from message commerce.v1.CategoryRank
+ */
+export declare type CategoryRank = Message<"commerce.v1.CategoryRank"> & {
+};
+
+/**
+ * Describes the message commerce.v1.CategoryRank.
+ * Use `create(CategoryRankSchema)` to create a new message.
+ */
+export declare const CategoryRankSchema: GenMessage<CategoryRank>;
+
+/**
  * @generated from message commerce.v1.ProductView
  */
 export declare type ProductView = Message<"commerce.v1.ProductView"> & {
@@ -2020,6 +2705,13 @@ export declare type EngineStats = Message<"commerce.v1.EngineStats"> & {
    * @generated from field: optional commerce.v1.TenantStats tenant = 12;
    */
   tenant?: TenantStats | undefined;
+
+  /**
+   * Reads of shapes never kept (facet counts, search): computed each time.
+   *
+   * @generated from field: uint64 computed = 13;
+   */
+  computed: bigint;
 };
 
 /**
@@ -2225,6 +2917,30 @@ export declare const Storefront: GenService<{
     methodKind: "unary";
     input: typeof RelatedBlockRequestSchema;
     output: typeof RelatedBlockResponseSchema;
+  },
+  /**
+   * How many products of a category and its subcategories carry each
+   * value of each facet asked for, under the filters given. Computed on
+   * every read from the index, never kept.
+   *
+   * @generated from rpc commerce.v1.Storefront.FacetCounts
+   */
+  facetCounts: {
+    methodKind: "unary";
+    input: typeof FacetCountsRequestSchema;
+    output: typeof FacetCountsResponseSchema;
+  },
+  /**
+   * Products whose text has every word typed, narrowed by filters, in an
+   * order, a page at a time, with facet counts over the result. Computed
+   * on every read from the index, never kept.
+   *
+   * @generated from rpc commerce.v1.Storefront.SearchProducts
+   */
+  searchProducts: {
+    methodKind: "unary";
+    input: typeof SearchProductsRequestSchema;
+    output: typeof SearchProductsResponseSchema;
   },
 }>;
 

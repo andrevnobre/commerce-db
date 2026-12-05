@@ -120,3 +120,93 @@ export type Result =
   | { kind: "stock"; stock: number }
   /** Whether an unlink removed an edge. */
   | { kind: "unlinked"; unlinked: boolean };
+
+/**
+ * One filter of a facet count or a search. Bounds are inclusive, in the
+ * unit values are written in (minor units, the scaled integer); an absent
+ * bound is open.
+ */
+export type Filter =
+  /** Any of these values of an enum, enum set or bool ("true", "false") attribute. */
+  | { kind: "values"; attribute: string; values: string[] }
+  | { kind: "integer"; attribute: string; min?: number; max?: number }
+  | { kind: "price"; currency: string; min?: number; max?: number };
+
+/** What to count. Bands: below the first boundary, from each to just below the next, from the last up. */
+export type Facet =
+  | { kind: "values"; attribute: string }
+  | { kind: "integer"; attribute: string; boundaries: number[] }
+  | { kind: "price"; currency: string; boundaries: number[] };
+
+/** A search's order. Every order ends with the newest product first, so pages are stable. */
+export type Sort =
+  /** By match score; without text, newest first. */
+  | "relevance"
+  | "newest"
+  /** By the lowest price in a currency among the variants that matched. */
+  | { lowestPrice: string }
+  /** By the highest price in a currency among the variants that matched. */
+  | { highestPrice: string }
+  /** The category's own order, then its subcategories' products. Needs a category. */
+  | "categoryRank";
+
+/** What a count counts: an attribute value, or a band (bounds inclusive, absent at an open end). */
+export type FacetValue =
+  | { kind: "value"; name: string }
+  | { kind: "integer"; min?: number; max?: number }
+  | { kind: "price"; min?: number; max?: number };
+
+/** How many products a value or band would leave. */
+export interface FacetCount {
+  value: FacetValue;
+  products: number;
+}
+
+/** What `store.facetCounts` counts. */
+export interface FacetQuery {
+  /** The category, with its subcategories. */
+  category: string;
+  /** All must pass on one variant; at most one per attribute and one for price. */
+  filters?: Filter[];
+  /** Each counted against every filter but its own. */
+  facets?: Facet[];
+  /** Count only variants that can be bought. */
+  onlyPurchasable?: boolean;
+}
+
+/** The answer to `store.facetCounts`. */
+export interface FacetCountsResult {
+  /** How many products pass every filter. */
+  total: number;
+  /** Each facet's counts, in the query's order. */
+  facets: FacetCount[][];
+}
+
+/** What `store.search` looks for. */
+export interface SearchQuery {
+  /** What the shopper typed: every word must match; a last word not followed by a space is a prefix. */
+  text?: string;
+  /** A category, with its subcategories; absent for the whole catalog. */
+  category?: string;
+  filters?: Filter[];
+  /** Counted over the result. */
+  facets?: Facet[];
+  onlyPurchasable?: boolean;
+  /** Default "relevance". */
+  sort?: Sort;
+  /** From 0. */
+  page?: number;
+  /** 1 to 100; default 24. */
+  size?: number;
+}
+
+/** One page of search results. */
+export interface SearchPage {
+  /** How many products matched. */
+  total: number;
+  products: ProductCard[];
+  /** Each facet's counts over the result, in the query's order. */
+  facets: FacetCount[][];
+  /** The word being typed starts more terms than search expands it into. */
+  truncated: boolean;
+}

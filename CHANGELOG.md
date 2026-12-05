@@ -32,6 +32,10 @@ SDKs without notice: nothing here is for production yet.
   combined with filters and facet counts, ordered by a weighted match
   score, newest, price or category rank, a stable page at a time, computed
   per read (#52).
+- Facet counts and search over gRPC (`Storefront.FacetCounts`,
+  `Storefront.SearchProducts`) and in the Go and TypeScript SDKs, with
+  read-your-writes; the engine's `computed` statistic in `EngineStats`
+  (#53).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

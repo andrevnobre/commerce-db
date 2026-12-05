@@ -137,6 +137,117 @@ pub(crate) fn ack(ack: &Ack) -> proto::Ack {
     }
 }
 
+// ---- Facets and search ------------------------------------------------------
+
+/// The filters of a request; a malformed one is reported with its index.
+pub(crate) fn filters(filters: Vec<proto::Filter>) -> Result<Vec<catalog::Filter>, Failure> {
+    use proto::filter::Filter as F;
+    filters
+        .into_iter()
+        .enumerate()
+        .map(|(index, filter)| match filter.filter {
+            Some(F::Values(f)) => Ok(catalog::Filter::Values {
+                attribute: f.attribute,
+                values: f.values,
+            }),
+            Some(F::Integer(f)) => Ok(catalog::Filter::Integer {
+                attribute: f.attribute,
+                min: f.min,
+                max: f.max,
+            }),
+            Some(F::Price(f)) => Ok(catalog::Filter::Price {
+                currency: f.currency,
+                min: f.min,
+                max: f.max,
+            }),
+            None => Err(Failure::invalid_argument(format!("filter {index}: empty"))),
+        })
+        .collect()
+}
+
+/// The facets of a request; a malformed one is reported with its index.
+pub(crate) fn facets(facets: Vec<proto::Facet>) -> Result<Vec<catalog::Facet>, Failure> {
+    use proto::facet::Facet as F;
+    facets
+        .into_iter()
+        .enumerate()
+        .map(|(index, facet)| match facet.facet {
+            Some(F::Values(f)) => Ok(catalog::Facet::Values {
+                attribute: f.attribute,
+            }),
+            Some(F::Integer(f)) => Ok(catalog::Facet::Integer {
+                attribute: f.attribute,
+                boundaries: f.boundaries,
+            }),
+            Some(F::Price(f)) => Ok(catalog::Facet::Price {
+                currency: f.currency,
+                boundaries: f.boundaries,
+            }),
+            None => Err(Failure::invalid_argument(format!("facet {index}: empty"))),
+        })
+        .collect()
+}
+
+/// A search's order; absent is relevance.
+pub(crate) fn sort(sort: Option<proto::Sort>) -> catalog::Sort {
+    use proto::sort::Sort as S;
+    match sort.and_then(|sort| sort.sort) {
+        None | Some(S::Relevance(_)) => catalog::Sort::Relevance,
+        Some(S::Newest(_)) => catalog::Sort::Newest,
+        Some(S::PriceLowest(p)) => catalog::Sort::PriceLowest {
+            currency: p.currency,
+        },
+        Some(S::PriceHighest(p)) => catalog::Sort::PriceHighest {
+            currency: p.currency,
+        },
+        Some(S::CategoryRank(_)) => catalog::Sort::CategoryRank,
+    }
+}
+
+pub(crate) fn facet_results(facets: &[Vec<catalog::FacetCount>]) -> Vec<proto::FacetResult> {
+    use proto::facet_count::Value;
+    facets
+        .iter()
+        .map(|counts| proto::FacetResult {
+            counts: counts
+                .iter()
+                .map(|count| proto::FacetCount {
+                    value: Some(match &count.value {
+                        catalog::FacetValue::Value(name) => Value::Name(name.clone()),
+                        catalog::FacetValue::Integer { min, max } => {
+                            Value::Integer(proto::IntegerBand {
+                                min: *min,
+                                max: *max,
+                            })
+                        }
+                        catalog::FacetValue::Price { min, max } => Value::Price(proto::PriceBand {
+                            min: *min,
+                            max: *max,
+                        }),
+                    }),
+                    products: count.products,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+pub(crate) fn facet_counts(counts: &catalog::FacetCounts) -> proto::FacetCountsResult {
+    proto::FacetCountsResult {
+        total: counts.total,
+        facets: facet_results(&counts.facets),
+    }
+}
+
+pub(crate) fn search_page(page: &shapes::SearchPage) -> proto::SearchPage {
+    proto::SearchPage {
+        total: page.total,
+        products: page.products.iter().map(card).collect(),
+        facets: facet_results(&page.facets),
+        truncated: page.truncated,
+    }
+}
+
 // ---- In: writes -------------------------------------------------------------
 
 /// The operations of a request; a malformed one is reported with its index.
@@ -411,6 +522,7 @@ pub(crate) fn stats(
         largest_closure: stats.largest_closure,
         closure_ns: u64::try_from(stats.closure_time.as_nanos()).unwrap_or(u64::MAX),
         cleared: stats.cleared,
+        computed: stats.computed,
         tenant: tenant.map(|t| proto::TenantStats {
             kept: t.kept as u64,
             budget: t.budget as u64,

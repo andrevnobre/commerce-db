@@ -18,6 +18,14 @@ const page = await store.getProduct("camiseta-basica");
 // sending it again applies nothing and returns the same results.
 const ack = await store.apply("pedido-1001", op.adjustStock("CB-M", -1), op.adjustStock("CB-G", -2));
 
+// Search: every word typed, filters, facet counts over the result.
+const results = await store.search({
+  text: "camiseta azu",
+  filters: [{ kind: "values", attribute: "size", values: ["M"] }, { kind: "price", currency: "BRL", max: 10000 }],
+  facets: [{ kind: "values", attribute: "colour" }, { kind: "price", currency: "BRL", boundaries: [5000, 10000] }],
+  sort: { lowestPrice: "BRL" },
+});
+
 // Errors say what to do next, and what failed.
 try {
   await store.adjustStock("CB-M", -50);

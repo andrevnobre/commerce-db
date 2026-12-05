@@ -20,7 +20,57 @@ describe("Store against a fake server", () => {
     await fake.stop();
   });
   beforeEach(() => {
-    Object.assign(fake, { applies: [], reads: [], unavailable: 0, ackSeqs: [], readSeq: 0, fail: undefined });
+    Object.assign(fake, {
+      applies: [],
+      reads: [],
+      searches: [],
+      counts: [],
+      unavailable: 0,
+      ackSeqs: [],
+      readSeq: 0,
+      fail: undefined,
+    });
+  });
+
+  it("sends searches and facet counts as built, decodes them, and reads its writes", async () => {
+    fake.ackSeqs = [9];
+    const store = conn.store("loja");
+    await store.setPrice("CB-M", brl(4990));
+    const page = await store.search({
+      text: "camiseta azu",
+      filters: [
+        { kind: "values", attribute: "size", values: ["M", "G"] },
+        { kind: "price", currency: "BRL", max: 5000 },
+      ],
+      facets: [{ kind: "price", currency: "BRL", boundaries: [5000] }],
+      sort: { lowestPrice: "BRL" },
+    });
+    assert.deepEqual(page, {
+      total: 1,
+      products: [{ id: "p1", title: "Camiseta", purchasable: false }],
+      facets: [[{ value: { kind: "price", max: 4999 }, products: 1 }]],
+      truncated: false,
+    });
+    const counts = await store.facetCounts({
+      category: "roupas",
+      filters: [{ kind: "integer", attribute: "weight", min: -5 }],
+      facets: [{ kind: "values", attribute: "size" }],
+    });
+    assert.deepEqual(counts, { total: 2, facets: [[{ value: { kind: "value", name: "M" }, products: 2 }]] });
+
+    const search = fake.searches[0]!;
+    assert.equal(search.category, undefined, "no category is absent, not empty");
+    assert.equal(search.size, 24, "the default page size");
+    const price = search.filters[1]!.filter;
+    assert.equal(price.case, "price");
+    assert.equal(price.case === "price" && price.value.min, undefined, "an open minimum is absent, not 0");
+    assert.equal(price.case === "price" && price.value.max, 5000n);
+    assert.equal(search.sort?.sort.case, "priceLowest");
+    const weight = fake.counts[0]!.filters[0]!.filter;
+    assert.equal(weight.case === "integer" && weight.value.min, -5n);
+    // Both reads ask to see the write before them.
+    assert.deepEqual(search.atLeast, token(9));
+    assert.deepEqual(fake.counts[0]!.atLeast, token(9));
   });
 
   it("keeps a write's key when it retries after UNAVAILABLE", async () => {

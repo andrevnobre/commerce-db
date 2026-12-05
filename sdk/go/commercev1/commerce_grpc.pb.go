@@ -34,6 +34,8 @@ const (
 	Storefront_GetProduct_FullMethodName       = "/commerce.v1.Storefront/GetProduct"
 	Storefront_ListCategoryPage_FullMethodName = "/commerce.v1.Storefront/ListCategoryPage"
 	Storefront_RelatedBlock_FullMethodName     = "/commerce.v1.Storefront/RelatedBlock"
+	Storefront_FacetCounts_FullMethodName      = "/commerce.v1.Storefront/FacetCounts"
+	Storefront_SearchProducts_FullMethodName   = "/commerce.v1.Storefront/SearchProducts"
 )
 
 // StorefrontClient is the client API for Storefront service.
@@ -50,6 +52,14 @@ type StorefrontClient interface {
 	ListCategoryPage(ctx context.Context, in *ListCategoryPageRequest, opts ...grpc.CallOption) (*ListCategoryPageResponse, error)
 	// The first products of a product's related block.
 	RelatedBlock(ctx context.Context, in *RelatedBlockRequest, opts ...grpc.CallOption) (*RelatedBlockResponse, error)
+	// How many products of a category and its subcategories carry each
+	// value of each facet asked for, under the filters given. Computed on
+	// every read from the index, never kept.
+	FacetCounts(ctx context.Context, in *FacetCountsRequest, opts ...grpc.CallOption) (*FacetCountsResponse, error)
+	// Products whose text has every word typed, narrowed by filters, in an
+	// order, a page at a time, with facet counts over the result. Computed
+	// on every read from the index, never kept.
+	SearchProducts(ctx context.Context, in *SearchProductsRequest, opts ...grpc.CallOption) (*SearchProductsResponse, error)
 }
 
 type storefrontClient struct {
@@ -90,6 +100,26 @@ func (c *storefrontClient) RelatedBlock(ctx context.Context, in *RelatedBlockReq
 	return out, nil
 }
 
+func (c *storefrontClient) FacetCounts(ctx context.Context, in *FacetCountsRequest, opts ...grpc.CallOption) (*FacetCountsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FacetCountsResponse)
+	err := c.cc.Invoke(ctx, Storefront_FacetCounts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *storefrontClient) SearchProducts(ctx context.Context, in *SearchProductsRequest, opts ...grpc.CallOption) (*SearchProductsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchProductsResponse)
+	err := c.cc.Invoke(ctx, Storefront_SearchProducts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StorefrontServer is the server API for Storefront service.
 // All implementations must embed UnimplementedStorefrontServer
 // for forward compatibility.
@@ -104,6 +134,14 @@ type StorefrontServer interface {
 	ListCategoryPage(context.Context, *ListCategoryPageRequest) (*ListCategoryPageResponse, error)
 	// The first products of a product's related block.
 	RelatedBlock(context.Context, *RelatedBlockRequest) (*RelatedBlockResponse, error)
+	// How many products of a category and its subcategories carry each
+	// value of each facet asked for, under the filters given. Computed on
+	// every read from the index, never kept.
+	FacetCounts(context.Context, *FacetCountsRequest) (*FacetCountsResponse, error)
+	// Products whose text has every word typed, narrowed by filters, in an
+	// order, a page at a time, with facet counts over the result. Computed
+	// on every read from the index, never kept.
+	SearchProducts(context.Context, *SearchProductsRequest) (*SearchProductsResponse, error)
 	mustEmbedUnimplementedStorefrontServer()
 }
 
@@ -122,6 +160,12 @@ func (UnimplementedStorefrontServer) ListCategoryPage(context.Context, *ListCate
 }
 func (UnimplementedStorefrontServer) RelatedBlock(context.Context, *RelatedBlockRequest) (*RelatedBlockResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RelatedBlock not implemented")
+}
+func (UnimplementedStorefrontServer) FacetCounts(context.Context, *FacetCountsRequest) (*FacetCountsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FacetCounts not implemented")
+}
+func (UnimplementedStorefrontServer) SearchProducts(context.Context, *SearchProductsRequest) (*SearchProductsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchProducts not implemented")
 }
 func (UnimplementedStorefrontServer) mustEmbedUnimplementedStorefrontServer() {}
 func (UnimplementedStorefrontServer) testEmbeddedByValue()                    {}
@@ -198,6 +242,42 @@ func _Storefront_RelatedBlock_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Storefront_FacetCounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FacetCountsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StorefrontServer).FacetCounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Storefront_FacetCounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StorefrontServer).FacetCounts(ctx, req.(*FacetCountsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Storefront_SearchProducts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchProductsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StorefrontServer).SearchProducts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Storefront_SearchProducts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StorefrontServer).SearchProducts(ctx, req.(*SearchProductsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Storefront_ServiceDesc is the grpc.ServiceDesc for Storefront service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -216,6 +296,14 @@ var Storefront_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RelatedBlock",
 			Handler:    _Storefront_RelatedBlock_Handler,
+		},
+		{
+			MethodName: "FacetCounts",
+			Handler:    _Storefront_FacetCounts_Handler,
+		},
+		{
+			MethodName: "SearchProducts",
+			Handler:    _Storefront_SearchProducts_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

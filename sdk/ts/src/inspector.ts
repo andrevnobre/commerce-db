@@ -118,6 +118,8 @@ export interface EngineStats {
   largestClosure: number;
   closureMs: number;
   cleared: number;
+  /** Reads of shapes never kept (facet counts, search): computed each time. */
+  computed: number;
   tenant?: { kept: number; budget: number; remembered: number };
 }
 
@@ -304,6 +306,7 @@ export class Inspector {
       largestClosure: toNumber(s.largestClosure),
       closureMs: ms(s.closureNs),
       cleared: toNumber(s.cleared),
+      computed: toNumber(s.computed),
       ...(s.tenant && {
         tenant: {
           kept: toNumber(s.tenant.kept),

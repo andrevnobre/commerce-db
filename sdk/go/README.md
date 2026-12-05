@@ -21,6 +21,15 @@ ack, err := store.Apply(ctx, "pedido-1001",
 	commercedb.AdjustStock("CB-M", -1),
 	commercedb.AdjustStock("CB-G", -2))
 
+// Search: every word typed, filters, facet counts over the result.
+results, err := store.Search(ctx, commercedb.SearchQuery{
+	Text:    "camiseta azu",
+	Filters: []*commercedb.Filter{commercedb.Values("size", "M"), commercedb.PriceUpTo("BRL", 100_00)},
+	Facets:  []*commercedb.Facet{commercedb.ValuesFacet("colour"), commercedb.PriceBands("BRL", 50_00, 100_00)},
+	Sort:    commercedb.SortByLowestPrice("BRL"),
+	Size:    24,
+})
+
 // Errors say what to do next, and what failed.
 var e *commercedb.Error
 if errors.As(err, &e) && e.InsufficientStock != nil {

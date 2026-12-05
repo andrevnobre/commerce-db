@@ -10,6 +10,12 @@ import {
   type Price as WirePrice,
   type ProductCard as WireCard,
   type ProductView as WireView,
+  type FacetCountsResult as WireCounts,
+  type FacetResult as WireFacetResult,
+  type SearchPage as WireSearchPage,
+  type FilterSchema,
+  type FacetSchema,
+  type SortSchema,
   AttributeValueSchema,
   Status as WireStatus,
 } from "./gen/commerce/v1/commerce_pb.js";
@@ -22,7 +28,13 @@ import type {
   Price,
   ProductCard,
   ProductView,
+  Facet,
+  FacetCount,
+  FacetCountsResult,
+  Filter,
   Result,
+  SearchPage,
+  Sort,
   Status,
 } from "./types.ts";
 
@@ -170,4 +182,114 @@ export function resultsOut(ack: WireAck): Result[] {
         return { kind: "done" };
     }
   });
+}
+
+// ---- Facets and search ------------------------------------------------------
+
+const optional = (value: number | undefined, what: string) =>
+  value === undefined ? undefined : toBigInt(value, what);
+
+export function filtersIn(filters: Filter[] = []): MessageInitShape<typeof FilterSchema>[] {
+  return filters.map((filter) => {
+    switch (filter.kind) {
+      case "values":
+        return { filter: { case: "values", value: { attribute: filter.attribute, values: filter.values } } };
+      case "integer":
+        return {
+          filter: {
+            case: "integer",
+            value: {
+              attribute: filter.attribute,
+              min: optional(filter.min, "minimum"),
+              max: optional(filter.max, "maximum"),
+            },
+          },
+        };
+      case "price":
+        return {
+          filter: {
+            case: "price",
+            value: {
+              currency: filter.currency,
+              min: optional(filter.min, "minimum"),
+              max: optional(filter.max, "maximum"),
+            },
+          },
+        };
+    }
+  });
+}
+
+export function facetsIn(facets: Facet[] = []): MessageInitShape<typeof FacetSchema>[] {
+  return facets.map((facet) => {
+    switch (facet.kind) {
+      case "values":
+        return { facet: { case: "values", value: { attribute: facet.attribute } } };
+      case "integer":
+        return {
+          facet: {
+            case: "integer",
+            value: { attribute: facet.attribute, boundaries: facet.boundaries.map((b) => toBigInt(b, "boundary")) },
+          },
+        };
+      case "price":
+        return {
+          facet: {
+            case: "price",
+            value: { currency: facet.currency, boundaries: facet.boundaries.map((b) => toBigInt(b, "boundary")) },
+          },
+        };
+    }
+  });
+}
+
+export function sortIn(sort: Sort = "relevance"): MessageInitShape<typeof SortSchema> {
+  if (sort === "relevance") return { sort: { case: "relevance", value: {} } };
+  if (sort === "newest") return { sort: { case: "newest", value: {} } };
+  if (sort === "categoryRank") return { sort: { case: "categoryRank", value: {} } };
+  if ("lowestPrice" in sort) return { sort: { case: "priceLowest", value: { currency: sort.lowestPrice } } };
+  return { sort: { case: "priceHighest", value: { currency: sort.highestPrice } } };
+}
+
+const bound = (value: bigint | undefined) => (value === undefined ? {} : { value: toNumber(value) });
+
+function facetResultsOut(facets: WireFacetResult[]): FacetCount[][] {
+  return facets.map((facet) =>
+    facet.counts.map((count): FacetCount => {
+      const products = toNumber(count.products);
+      const v = count.value;
+      switch (v.case) {
+        case "name":
+          return { value: { kind: "value", name: v.value }, products };
+        case "integer":
+        case "price": {
+          const min = bound(v.value.min).value;
+          const max = bound(v.value.max).value;
+          return {
+            value: {
+              kind: v.case,
+              ...(min === undefined ? {} : { min }),
+              ...(max === undefined ? {} : { max }),
+            },
+            products,
+          };
+        }
+        default:
+          throw new Error("a facet count without a value");
+      }
+    }),
+  );
+}
+
+export function countsOut(counts: WireCounts): FacetCountsResult {
+  return { total: toNumber(counts.total), facets: facetResultsOut(counts.facets) };
+}
+
+export function searchPageOut(page: WireSearchPage): SearchPage {
+  return {
+    total: toNumber(page.total),
+    products: page.products.map(cardOut),
+    facets: facetResultsOut(page.facets),
+    truncated: page.truncated,
+  };
 }
