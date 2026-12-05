@@ -7,24 +7,25 @@
 //! is live, and swapping the index over, is the caller's job
 //! (`docs/design.md` §13).
 
-use std::fs::{self, File, OpenOptions};
 use std::io::BufWriter;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::Position;
 use super::record;
 use super::segment::{self, SegmentId};
 use crate::fault::{self, Point};
+use crate::vfs::{Appender, Dir, File};
 use crate::{Op, Result, SeqNo};
 
 /// A compacted file being written. Dropping it before
 /// [`commit`](CompactedWriter::commit) removes what was written.
 #[derive(Debug)]
 pub struct CompactedWriter {
-    dir: PathBuf,
+    dir: Dir,
     id: SegmentId,
     temporary: PathBuf,
-    file: Option<BufWriter<File>>,
+    file: Option<BufWriter<Appender>>,
     len: u64,
     buf: Vec<u8>,
 }
@@ -32,21 +33,17 @@ pub struct CompactedWriter {
 impl CompactedWriter {
     /// Starts the compacted file that will cover the log up to and including
     /// `through`.
-    pub fn create(dir: &Path, through: SeqNo) -> Result<CompactedWriter> {
+    pub fn create(dir: &Dir, through: SeqNo) -> Result<CompactedWriter> {
         let id = SegmentId::Compacted(through);
-        let temporary = dir.join(segment::temporary_name(id));
+        let temporary = dir.join(&segment::temporary_name(id));
         // A temporary file left by an earlier attempt that failed is
         // replaced.
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&temporary)?;
+        let file = dir.fs().create(&temporary)?;
         let mut writer = CompactedWriter {
-            dir: dir.to_path_buf(),
+            dir: dir.clone(),
             id,
             temporary,
-            file: Some(BufWriter::new(file)),
+            file: Some(BufWriter::new(Appender(file))),
             len: 0,
             buf: Vec::new(),
         };
@@ -89,18 +86,17 @@ impl CompactedWriter {
     /// On error the file may or may not have taken effect, but the log is
     /// whole either way: the segments it would replace are still there, and
     /// recovery knows which to use.
-    pub fn commit(mut self) -> Result<File> {
+    pub fn commit(mut self) -> Result<Arc<dyn File>> {
         let file = self.file.take().expect("committed once");
-        let file = file.into_inner().map_err(|error| error.into_error())?;
+        let Appender(file) = file.into_inner().map_err(|error| error.into_error())?;
         fault::inject(Point::CompactSync)?;
-        file.sync_data()?;
-        drop(file);
-        let path = self.dir.join(segment::file_name(self.id));
+        file.sync()?;
+        let path = self.dir.join(&segment::file_name(self.id));
         fault::inject(Point::CompactRename)?;
-        fs::rename(&self.temporary, &path)?;
+        self.dir.fs().rename(&self.temporary, &path)?;
         fault::inject(Point::CompactDirSync)?;
-        segment::sync_dir(&self.dir)?;
-        Ok(File::open(path)?)
+        self.dir.sync()?;
+        Ok(file)
     }
 }
 
@@ -110,7 +106,7 @@ impl Drop for CompactedWriter {
             // Never committed. Recovery would remove it too, so a failure
             // here costs only disk space until the next open.
             self.file = None;
-            let _ = fs::remove_file(&self.temporary);
+            let _ = self.dir.fs().remove_file(&self.temporary);
         }
     }
 }

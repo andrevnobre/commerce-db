@@ -15,6 +15,11 @@ SDKs without notice: nothing here is for production yet.
   `docs/benchmarks.md` (#63).
 - The probe's latency histogram and seeded generator moved to a `measure`
   crate shared with the benchmark.
+- The storage layer does all its I/O through a `FileSystem` trait, with
+  the operating system's (`RealFs`) and a simulated one (`SimFs`) that
+  keeps files in memory and, on a crash, loses or tears whatever was not
+  synced. Generated histories now crash `LogStorage` through it, in the
+  middle of writes and log rewrites too (#64).
 
 ## v0.2.0 — 2026-12-05
 

@@ -19,13 +19,14 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::fault::{self, Point};
+use crate::vfs::Dir;
 use crate::{MemoryStorage, Snapshot};
 
 /// Segments small enough that a few dozen batches span several.
 pub(super) const SEGMENT_SIZE: u64 = 300;
 
 pub(super) fn open(dir: &Path) -> LogStorage {
-    LogStorage::open_with(dir, SEGMENT_SIZE).unwrap()
+    LogStorage::open_with(&Dir::real(dir), SEGMENT_SIZE).unwrap()
 }
 
 pub(super) fn contents<S: Storage>(storage: &S) -> Vec<(Bytes, Bytes)> {
@@ -41,7 +42,7 @@ pub(super) fn contents<S: Storage>(storage: &S) -> Vec<(Bytes, Bytes)> {
 /// compacted file is not among them: it never changes, so a crash cannot cut
 /// it.
 fn segments(dir: &Path) -> Vec<(PathBuf, u64)> {
-    wal::segment_ids(dir)
+    wal::segment_ids(&Dir::real(dir))
         .unwrap()
         .into_iter()
         .filter(|id| matches!(id, SegmentId::Log(_)))
@@ -164,7 +165,7 @@ fn copy(from: &Path) -> TempDir {
 /// next sequence number, and survives reopening. That costs syncs, so it is
 /// done for a sample of the cuts.
 fn check_recovery(dir: &Path, expected: MemoryStorage, thoroughly: bool, what: &str) {
-    let storage = LogStorage::open_with(dir, SEGMENT_SIZE)
+    let storage = LogStorage::open_with(&Dir::real(dir), SEGMENT_SIZE)
         .unwrap_or_else(|error| panic!("{what}: recovery failed: {error}"));
     assert_eq!(contents(&storage), contents(&expected), "{what}");
     if !thoroughly {

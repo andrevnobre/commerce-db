@@ -39,14 +39,14 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::File;
 use std::ops::Bound;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use bytes::Bytes;
 
 use crate::fault::{self, Point};
+use crate::vfs::{Dir, File};
 use crate::wal::{self, CompactedWriter, SegmentId, ValueLocation, Wal};
 use crate::{Direction, Error, KeyRange, Op, Result, SeqNo, Snapshot, Storage, WriteBatch};
 
@@ -66,7 +66,7 @@ pub struct LogStorage {
 
 #[derive(Debug)]
 struct Shared {
-    dir: PathBuf,
+    dir: Dir,
     writer: Mutex<Wal>,
     index: RwLock<Index>,
     /// Live snapshots: how many are open at each sequence number.
@@ -81,7 +81,7 @@ struct Index {
     /// The latest batch whose versions are all in `keys`.
     last_seq: SeqNo,
     /// A read handle on every file of the log a version points into.
-    segments: BTreeMap<SegmentId, Arc<File>>,
+    segments: BTreeMap<SegmentId, Arc<dyn File>>,
     /// Bytes in each file taken by puts whose version has left the index:
     /// what rewriting the log would reclaim from it.
     dead: BTreeMap<SegmentId, u64>,
@@ -95,7 +95,7 @@ impl Index {
     /// anything changes, so on error the index is as it was.
     fn apply(
         &mut self,
-        dir: &Path,
+        dir: &Dir,
         seq: SeqNo,
         ops: &[Op],
         locations: Vec<Option<ValueLocation>>,
@@ -103,8 +103,8 @@ impl Index {
     ) -> Result<()> {
         for location in locations.iter().flatten() {
             if let Entry::Vacant(entry) = self.segments.entry(location.segment) {
-                let file = File::open(wal::segment_path(dir, location.segment))?;
-                entry.insert(Arc::new(file));
+                let path = wal::segment_path(dir.path(), location.segment);
+                entry.insert(dir.fs().open(&path)?);
             }
         }
         for (op, location) in ops.iter().zip(locations) {
@@ -154,7 +154,7 @@ impl Index {
         &self,
         versions: &[Version],
         seq: SeqNo,
-    ) -> Result<Option<(ValueLocation, Arc<File>)>> {
+    ) -> Result<Option<(ValueLocation, Arc<dyn File>)>> {
         let Some(location) = visible(versions, seq) else {
             return Ok(None);
         };
@@ -250,11 +250,17 @@ impl LogStorage {
     /// [`Error::Corruption`]. If another process has the directory open, the
     /// error is [`Error::Io`] with kind [`std::io::ErrorKind::WouldBlock`].
     pub fn open(dir: impl AsRef<Path>) -> Result<LogStorage> {
-        LogStorage::open_with(dir.as_ref(), wal::SEGMENT_SIZE)
+        LogStorage::open_in(&Dir::real(dir.as_ref()))
     }
 
-    pub(crate) fn open_with(dir: &Path, segment_size: u64) -> Result<LogStorage> {
-        let dir = dir.to_path_buf();
+    /// [`open`](LogStorage::open), in a directory on any file system — a
+    /// [`SimFs`](crate::vfs::SimFs) in crash tests.
+    pub fn open_in(dir: &Dir) -> Result<LogStorage> {
+        LogStorage::open_with(dir, wal::SEGMENT_SIZE)
+    }
+
+    pub(crate) fn open_with(dir: &Dir, segment_size: u64) -> Result<LogStorage> {
+        let dir = dir.clone();
         let mut index = Index::default();
         let wal = Wal::open_with(&dir, segment_size, |batch| {
             let locations = wal::value_locations(batch.position, &batch.ops);
@@ -386,10 +392,7 @@ impl LogStorage {
         // The compacted file is now the log's prefix. Until the last chunk is
         // switched, some versions point into it and some into the old files;
         // both hold the same bytes, and both stay open.
-        shared
-            .write_index()?
-            .segments
-            .insert(output, Arc::new(file));
+        shared.write_index()?.segments.insert(output, file);
         for chunk in moves.chunks(SCAN_CHUNK) {
             let mut index = shared.write_index()?;
             for Move { key, seq, from, to } in chunk {
@@ -470,7 +473,7 @@ impl LogStorage {
             .map(|(segment, file, dead_bytes)| {
                 Ok(SegmentStats {
                     segment,
-                    len: file.metadata()?.len(),
+                    len: file.len()?,
                     dead_bytes,
                 })
             })
@@ -570,7 +573,7 @@ impl Snapshot for LogSnapshot {
         };
         // The index lock is released: the disk read holds nobody up.
         match found {
-            Some((location, segment)) => wal::read_value(&segment, &location, key).map(Some),
+            Some((location, segment)) => wal::read_value(&*segment, &location, key).map(Some),
             None => Ok(None),
         }
     }
@@ -602,7 +605,7 @@ struct Scan<'a> {
     direction: Direction,
     /// The last key taken from the index; the next chunk starts past it.
     resume_after: Option<Bytes>,
-    pending: VecDeque<(Bytes, ValueLocation, Arc<File>)>,
+    pending: VecDeque<(Bytes, ValueLocation, Arc<dyn File>)>,
     done: bool,
 }
 
@@ -651,7 +654,7 @@ impl Iterator for Scan<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             if let Some((key, location, segment)) = self.pending.pop_front() {
-                let value = wal::read_value(&segment, &location, &key);
+                let value = wal::read_value(&*segment, &location, &key);
                 return Some(value.map(|value| (key, value)));
             }
             if self.done {
@@ -669,5 +672,7 @@ impl Iterator for Scan<'_> {
 mod crash_tests;
 #[cfg(test)]
 mod model_tests;
+#[cfg(test)]
+mod sim_tests;
 #[cfg(test)]
 mod tests;

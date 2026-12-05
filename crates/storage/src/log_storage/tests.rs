@@ -4,6 +4,7 @@ use std::thread;
 use tempfile::TempDir;
 
 use super::*;
+use crate::vfs::Dir;
 
 fn open(dir: &TempDir) -> LogStorage {
     LogStorage::open(dir.path()).unwrap()
@@ -226,11 +227,11 @@ fn readers_and_writers_run_concurrently() {
 /// A storage whose segments close after every batch, so each write lands in
 /// a segment of its own and the last one is always the active one.
 fn open_small(dir: &TempDir) -> LogStorage {
-    LogStorage::open_with(dir.path(), 1).unwrap()
+    LogStorage::open_with(&Dir::real(dir.path()), 1).unwrap()
 }
 
 fn files(dir: &TempDir) -> Vec<wal::SegmentId> {
-    wal::segment_ids(dir.path()).unwrap()
+    wal::segment_ids(&Dir::real(dir.path())).unwrap()
 }
 
 fn compacted(through: u64) -> wal::SegmentId {
@@ -244,7 +245,7 @@ fn log(first: u64) -> wal::SegmentId {
 /// The batches a file of the log holds: each sequence number with its
 /// operations.
 fn batches_in(dir: &TempDir, id: wal::SegmentId) -> Vec<(u64, Vec<Op>)> {
-    wal::read_segment(dir.path(), id)
+    wal::read_segment(&Dir::real(dir.path()), id)
         .unwrap()
         .into_iter()
         .map(|batch| (batch.seq.get(), batch.ops))
@@ -426,7 +427,7 @@ fn a_rewrite_interrupted_before_its_rename_never_happened() {
         storage.put("b", "1").unwrap();
     }
     // A crash while writing: a temporary file that is never renamed.
-    let mut writer = wal::CompactedWriter::create(dir.path(), SeqNo::new(2)).unwrap();
+    let mut writer = wal::CompactedWriter::create(&Dir::real(dir.path()), SeqNo::new(2)).unwrap();
     writer.append(SeqNo::new(2), &[put("a", "2")]).unwrap();
     std::mem::forget(writer);
     assert!(fs::read_dir(dir.path()).unwrap().count() > 4);
@@ -506,7 +507,7 @@ fn a_rewrite_that_failed_before_the_index_used_it_is_redone() {
     storage.put("b", "1").unwrap();
     // A compacted file the index never switched to, here deliberately
     // wrong so that reading it by mistake would show.
-    let mut writer = wal::CompactedWriter::create(dir.path(), SeqNo::new(2)).unwrap();
+    let mut writer = wal::CompactedWriter::create(&Dir::real(dir.path()), SeqNo::new(2)).unwrap();
     writer.append(SeqNo::new(1), &[put("a", "1")]).unwrap();
     writer.commit().unwrap();
 
@@ -536,7 +537,7 @@ fn a_compacted_file_is_strict() {
     data[last] ^= 0x01;
     fs::write(&path, &data).unwrap();
     assert!(matches!(
-        LogStorage::open_with(dir.path(), 1),
+        LogStorage::open_with(&Dir::real(dir.path()), 1),
         Err(Error::Corruption(_))
     ));
     data[last] ^= 0x01;
@@ -545,7 +546,7 @@ fn a_compacted_file_is_strict() {
     // The segment right after it must be there.
     fs::remove_file(wal::segment_path(dir.path(), log(2))).unwrap();
     assert!(matches!(
-        LogStorage::open_with(dir.path(), 1),
+        LogStorage::open_with(&Dir::real(dir.path()), 1),
         Err(Error::Corruption(_))
     ));
 }
@@ -553,7 +554,7 @@ fn a_compacted_file_is_strict() {
 #[test]
 fn compaction_runs_beside_readers_and_writers() {
     let dir = TempDir::new().unwrap();
-    let storage = LogStorage::open_with(dir.path(), 4096).unwrap();
+    let storage = LogStorage::open_with(&Dir::real(dir.path()), 4096).unwrap();
     thread::scope(|scope| {
         for writer in 0..4 {
             let storage = &storage;

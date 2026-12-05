@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::*;
+use crate::vfs::Dir;
 
 fn batch(key: &str, value: &str) -> WriteBatch {
     let mut batch = WriteBatch::new();
@@ -13,7 +14,7 @@ fn batch(key: &str, value: &str) -> WriteBatch {
 
 fn open_sized(dir: &Path, segment_size: u64) -> Result<(Wal, Vec<RecoveredBatch>)> {
     let mut replayed = Vec::new();
-    let wal = Wal::open_with(dir, segment_size, |batch| {
+    let wal = Wal::open_with(&Dir::real(dir), segment_size, |batch| {
         replayed.push(batch);
         Ok(())
     })?;
@@ -29,7 +30,7 @@ fn segment_path(dir: &Path, first: u64) -> PathBuf {
 }
 
 fn segment_count(dir: &Path) -> usize {
-    segment::list(dir).unwrap().len()
+    segment::list(&Dir::real(dir)).unwrap().len()
 }
 
 fn flip(path: &Path, offset: u64) {
