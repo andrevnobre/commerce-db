@@ -2529,6 +2529,66 @@ stale; the median acknowledgement is 41 µs against 30 µs with three
 surfaces, the cost of readers that now compute facets and search on the
 same cores — without them it is 35 µs.
 
+### The storage benchmark
+
+M3 replaces the storage layer one step at a time, and each step is to be
+measured against the last ([§13](#written-from-scratch-in-steps)). The
+`bench` crate (#63) measures `LogStorage` first, so the LSM has a
+baseline. Five decisions:
+
+1. **A binary of our own, not Criterion.** Criterion compares means of a
+   function that costs the same on every call, with statistics to tell a
+   change from noise. What M3 has to show is something else: latency
+   percentiles of synced writes, whose tail is the disk's; the memory an
+   open storage holds, which the M3 done-when is about; bytes on disk;
+   start-up time. A binary like the probe measures all of them; runs are
+   repeated and compared by hand. Criterion can still come for a small hot
+   function, if a profile ever points at one. The latency histogram and
+   the seeded generator moved out of the probe into a `measure` crate both
+   use.
+2. **Load, storefront writes, reopen, reads, compaction — warm only.**
+   The load is the import, a batch per request of 64 operations; then
+   storefront writes, one durable batch each, closed loop, since this is
+   the storage's own latency and the probe already measures a schedule's;
+   then reopening, point reads of keys that exist and of keys that do not,
+   short scans both ways, and the storage's compaction followed by another
+   reopen. Reads are warm: the files were just written and the page cache
+   holds them. Cold reads would need the cache emptied, which takes
+   privileges a benchmark should not ask for; the report says "warm".
+   Every read is checked against the data, and so is the whole store after
+   the last reopen: a storage that returns wrong answers gets no numbers.
+3. **The catalog's real batches, recorded and replayed.** A generated
+   catalog — attributes of every kind, one to four variants per product,
+   titles and descriptions in both languages, two-level categories,
+   related products — is written once through the `catalog` crate, which
+   records every batch it hands the storage. Each implementation then
+   receives exactly those batches, so the keys are the real ones (product
+   records, listing rows, posting blocks, term lists, idempotency records)
+   and only the storage is timed. Storefront writes pick products with
+   Zipf skew 1; one in ten moves a product to another rank in its
+   category, the write that deletes one listing key and puts another
+   ([§15](#two-storage-level-hazards-specific-to-peak)).
+4. **Memory by counting allocations.** The binary installs a counting
+   global allocator (`stats_alloc`); the heap the storage holds is the
+   difference across opening it. The process's resident size would mix in
+   everything else the process holds and the allocator's spare pages. The
+   library takes the counter as a function, so tests run without one.
+5. **Text and JSON; the baseline in [benchmarks.md](benchmarks.md).**
+   The report names the platform with every number, and the published
+   runs name the machine and the command, so a later run can repeat them.
+   Write amplification is counted from the files in the directory before
+   and after, which misses a file written and deleted in between, so it is
+   reported as a floor until the simulated file system (#64) counts every
+   byte.
+
+The first run already says where M3 matters ([benchmarks.md](benchmarks.md)):
+the open `LogStorage` holds about 390 MB of heap per million keys, and
+reopening replays every byte ever written — 1.9 s for a 10,000-product
+store before the log rewrite, 90 ms after. It also says something above
+the storage: the import asks for 48 times more bytes than stay live,
+because every batch rewrites the posting blocks it touches. That is the
+case for bulk import as its own path (#70).
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

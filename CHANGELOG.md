@@ -4,6 +4,18 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
+## Unreleased
+
+### Storage becomes an LSM (M3)
+- A storage benchmark (`bench` crate): a generated catalog's real batches
+  recorded once and replayed into a storage implementation, reporting
+  load and write latency, point reads, missing-key reads and scans as
+  percentiles, reopen time, the heap the open storage holds, bytes on
+  disk and write and space amplification. The `LogStorage` baseline is in
+  `docs/benchmarks.md` (#63).
+- The probe's latency histogram and seeded generator moved to a `measure`
+  crate shared with the benchmark.
+
 ## v0.2.0 — 2026-12-05
 
 M2: facets and search, as fresh as a product read. Every read surface of

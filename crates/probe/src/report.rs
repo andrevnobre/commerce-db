@@ -3,30 +3,9 @@
 use std::fmt::{self, Write as _};
 use std::time::Duration;
 
+use measure::{QUANTILES, short};
+
 use crate::{Histogram, Report, Surface};
-
-/// The quantiles every distribution is reported at.
-const QUANTILES: [(&str, f64); 5] = [
-    ("p50", 0.5),
-    ("p90", 0.9),
-    ("p99", 0.99),
-    ("p99.9", 0.999),
-    ("p99.99", 0.9999),
-];
-
-/// A duration in the unit that keeps it readable.
-fn short(duration: Duration) -> String {
-    let nanos = duration.as_nanos();
-    if nanos < 1_000 {
-        format!("{nanos}ns")
-    } else if nanos < 1_000_000 {
-        format!("{:.1}µs", nanos as f64 / 1e3)
-    } else if nanos < 1_000_000_000 {
-        format!("{:.2}ms", nanos as f64 / 1e6)
-    } else {
-        format!("{:.2}s", nanos as f64 / 1e9)
-    }
-}
 
 impl Report {
     /// The distributions, each with its name: acknowledgement, then each

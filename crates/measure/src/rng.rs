@@ -1,15 +1,17 @@
 //! Seeded randomness: the same seed gives the same writes, run after run.
 
-/// SplitMix64: small, fast, and good enough to pick products.
+/// SplitMix64: small, fast, and good enough to pick products and keys.
 #[derive(Debug, Clone)]
-pub(crate) struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
-    pub(crate) fn new(seed: u64) -> Rng {
+    /// A generator that always gives the same sequence for `seed`.
+    pub fn new(seed: u64) -> Rng {
         Rng(seed)
     }
 
-    pub(crate) fn next_u64(&mut self) -> u64 {
+    /// The next 64 random bits.
+    pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -18,12 +20,12 @@ impl Rng {
     }
 
     /// A number in `0..n`.
-    pub(crate) fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         ((u128::from(self.next_u64()) * n as u128) >> 64) as usize
     }
 
     /// A number in `[0, 1)`.
-    pub(crate) fn unit(&mut self) -> f64 {
+    pub fn unit(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 }
@@ -34,13 +36,14 @@ impl Rng {
 /// over the items in a seeded order, so the hot products are not all
 /// neighbours in one category.
 #[derive(Debug, Clone)]
-pub(crate) struct Zipf {
+pub struct Zipf {
     cumulative: Vec<f64>,
     order: Vec<usize>,
 }
 
 impl Zipf {
-    pub(crate) fn new(n: usize, skew: f64, rng: &mut Rng) -> Zipf {
+    /// Zipf over `n` items with exponent `skew`, ranks spread by `rng`.
+    pub fn new(n: usize, skew: f64, rng: &mut Rng) -> Zipf {
         let mut total = 0.0;
         let mut cumulative: Vec<f64> = (0..n)
             .map(|rank| {
@@ -58,7 +61,8 @@ impl Zipf {
         Zipf { cumulative, order }
     }
 
-    pub(crate) fn sample(&self, rng: &mut Rng) -> usize {
+    /// Picks an item in `0..n`.
+    pub fn sample(&self, rng: &mut Rng) -> usize {
         let unit = rng.unit();
         let rank = self
             .cumulative

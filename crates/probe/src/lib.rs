@@ -36,9 +36,7 @@
 //! Background readers add read load on the same surfaces, picking products
 //! with the same skew as the writer, and check for violations too.
 
-mod histogram;
 mod report;
-mod rng;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -56,9 +54,9 @@ use shapes::{
 };
 use storage::Storage;
 
-pub use histogram::Histogram;
+pub use measure::Histogram;
 
-use rng::{Rng, Zipf};
+use measure::{Rng, Zipf};
 
 /// Prices from writes start here; the catalog's initial prices are below.
 const WRITTEN: u64 = 1_000_000_000;
