@@ -37,14 +37,14 @@ pub use compaction::CompactedWriter;
 pub(crate) use segment::HEADER_LEN as SEGMENT_HEADER_LEN;
 pub use segment::SegmentId;
 
-use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bytes::Bytes;
 
 use crate::fault::{self, Point};
+use crate::vfs::{Appender, Dir, File, Lock};
 use crate::{Error, Op, Result, SeqNo, WriteBatch};
 
 /// Size at which the active segment is closed and a new one started. A
@@ -85,7 +85,7 @@ pub fn value_locations(position: Position, ops: &[Op]) -> Vec<Option<ValueLocati
 /// — is [`Error::Corruption`], and so is a location past the end of the
 /// segment. Reads go through positioned I/O, so any number of threads can
 /// read the same file at once.
-pub fn read_value(segment: &File, location: &ValueLocation, key: &[u8]) -> Result<Bytes> {
+pub fn read_value(segment: &dyn File, location: &ValueLocation, key: &[u8]) -> Result<Bytes> {
     let mut buf = vec![0; 4 + location.len as usize];
     segment
         .read_exact_at(&mut buf, location.offset)
@@ -114,21 +114,21 @@ pub fn segment_path(dir: &Path, id: SegmentId) -> PathBuf {
 }
 
 /// The files of the log in `dir`, in log order.
-pub fn segment_ids(dir: &Path) -> Result<Vec<SegmentId>> {
+pub fn segment_ids(dir: &Dir) -> Result<Vec<SegmentId>> {
     Ok(segment::list(dir)?.into_iter().map(|(id, _)| id).collect())
 }
 
 /// Reads back every batch in `id`, which must be a file that no longer
 /// changes: a closed segment or a compacted file. Any invalid record is
 /// [`Error::Corruption`].
-pub fn read_segment(dir: &Path, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
-    recovery::read_strict(&segment_path(dir, id), id)
+pub fn read_segment(dir: &Dir, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
+    recovery::read_strict(dir, &segment_path(dir.path(), id), id)
 }
 
 /// Removes the files `ids` from the log in `dir`, durably. Only files that
 /// a committed compacted file covers may be removed.
-pub fn remove_segments(dir: &Path, ids: &[SegmentId]) -> Result<()> {
-    let paths: Vec<_> = ids.iter().map(|id| segment_path(dir, *id)).collect();
+pub fn remove_segments(dir: &Dir, ids: &[SegmentId]) -> Result<()> {
+    let paths: Vec<_> = ids.iter().map(|id| segment_path(dir.path(), *id)).collect();
     segment::remove_all(dir, &paths)
 }
 
@@ -148,12 +148,12 @@ pub struct RecoveredBatch {
 /// Only one `Wal` can have a directory open at a time, across processes.
 #[derive(Debug)]
 pub struct Wal {
-    dir: PathBuf,
+    dir: Dir,
     segment_size: u64,
-    /// Held for the lock on it, which the operating system releases when the
-    /// file is closed or the process dies.
-    _lock: File,
-    active: File,
+    /// Released when dropped, or by the operating system when the process
+    /// dies.
+    _lock: Box<dyn Lock>,
+    active: Arc<dyn File>,
     active_first: SeqNo,
     active_len: u64,
     last_seq: SeqNo,
@@ -175,21 +175,26 @@ impl Wal {
         dir: impl AsRef<Path>,
         apply: impl FnMut(RecoveredBatch) -> Result<()>,
     ) -> Result<Wal> {
-        Wal::open_with(dir.as_ref(), SEGMENT_SIZE, apply)
+        Wal::open_in(&Dir::real(dir.as_ref()), apply)
+    }
+
+    /// [`open`](Wal::open), in a directory on any file system.
+    pub fn open_in(dir: &Dir, apply: impl FnMut(RecoveredBatch) -> Result<()>) -> Result<Wal> {
+        Wal::open_with(dir, SEGMENT_SIZE, apply)
     }
 
     pub(crate) fn open_with(
-        dir: &Path,
+        dir: &Dir,
         segment_size: u64,
         mut apply: impl FnMut(RecoveredBatch) -> Result<()>,
     ) -> Result<Wal> {
-        fs::create_dir_all(dir)?;
+        dir.fs().create_dir_all(dir.path())?;
         let lock = lock(dir)?;
         let recovered = recovery::recover(dir, &mut apply)?;
         let (active, active_first, active_len) = match recovered.active {
             Some((first, len)) => {
-                let path = segment_path(dir, SegmentId::Log(first));
-                (OpenOptions::new().append(true).open(path)?, first, len)
+                let path = segment_path(dir.path(), SegmentId::Log(first));
+                (dir.fs().open(&path)?, first, len)
             }
             None => {
                 let first = recovered.last_seq.next();
@@ -198,7 +203,7 @@ impl Wal {
             }
         };
         Ok(Wal {
-            dir: dir.to_path_buf(),
+            dir: dir.clone(),
             segment_size,
             _lock: lock,
             active,
@@ -257,10 +262,15 @@ impl Wal {
         }
 
         let offset = self.active_len;
-        if let Err(error) = fault::write_all(Point::WalWrite, &mut self.active, &self.buf) {
+        let written = fault::write_all(
+            Point::WalWrite,
+            &mut Appender(self.active.clone()),
+            &self.buf,
+        );
+        if let Err(error) = written {
             return Err(self.undo_write(error));
         }
-        let synced = fault::inject(Point::WalSync).and_then(|()| self.active.sync_data());
+        let synced = fault::inject(Point::WalSync).and_then(|()| self.active.sync());
         if let Err(error) = synced {
             return Err(self.fail(format!("sync failed: {error}")));
         }
@@ -296,7 +306,7 @@ impl Wal {
         let undone = self
             .active
             .set_len(self.active_len)
-            .and_then(|()| self.active.sync_data());
+            .and_then(|()| self.active.sync());
         match undone {
             Ok(()) => Error::Io(error),
             Err(undo) => self.fail(format!(
@@ -315,20 +325,17 @@ impl Wal {
 
 /// Takes the directory's lock, so that two processes never append to the
 /// same log.
-fn lock(dir: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(dir.join("LOCK"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(Error::Io(io::Error::new(
-            io::ErrorKind::WouldBlock,
-            format!("{} is already open elsewhere", dir.display()),
-        ))),
-        Err(TryLockError::Error(error)) => Err(error.into()),
-    }
+fn lock(dir: &Dir) -> Result<Box<dyn Lock>> {
+    dir.fs().lock(&dir.join("LOCK")).map_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            Error::Io(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!("{} is already open elsewhere", dir.path().display()),
+            ))
+        } else {
+            Error::Io(error)
+        }
+    })
 }
 
 #[cfg(test)]

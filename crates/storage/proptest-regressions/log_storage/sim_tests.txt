@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc cb5cde382084207766a0a09e0c33ae8655cbcd0d650959c6d102bdaef1c757bd # shrinks to actions = [CrashDuringWrite { ops: [(0, None)], changes: 2, seed: 8636944464972206341 }]
+cc 6ff457062b1cd970381fc0353b976713ca757ee4dc054ba524114b2b819a4014 # shrinks to actions = [Write([(0, None)]), CrashDuringWrite { ops: [(0, None), (0, Some(25))], changes: 2, seed: 0 }, Write([(0, Some(14)), (0, None), (0, Some(36))]), CrashDuringWrite { ops: [(0, Some(30)), (0, None)], changes: 6, seed: 0 }, Write([(0, Some(0))]), Write([(0, Some(17))]), CrashDuringWrite { ops: [(0, Some(37)), (0, Some(28))], changes: 5, seed: 1779087264267311184 }, Write([(0, Some(0))]), Write([(0, Some(49)), (0, Some(18)), (0, None)]), CrashDuringCompact { changes: 7, seed: 554609418212845083 }]
+cc 183d36cf40ba60a8a74953fde9bc542304919e56596a5ab1ce1cca5c6dce72ab # shrinks to actions = [Write([(0, Some(42))]), CrashDuringWrite { ops: [(0, None)], changes: 1, seed: 2348797937892595368 }, Write([(0, Some(54)), (0, Some(37)), (0, Some(44))])]

@@ -37,12 +37,12 @@
 //! must start right after what it covers, so the segments that keep
 //! receiving appends are still checked for gaps.
 
-use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use super::record::{self, MAX_RECORD_LEN};
 use super::segment::{self, HEADER_LEN, SegmentId};
 use super::{Position, RecoveredBatch};
+use crate::vfs::Dir;
 use crate::{Error, Result, SeqNo};
 
 /// What recovery found.
@@ -57,7 +57,7 @@ pub(crate) struct Recovered {
 /// a torn tail in the last segment and clearing what an interrupted rewrite
 /// left behind.
 pub(crate) fn recover(
-    dir: &Path,
+    dir: &Dir,
     apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
 ) -> Result<Recovered> {
     segment::remove_temporaries(dir)?;
@@ -84,7 +84,7 @@ pub(crate) fn recover(
                 &format!("no segment starts at sequence {next}, right after it"),
             ));
         }
-        for batch in read_compacted(&path, through)? {
+        for batch in read_compacted(dir, &path, through)? {
             apply(batch)?;
         }
         last_seq = through;
@@ -103,7 +103,7 @@ pub(crate) fn recover(
 }
 
 fn replay_segments(
-    dir: &Path,
+    dir: &Dir,
     segments: Vec<(SeqNo, PathBuf)>,
     mut last_seq: SeqNo,
     apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
@@ -122,13 +122,13 @@ fn replay_segments(
                 &format!("segment should start at sequence {}", last_seq.next()),
             ));
         }
-        let data = fs::read(&path)?;
+        let data = dir.fs().read(&path)?;
         if let Err(problem) = segment::check_header(id, &data) {
             // A crash while creating the newest segment leaves at most its
             // header, partly written. Nothing in it was acknowledged.
             if is_last && data.len() <= HEADER_LEN {
-                fs::remove_file(&path)?;
-                segment::sync_dir(dir)?;
+                dir.fs().remove_file(&path)?;
+                dir.sync()?;
                 break;
             }
             return Err(corrupt(0, &problem));
@@ -156,9 +156,9 @@ fn replay_segments(
                     ));
                 }
                 None if is_last && is_torn_tail(&data[offset..], last_seq) => {
-                    let file = OpenOptions::new().write(true).open(&path)?;
+                    let file = dir.fs().open(&path)?;
                     file.set_len(offset as u64)?;
-                    file.sync_data()?;
+                    file.sync()?;
                     break;
                 }
                 None => return Err(corrupt(offset, "invalid record")),
@@ -177,8 +177,8 @@ fn replay_segments(
 
 /// Reads every batch in the compacted file at `path`, which covers the log
 /// up to `through`.
-fn read_compacted(path: &Path, through: SeqNo) -> Result<Vec<RecoveredBatch>> {
-    let batches = read_strict(path, SegmentId::Compacted(through))?;
+fn read_compacted(dir: &Dir, path: &Path, through: SeqNo) -> Result<Vec<RecoveredBatch>> {
+    let batches = read_strict(dir, path, SegmentId::Compacted(through))?;
     let mut last_seq = SeqNo::ZERO;
     for batch in &batches {
         if batch.seq <= last_seq || batch.seq > through {
@@ -199,8 +199,8 @@ fn read_compacted(path: &Path, through: SeqNo) -> Result<Vec<RecoveredBatch>> {
 /// Reads every batch in a file of the log that no longer changes: a closed
 /// segment or a compacted file. Every byte must be a valid record, since
 /// nothing in such a file can be a torn write.
-pub(crate) fn read_strict(path: &Path, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
-    let data = fs::read(path)?;
+pub(crate) fn read_strict(dir: &Dir, path: &Path, id: SegmentId) -> Result<Vec<RecoveredBatch>> {
+    let data = dir.fs().read(path)?;
     segment::check_header(id, &data).map_err(|problem| corruption(path, 0, &problem))?;
     let mut offset = segment::header_len(id);
     let mut batches = Vec::new();

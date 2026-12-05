@@ -37,6 +37,7 @@ mod log_storage;
 mod memory;
 mod range;
 mod seq;
+pub mod vfs;
 pub mod wal;
 
 pub use batch::{Op, WriteBatch};
@@ -46,6 +47,7 @@ pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;
+pub use vfs::{Dir, FileSystem, RealFs, SimFs};
 
 /// Largest accepted key, in bytes.
 pub const MAX_KEY_LEN: usize = 16 * 1024;

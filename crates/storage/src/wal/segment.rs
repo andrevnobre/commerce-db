@@ -6,11 +6,12 @@
 //! after the last sequence number that prefix covered.
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::fault::{self, Point};
+use crate::vfs::{Appender, Dir, File};
 use crate::{Error, Result, SeqNo};
 
 /// One file of the log.
@@ -141,17 +142,14 @@ fn parse_name(name: &str) -> Option<SegmentId> {
 /// The files of the log in `dir`, in log order. Other files are ignored, but
 /// a `.wal` file with a malformed name is reported, since it may be a
 /// damaged one.
-pub(crate) fn list(dir: &Path) -> Result<Vec<(SegmentId, PathBuf)>> {
+pub(crate) fn list(dir: &Dir) -> Result<Vec<(SegmentId, PathBuf)>> {
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
+    for name in dir.fs().list(dir.path())? {
+        let path = dir.join(&name);
         if !name.ends_with(EXTENSION) {
             continue;
         }
-        let id = parse_name(name).ok_or_else(|| {
+        let id = parse_name(&name).ok_or_else(|| {
             Error::Corruption(format!("unexpected log file name {}", path.display()))
         })?;
         files.push((id, path));
@@ -162,30 +160,26 @@ pub(crate) fn list(dir: &Path) -> Result<Vec<(SegmentId, PathBuf)>> {
 
 /// Removes compacted files whose writing never finished, left by a crash
 /// during a log rewrite. They never became part of the log.
-pub(crate) fn remove_temporaries(dir: &Path) -> Result<()> {
+pub(crate) fn remove_temporaries(dir: &Dir) -> Result<()> {
     let mut removed = false;
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
+    for name in dir.fs().list(dir.path())? {
         let unfinished = name
             .strip_suffix(TEMPORARY_SUFFIX)
             .and_then(parse_name)
             .is_some_and(|id| matches!(id, SegmentId::Compacted(_)));
         if unfinished {
-            fs::remove_file(&path)?;
+            dir.fs().remove_file(&dir.join(&name))?;
             removed = true;
         }
     }
     if removed {
-        sync_dir(dir)?;
+        dir.sync()?;
     }
     Ok(())
 }
 
 /// Removes `paths` from `dir`, durably. A file already gone is not an error.
-pub(crate) fn remove_all(dir: &Path, paths: &[PathBuf]) -> Result<()> {
+pub(crate) fn remove_all(dir: &Dir, paths: &[PathBuf]) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -193,13 +187,13 @@ pub(crate) fn remove_all(dir: &Path, paths: &[PathBuf]) -> Result<()> {
         if index > 0 {
             fault::inject(Point::RemoveFile)?;
         }
-        match fs::remove_file(path) {
+        match dir.fs().remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
-    sync_dir(dir)?;
+    dir.sync()?;
     Ok(())
 }
 
@@ -210,19 +204,20 @@ pub(crate) fn remove_all(dir: &Path, paths: &[PathBuf]) -> Result<()> {
 /// On failure the half-made file is removed and the error is
 /// [`Error::Io`], safe to retry. If even the removal fails, the error is
 /// [`Error::Failed`], because the directory is in a state we did not choose.
-pub(crate) fn create(dir: &Path, first: SeqNo) -> Result<File> {
+pub(crate) fn create(dir: &Dir, first: SeqNo) -> Result<Arc<dyn File>> {
     let id = SegmentId::Log(first);
-    let path = dir.join(file_name(id));
-    let mut file = OpenOptions::new()
-        .append(true)
-        .create_new(true)
-        .open(&path)?;
-    let written = fault::write_all(Point::SegmentHeader, &mut file, &header(id))
-        .and_then(|()| file.sync_data())
-        .and_then(|()| sync_dir(dir));
+    let path = dir.join(&file_name(id));
+    let file = dir.fs().create_new(&path)?;
+    let written = fault::write_all(
+        Point::SegmentHeader,
+        &mut Appender(file.clone()),
+        &header(id),
+    )
+    .and_then(|()| file.sync())
+    .and_then(|()| dir.sync());
     match written {
         Ok(()) => Ok(file),
-        Err(error) => match fs::remove_file(&path) {
+        Err(error) => match dir.fs().remove_file(&path) {
             Ok(()) => Err(Error::Io(error)),
             Err(removal) => Err(Error::Failed(format!(
                 "creating {} failed ({error}) and it could not be removed: {removal}",
@@ -230,12 +225,6 @@ pub(crate) fn create(dir: &Path, first: SeqNo) -> Result<File> {
             ))),
         },
     }
-}
-
-/// Makes changes to the directory's entries, such as a created, renamed or
-/// removed file, durable.
-pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
 }
 
 #[cfg(test)]
@@ -291,9 +280,9 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let unfinished = dir.path().join(temporary_name(compacted(7)));
         let other = dir.path().join("notes.tmp");
-        fs::write(&unfinished, b"partial").unwrap();
-        fs::write(&other, b"not ours").unwrap();
-        remove_temporaries(dir.path()).unwrap();
+        std::fs::write(&unfinished, b"partial").unwrap();
+        std::fs::write(&other, b"not ours").unwrap();
+        remove_temporaries(&Dir::real(dir.path())).unwrap();
         assert!(!unfinished.exists());
         assert!(other.exists());
     }

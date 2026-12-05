@@ -1156,7 +1156,7 @@ at the crash may be either way. Six decisions shape the tests:
    describes no instant that existed, since the compacted file kept only what
    was live then, so cuts start there. A file system that loses unsynced
    writes in any order, simulated beneath every call, is the stronger test;
-   it waits for M3, when the LSM rewrites the I/O anyway.
+   it came in M3 ([below](#the-file-system-underneath)).
 2. **Faults at named steps, from the code itself.** Each step that can fail
    in a way worth testing calls `fault::inject` with its name: writing and
    syncing a record, creating a segment, and each step of a rewrite. Outside
@@ -1189,6 +1189,63 @@ missed: an empty write returned `Ok` on a failed log; after a rewrite dropped
 the last batch, reopening put snapshots before that acknowledged batch; and a
 rewrite after one that failed to remove its old files copied their deletions
 a second time, leaving a compacted file that recovery refused.
+
+### The file system underneath
+
+The byte-cut tests above rest on one fact: the log on disk is always a
+prefix of what was appended. An LSM writes many files — segments, tables,
+a manifest — and creates, renames and deletes them, so a cut no longer
+describes a crash. And even for the log, a cut cannot crash a rewrite
+halfway. #64 puts a file system under the storage that can. Five
+decisions:
+
+1. **A trait object, not a type parameter.** The storage keeps a
+   `Dir` — an `Arc<dyn FileSystem>` and a path — and does every read,
+   write, sync, rename and listing through it. A type parameter would
+   travel up into every type that holds a storage; an object keeps
+   `LogStorage` and, later, the LSM the same types whatever is underneath,
+   which is the M3 rule. The call through a pointer costs nanoseconds
+   against microseconds for the cheapest real call; the storage benchmark
+   shows no difference.
+2. **The calls the storage makes, and no more.** Creating, opening,
+   reading whole, renaming, removing and listing files, syncing a
+   directory and locking one; on an open file, positioned reads, appends,
+   length changes and syncs. Every file method takes `&self`, so one handle
+   serves readers and the writer. `RealFs` maps them to `std::fs`; a sync
+   there is `fsync`, which the standard library makes `F_FULLFSYNC` on
+   macOS.
+3. **A cruel crash.** `SimFs` keeps files in memory with their synced and
+   latest bytes, and directories with their synced and latest entries. A
+   crash keeps what was synced and decides the rest with a seed: each
+   unsynced directory change survives or not, independently; each file
+   gets its synced length, its latest one or one in between; each 512-byte
+   sector where unsynced bytes differ holds old or new bytes; bytes never
+   synced read as zeros; a file left with no name is gone. Real file
+   systems mostly keep directory changes in order, so this produces states
+   they do not, but never misses one they do — and the storage must
+   survive all of them anyway, since POSIX promises nothing more. A crash
+   can also stop the machine after a chosen number of changes, in the
+   middle of a write or a rewrite; every handle and lock from before it
+   dies.
+4. **Named fault points stay.** "The 37th change fails" can replace them,
+   but a failing test that names `CompactRename` reads better than one
+   that counts calls, and the points also carry what an error leaves
+   behind (half a record), which is not a crash. `SimFs` adds crashes;
+   the points keep errors.
+5. **A new history test; the old ones stay.** Generated histories of
+   writes, rewrites, reopenings and crashes — between operations or after
+   any number of changes inside one — run on `SimFs`, and after each crash
+   every acknowledged batch must be back, and the one in flight whole or
+   absent. The byte-cut tests stay on the real file system: they cover
+   every byte of a fixed log, which random crashes do not. To check the
+   new test, five syncs were removed one at a time: the one per write, the
+   directory sync after creating a segment, the compacted file's sync, the
+   directory sync after its rename, and the sync after recovery cuts off a
+   torn tail. It failed on each in under a second; the byte-cut and model
+   tests passed every one at 1,000 cases. The last is worth telling: an
+   unsynced cut can be undone by a crash after the next write has rolled
+   to a new segment, leaving a torn record in the middle of the log, which
+   recovery rightly refuses.
 
 ### Where "from scratch" stops
 
