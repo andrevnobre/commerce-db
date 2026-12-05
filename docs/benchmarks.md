@@ -121,6 +121,53 @@ What it says:
   competing with the log's. To be checked in #71, before the comparison
   is published.
 
+### `LsmStorage` with compaction, 2026-12-05 (#67)
+
+Same machine and commands as the run above; both storages run one after
+the other again. After the run, 5 tables are left, all in level 1.
+
+```text
+storage: lsm on macos aarch64
+data: 10000 products (40 per category), seed 1: 223034 live keys, 7.9 MiB live, 378.6 MiB written
+load: 989 batches in 6.26s (158 batches/s)
+latency (warm reads, closed loop):
+                 count       p50       p90       p99     p99.9    p99.99       max
+load               989    5.93ms   11.14ms   17.17ms   20.87ms   20.87ms   20.87ms
+write             2000    2.92ms    3.88ms    4.36ms    8.06ms    9.77ms    9.77ms
+get              20000     1.8µs     5.2µs    18.0µs    30.7µs    59.4µs   105.3µs
+get_missing      20000     459ns     875ns     2.1µs     5.7µs    16.6µs    34.6µs
+scan_forward      2000    50.2µs    57.1µs    67.6µs    80.4µs   347.5µs   347.5µs
+scan_reverse      2000    48.9µs    60.7µs    72.7µs    82.4µs    85.4µs    85.4µs
+open: reopen 9.88ms, heap held 3.8 MiB (17.1 MiB per million keys)
+disk: 12.3 MiB after writes (space amp 1.57), compaction 109.10ms wrote 8.6 MiB, 8.6 MiB after (space amp 1.10), reopen after 2.44ms
+write amplification 1.36 (514.2 MiB written, counted by the storage)
+
+storage: log (v0) on macos aarch64
+load: 989 batches in 4.82s (205 batches/s)
+write             2000    1.86ms    3.42ms    4.10ms    7.90ms   16.48ms   16.48ms
+get              20000     1.2µs     1.4µs     2.1µs     4.2µs     8.4µs    15.8µs
+get_missing      20000     166ns     209ns     335ns     417ns     587ns     6.5µs
+scan_forward      2000    29.8µs    36.6µs    40.7µs    53.8µs   175.9µs   175.9µs
+open: reopen 486.16ms, heap held 86.3 MiB (386.9 MiB per million keys)
+disk: 382.9 MiB after writes (space amp 48.64), …
+```
+
+What it says:
+
+- **Reads came back.** Against the LSM without compaction: a missing key
+  459 ns instead of 3.6 µs, a scan 50 µs instead of 0.6 ms. Still behind
+  `LogStorage`, whose index is all in memory: a read here asks the
+  memtables, up to four level 0 tables and one table in level 1.
+- **Disk and memory shrank again.** 12.3 MiB after the writes (space
+  amplification 1.57, from 9.74), 3.8 MiB of heap, a 10 ms reopen.
+- **Write amplification 1.36, now exact.** The log takes most of it —
+  every batch, as written — and flushes and compactions the rest. Small,
+  because this catalog fits in level 1: a larger store, with data in
+  deeper levels, pays about 10× per level.
+- **Writes are still slower than `LogStorage`, still unexplained.**
+  2.92 ms at the median against 1.86 ms; the import 30% slower. The
+  suspicion stays the background threads' syncs; #71 measures it.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

@@ -86,6 +86,13 @@ pub trait Subject: Storage + Sized {
     /// Reclaims dead space the way this implementation does, finishing
     /// before it returns.
     fn compact(&self) -> storage::Result<()>;
+
+    /// A way to read how many bytes this storage has written since it was
+    /// opened, still readable once it is closed — background work it
+    /// finishes while closing included. `None` if it does not count them.
+    fn written(&self) -> Option<Box<dyn Fn() -> u64>> {
+        None
+    }
 }
 
 impl Subject for LsmStorage {
@@ -95,10 +102,14 @@ impl Subject for LsmStorage {
         LsmStorage::open(dir)
     }
 
-    /// Until compaction exists (#67), the LSM's only way to reclaim space is
-    /// a flush: the log behind every flushed memtable is removed.
+    /// Flushes, then runs every compaction due.
     fn compact(&self) -> storage::Result<()> {
-        self.flush()
+        LsmStorage::compact(self)
+    }
+
+    fn written(&self) -> Option<Box<dyn Fn() -> u64>> {
+        let counter = LsmStorage::written(self);
+        Some(Box::new(move || counter.get().total()))
     }
 }
 
@@ -175,6 +186,9 @@ pub struct Report {
     pub scan_reverse: Histogram,
     /// Bytes in the directory after the writes, before compaction.
     pub disk_written: u64,
+    /// Bytes the storage counted itself writing, background work included,
+    /// over the whole run, if it counts them.
+    pub written: Option<u64>,
     /// The storage's compaction.
     pub compact_time: Duration,
     /// Bytes compaction wrote: the files it left that were not there
@@ -188,11 +202,14 @@ pub struct Report {
 
 impl Report {
     /// Bytes written to disk per byte asked to be written, compaction
-    /// included. Files written and deleted between two measurements are
-    /// missed, so this is a floor; exact counts come with the simulated file
-    /// system (#64).
+    /// included: exact when the storage counts what it writes; otherwise
+    /// measured from the files, which misses files written and deleted
+    /// between two measurements, so a floor.
     pub fn write_amplification(&self) -> f64 {
-        ratio(self.disk_written + self.compact_written, self.logical_bytes)
+        let written = self
+            .written
+            .unwrap_or(self.disk_written + self.compact_written);
+        ratio(written, self.logical_bytes)
     }
 
     /// Bytes on disk per live byte, before compaction.
@@ -254,6 +271,7 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
         load.record(start.elapsed());
     }
     let load_time = started.elapsed();
+    let written_first = storage.written();
     let mut write = Histogram::default();
     for batch in &recording.updates {
         let start = Instant::now();
@@ -262,11 +280,13 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
     }
     drop(storage);
     let disk_written = files(dir)?.values().sum();
+    let mut written = written_first.map(|count| count());
 
     let heap_before = config.heap.map(|heap| heap());
     let start = Instant::now();
     let storage = S::open(dir)?;
     let reopen = start.elapsed();
+    let written_second = storage.written();
     let open_heap = config
         .heap
         .zip(heap_before)
@@ -287,6 +307,9 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
         .sum();
     let disk_compacted = after.values().sum();
     drop(storage);
+    if let (Some(first), Some(second)) = (written.as_mut(), written_second) {
+        *first += second();
+    }
     let start = Instant::now();
     let storage = S::open(dir)?;
     let reopen_compacted = start.elapsed();
@@ -310,6 +333,7 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
         scan_forward: reads.scan_forward,
         scan_reverse: reads.scan_reverse,
         disk_written,
+        written,
         compact_time,
         compact_written,
         disk_compacted,

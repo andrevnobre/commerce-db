@@ -181,6 +181,8 @@ pub struct Wal {
     buf: Vec<u8>,
     /// Set once durability can no longer be guaranteed.
     failed: Option<String>,
+    /// Bytes of records appended since the log was opened.
+    written: u64,
 }
 
 impl Wal {
@@ -245,6 +247,7 @@ impl Wal {
             last_seq: recovered.last_seq,
             buf: Vec::new(),
             failed: None,
+            written: 0,
         })
     }
 
@@ -252,6 +255,11 @@ impl Wal {
     /// [`SeqNo::ZERO`] if it is empty.
     pub fn last_seq(&self) -> SeqNo {
         self.last_seq
+    }
+
+    /// Bytes of records appended since the log was opened.
+    pub fn bytes_written(&self) -> u64 {
+        self.written
     }
 
     /// The first sequence number of the active segment: every segment before
@@ -308,6 +316,7 @@ impl Wal {
             return Err(self.fail(format!("sync failed: {error}")));
         }
         self.active_len += len;
+        self.written += len;
         self.last_seq = seq;
         Ok((
             seq,

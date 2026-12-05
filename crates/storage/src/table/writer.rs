@@ -166,6 +166,17 @@ impl TableWriter {
         Ok(handle)
     }
 
+    /// Bytes written so far, with the block being built: about how large the
+    /// table would be if finished now, before its filter and index.
+    pub fn len(&self) -> u64 {
+        self.offset + self.block.len() as u64
+    }
+
+    /// Whether no version was added yet.
+    pub fn is_empty(&self) -> bool {
+        self.info.entries == 0
+    }
+
     /// Writes the rest of the table and syncs it.
     pub fn finish(mut self) -> Result<TableInfo> {
         if !self.block.is_empty() {

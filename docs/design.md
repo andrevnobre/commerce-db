@@ -1389,7 +1389,80 @@ review.
 The benchmark ([benchmarks](benchmarks.md#lsmstorage-2026-12-05-66))
 shows the trade: 7.1 MiB of heap instead of 86 MiB and a 30 ms reopen
 instead of 0.6 s, against slower reads — 91 tables, each asked in turn,
-until compaction merges them.
+until compaction merges them ([below](#compaction)).
+
+### Compaction
+
+#67 merges tables in the background, so reads look in a few places and
+dead versions leave the disk (`lsm/compaction.rs`). Five decisions:
+
+1. **Leveled, with level 0 merged as a group.** Level 0 holds flushed
+   memtables; a product write touches keys across the whole space, so
+   their ranges overlap, and all of them are merged together with the
+   level 1 tables they overlap. Every deeper level is one sorted run,
+   its tables covering separate ranges, so a read asks at most one table
+   per level. Below level 1, one table at a time — taken in turn by key
+   range — merges into the tables it overlaps in the level below, and a
+   table that overlaps nothing there moves down without being rewritten.
+   Tiered compaction rewrites less but leaves many overlapping tables
+   for every read to ask, and needs twice the disk during a large merge;
+   the catalog is read far more than it is written, and it already
+   writes 48 bytes for each live one, so the extra rewrites of leveled
+   compaction matter little. This hybrid is RocksDB's default.
+2. **Level 0 at 4 tables, level 1 at 10 MiB, ×10 per level, seven
+   levels, 2 MiB output tables.** LevelDB's numbers, scaled to our 4 MiB
+   memtables. A level's score is its tables over 4 for level 0, its
+   bytes over its target below; the highest score above 1 is compacted
+   next, and the last level never is. The benchmark catalog, 7.9 MiB
+   live, ends in level 1, so deeper levels are exercised by the
+   generated histories, which shrink every size to a few hundred bytes.
+3. **One compaction at a time, on its own thread.** Flushes keep theirs
+   and never wait for a compaction, so a long merge cannot make writes
+   stall behind frozen memtables. Only compaction removes tables, so a
+   compaction's inputs cannot change under it, and its commit applies
+   its change to whatever the manifest holds by then — flushes may have
+   added level 0 tables meanwhile, which stay above the output, being
+   newer. Several compactions at once, on separate ranges, are what
+   RocksDB does for large stores; a single thread is enough until the
+   benchmark shows level 0 falling behind, and backpressure (#69) comes
+   first. Without background threads (crash tests), the write that
+   freezes a memtable, an explicit flush and opening the storage run
+   every compaction due, on the caller's thread.
+4. **Newest version only; a deletion dropped when nothing below can
+   hold its key.** As for a flush, a snapshot taken before a compaction
+   reads its own tables, so the output keeps only the newest version of
+   each key. A deletion is dropped only when no table in a level below
+   the output covers its key — checked per key, by binary search in each
+   deeper level's ranges — otherwise an older value below would come
+   back. At the bottom of the data, that is every deletion.
+5. **Inputs are removed after the commit; readers keep them open.** The
+   output tables are synced, their directory synced, then the manifest
+   commits the change, and only then are the inputs removed. A crash
+   before the commit leaves stray outputs; after it, stray inputs: both
+   are removed on open. A snapshot still holding an input keeps reading
+   it, since an open file outlives its name, as `LogStorage`'s log
+   rewrite already relies on; `SimFs` keeps a removed file's bytes for
+   its open handles the same way. Compaction reads around the block
+   cache, so a merge does not push out the blocks readers come back to:
+   with it, the cache test saw nine misses where it expected one.
+
+The manifest now records each table's level; a manifest from #66,
+version 1, reads as every table in level 0. The benchmark reports exact
+write amplification for the LSM, which counts what its log, flushes and
+compactions write, instead of a floor measured from the files.
+
+The generated histories add explicit compactions, power cuts after any
+number of changes inside one, and errors while writing its outputs and
+removing its inputs; after every write, no level may need a compaction
+and each level below 0 must be one sorted run. Eleven bugs were planted.
+Nine were caught at once, among them dropping every deletion, keeping
+the oldest version, removing inputs before the commit and a missing
+directory sync. Two were not, and both showed a hole in the tests:
+level 0 read oldest first went unseen because a trigger of 2 never left
+two tables in level 0 to read, so the histories now use 3; and a move
+that left the table in its level was never reached, since no history
+made a table overlap nothing below, so a test now makes one — and the
+bug then loops forever, which the test run's timeout reports.
 
 ### Where "from scratch" stops
 

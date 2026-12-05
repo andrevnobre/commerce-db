@@ -133,7 +133,7 @@ impl Table {
             return Ok(None);
         };
         let found = self
-            .read_data(block)?
+            .read_data(block, true)?
             .seek(key, seq)
             .map_err(|()| corrupt("malformed data block"))?;
         Ok(found.filter(|entry| entry.key == key))
@@ -146,6 +146,17 @@ impl Table {
             block: 0,
             entries: Vec::new(),
             pos: None,
+            cached: true,
+        }
+    }
+
+    /// A cursor that reads around the block cache, neither using nor
+    /// filling it: for compaction, which reads every block once and would
+    /// otherwise push out the blocks readers keep coming back to.
+    pub fn cursor_uncached(&self) -> Cursor<'_> {
+        Cursor {
+            cached: false,
+            ..self.cursor()
         }
     }
 
@@ -172,9 +183,9 @@ impl Table {
         check_block(Bytes::from(raw), what, handle)
     }
 
-    fn read_data(&self, block: usize) -> Result<Block> {
+    fn read_data(&self, block: usize, cached: bool) -> Result<Block> {
         let handle = self.index[block].handle;
-        let bytes = match &self.cache {
+        let bytes = match self.cache.as_ref().filter(|_| cached) {
             None => self.read_block(handle, "data")?,
             Some((cache, id)) => match cache.get(*id, handle.offset) {
                 Some(bytes) => bytes,
@@ -190,9 +201,9 @@ impl Table {
 
     /// Every version in data block `block`, checked against the index: not
     /// empty, ending at the index's version, and after the previous block.
-    fn load(&self, block: usize) -> Result<Vec<Entry>> {
+    fn load(&self, block: usize, cached: bool) -> Result<Vec<Entry>> {
         let entries = self
-            .read_data(block)?
+            .read_data(block, cached)?
             .entries()
             .ok_or_else(|| corrupt("malformed data block"))?;
         let indexed = &self.index[block];
@@ -222,6 +233,8 @@ pub struct Cursor<'a> {
     block: usize,
     entries: Vec<Entry>,
     pos: Option<usize>,
+    /// Whether blocks go through the table's cache.
+    cached: bool,
 }
 
 impl Cursor<'_> {
@@ -232,7 +245,7 @@ impl Cursor<'_> {
 
     fn load(&mut self, block: usize, at_end: bool) -> Result<()> {
         self.pos = None;
-        self.entries = self.table.load(block)?;
+        self.entries = self.table.load(block, self.cached)?;
         self.block = block;
         self.pos = Some(if at_end { self.entries.len() - 1 } else { 0 });
         Ok(())

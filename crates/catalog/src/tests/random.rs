@@ -405,7 +405,7 @@ proptest! {
         let dir = Dir::new(Arc::new(SimFs::new()), "/db");
         let options = LsmOptions {
             memtable_size: 4096,
-            background_flush: false,
+            background: false,
             ..LsmOptions::default()
         };
         run(Catalog::new(LsmStorage::open_with(&dir, options).unwrap()), steps)?;

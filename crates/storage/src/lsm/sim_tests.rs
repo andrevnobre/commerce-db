@@ -2,14 +2,18 @@
 //! on a simulated disk.
 //!
 //! Each case is a sequence of writes, reads, scans, snapshots, flushes,
-//! reopenings, injected faults and power cuts — between operations, or
-//! after any number of changes inside a write or a flush. Memtables are a
-//! few hundred bytes and flushes run on the writing thread, so flushes happen
-//! every few writes and a seed always gives the same history.
+//! compactions, reopenings, injected faults and power cuts — between
+//! operations, or after any number of changes inside a write, a flush or a
+//! compaction. Memtables are a few hundred bytes, levels a few hundred
+//! more, and flushes and compactions run on the writing thread, so they
+//! happen every few writes, reach several levels, and a seed always gives
+//! the same history.
 //!
 //! Every read must agree with a [`MemoryStorage`] holding the acknowledged
 //! batches; after a crash, every acknowledged batch must be back, and the
-//! one in flight whole or absent.
+//! one in flight whole or absent. After every write, no level may need a
+//! compaction any more — the number of tables stays bounded — and the
+//! tables of each level below 0 must cover separate key ranges.
 
 use proptest::prelude::*;
 
@@ -36,6 +40,7 @@ enum Action {
         reverse: bool,
     },
     Flush,
+    Compact,
     Reopen,
     /// A power cut between operations.
     Crash(u64),
@@ -51,7 +56,12 @@ enum Action {
         changes: u8,
         seed: u64,
     },
-    /// An error at one step of a flush, then a reopening.
+    /// The same, in the middle of a flush and the compactions after it.
+    CrashDuringCompact {
+        changes: u8,
+        seed: u64,
+    },
+    /// An error at one step of a flush or a compaction, then a reopening.
     Fault(Point),
 }
 
@@ -65,6 +75,8 @@ fn action() -> impl Strategy<Value = Action> {
         Point::ManifestWrite,
         Point::ManifestSync,
         Point::RemoveFile,
+        Point::LevelWrite,
+        Point::LevelRemove,
     ]);
     prop_oneof![
         12 => ops().prop_map(Action::Write),
@@ -76,12 +88,15 @@ fn action() -> impl Strategy<Value = Action> {
         2 => (any::<usize>(), any::<bool>())
             .prop_map(|(which, reverse)| Action::ReadSnapshot { which, reverse }),
         2 => Just(Action::Flush),
+        1 => Just(Action::Compact),
         1 => Just(Action::Reopen),
         1 => any::<u64>().prop_map(Action::Crash),
         2 => (ops(), 0..12u8, any::<u64>())
             .prop_map(|(ops, changes, seed)| Action::CrashDuringWrite { ops, changes, seed }),
         2 => (0..12u8, any::<u64>())
             .prop_map(|(changes, seed)| Action::CrashDuringFlush { changes, seed }),
+        2 => (0..40u8, any::<u64>())
+            .prop_map(|(changes, seed)| Action::CrashDuringCompact { changes, seed }),
         1 => point.prop_map(Action::Fault),
     ]
 }
@@ -122,14 +137,38 @@ fn options() -> LsmOptions {
     LsmOptions {
         memtable_size: 200,
         max_frozen: 1,
+        l0_trigger: 3,
+        l1_size: 600,
+        level_ratio: 2,
+        levels: 4,
+        table_size: 250,
         block_cache: 4096,
         table: TableOptions {
             block_size: 64,
             restart_interval: 2,
             ..TableOptions::default()
         },
-        background_flush: false,
+        background: false,
         segment_size: 400,
+    }
+}
+
+/// No level needs a compaction, and each level below 0 is one sorted run.
+fn check_levels(storage: &LsmStorage) {
+    let manifest = storage.shared.manifest.lock().unwrap().clone();
+    let scores = compaction::scores(&manifest, &options());
+    assert!(
+        scores.iter().all(|s| *s < 1.0),
+        "left uncompacted: {scores:?}"
+    );
+    let version = storage.shared.read_state().unwrap().version.clone();
+    for tables in &version.levels[1..] {
+        for pair in tables.windows(2) {
+            assert!(
+                pair[0].meta.last_key < pair[1].meta.first_key,
+                "overlapping tables in a level"
+            );
+        }
     }
 }
 
@@ -170,6 +209,7 @@ impl Run {
                 assert_eq!(seq, self.model.write(batch).unwrap());
                 self.acked += 1;
                 assert_eq!(contents(self.storage()), contents(&self.model));
+                check_levels(self.storage());
             }
             Action::Get(k) => assert_eq!(
                 self.storage().get(&key(*k)).unwrap(),
@@ -209,6 +249,11 @@ impl Run {
                 assert_eq!(self.storage().stats().unwrap().memtables, 1);
                 assert_eq!(contents(self.storage()), contents(&self.model));
             }
+            Action::Compact => {
+                self.storage().compact().unwrap();
+                check_levels(self.storage());
+                assert_eq!(contents(self.storage()), contents(&self.model));
+            }
             Action::Reopen => self.restart(None, None),
             Action::Crash(seed) => self.restart(Some(*seed), None),
             Action::CrashDuringWrite { ops, changes, seed } => {
@@ -230,19 +275,37 @@ impl Run {
                 let _ = self.storage().flush();
                 self.restart(Some(*seed), None);
             }
+            Action::CrashDuringCompact { changes, seed } => {
+                self.fs.crash_after(u64::from(*changes));
+                let _ = self.storage().compact();
+                self.restart(Some(*seed), None);
+            }
             Action::Fault(point) => {
-                // Enough in the memtable for a flush to have work, and, for
-                // RemoveFile, two old segments to remove.
+                // Enough in the memtable for a flush to have work; for
+                // RemoveFile, two old segments to remove; and for the
+                // compaction points, tables in level 0 to compact once flushed.
                 self.apply(&Action::Write(vec![(0, Some(59)), (1, Some(59))]));
                 self.apply(&Action::Flush);
                 self.apply(&Action::Write(vec![(2, Some(59)), (3, Some(59))]));
+                if matches!(point, Point::LevelWrite | Point::LevelRemove) {
+                    self.apply(&Action::Flush);
+                    self.apply(&Action::Write(vec![(4, Some(59)), (5, Some(59))]));
+                }
                 fault::arm(*point);
-                let result = self.storage().flush();
+                let result = match point {
+                    Point::LevelWrite | Point::LevelRemove => self.storage().compact(),
+                    _ => self.storage().flush(),
+                };
                 let hit = !fault::disarm();
                 match point {
-                    // Removing old segments happens after the commit: the
-                    // flush still succeeds.
-                    Point::RemoveFile => assert!(result.is_ok(), "{result:?}"),
+                    // Removing old segments or a compaction's inputs happens
+                    // after the commit: the call still succeeds.
+                    Point::RemoveFile | Point::LevelRemove => {
+                        assert!(result.is_ok(), "{result:?}")
+                    }
+                    // A compaction whose every version is a deletion it may
+                    // drop writes no table.
+                    Point::LevelWrite if !hit => assert!(result.is_ok(), "{result:?}"),
                     _ => {
                         assert!(hit, "{point:?} not reached");
                         assert!(matches!(result, Err(Error::Failed(_))), "{result:?}");
