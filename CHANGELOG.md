@@ -20,6 +20,10 @@ SDKs without notice: nothing here is for production yet.
   the ticked filters, how many products carry each value of each facet
   asked for, with disjunctive counts and price and integer bands, computed
   per read from the index (#49).
+- Text analysis for search (`text` crate): Portuguese and English product
+  and query text into the same terms — accent folding, plural stemming,
+  stopwords dropped from queries, the word being typed kept as a prefix
+  (#50).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

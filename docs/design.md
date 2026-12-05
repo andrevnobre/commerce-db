@@ -2106,6 +2106,59 @@ Most of the rest was building sets one id at a time from scans and
 folds that return ids out of order; a set is built from a sorted list
 now. Neither format had been released.
 
+### Text analysis
+
+The `text` crate (#50) turns product text and query text into the same
+terms: NFC normalization, a split at every character that is not a letter,
+a digit or a combining mark, lower-casing, accent folding, plural
+stemming, and a 64-byte limit per term. It is pure — no storage — and the
+term index (#51) and search (#52) are built on it. Four decisions:
+
+1. **Unicode decomposition from a crate, not a table.** Folding
+   decomposes each character and drops the combining marks, with
+   `unicode-normalization`, and maps the handful of letters that have
+   nothing to decompose into (ß, æ, œ, ø…). A hand-written table of
+   accented letters would pass anything it missed through unfolded and
+   unnoticed; Unicode's own decomposition covers every script and text
+   that arrives already decomposed, which macOS produces. "From scratch"
+   stops at the storage layer ([§13](#where-from-scratch-stops)), and the
+   value here is in the index, not in a table of accents. Folding makes
+   some words equal — "avó" and "avô" — which a catalog almost never
+   minds.
+2. **Stopwords stay in the index; a query drops them when it has other
+   words.** With bitmaps a list as common as "de" costs little, and names
+   made of stopwords ("The Who", "Para Ti") stay searchable. A query for
+   "camiseta de algodão" would otherwise need "de" in the product's text
+   to match; dropped from the query, it matches "Camiseta Algodão". A
+   query of nothing but stopwords keeps them.
+3. **Plural stemming only.** A handful of Portuguese and English plural
+   rules — "botões" to "botao", "azuis" to "azul", "batteries" to
+   "battery", "camisetas" to "camiseta" — and none of a full stemmer's
+   suffix stripping, which in Portuguese makes "calças" and "calçado", or
+   "bolsa" and "bolso", the same word: a wrong product on the first page.
+   A rule's mistake ("lápis" left alone, "stores" to "stor") is harmless
+   when the query goes through the same rule; only collisions between
+   words a store sells hurt, and plural rules rarely make them. The rules
+   read the folded word, except the "ões" family, which needs the tilde
+   to tell "botões" from "shoes", so every rule's result is a fixed point:
+   a stored term analyzed again is itself. The word a shopper is still
+   typing is folded but not stemmed, so "camis" stays a prefix of
+   "camiseta".
+4. **One analyzer for both languages, with a version.** Only the plural
+   rules differ between Portuguese and English, and running both on every
+   word is harmless for the same reason as above; Brazilian catalogs are
+   full of English words anyway. So there is no per-tenant language, and
+   nothing to rebuild when a setting changes. The rules still will
+   change — a new rule, a third language — and terms are stored, so the
+   crate carries a `VERSION`, and the term index will keep terms under it
+   and switch versions only once a new one is complete (#51).
+
+Tested by example in both languages and by properties: analyzing a term
+again changes nothing, NFC and NFD text give the same terms, every term is
+lower-case, folded and alphanumeric, a finished query has the terms of the
+same text as a product minus stopwords, and a prefix being typed is a
+prefix of the finished word. Ten planted bugs were all caught.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -2347,10 +2400,9 @@ share a sync, is what that number asks for.
   contention — escrow partitioning is the known approach, but the escrow size
   policy, the rebalancing loop, and the behaviour when stock runs genuinely low
   are all undesigned. See [§15](#15-behaviour-under-load).
-- How a tenant declares its search language, which analyzers ship (Portuguese
-  and English at minimum), and how a language change reindexes without a
-  window of stale or missing results
-  ([§14](#14-structures-above-the-storage-layer))
+- How the term index switches analyzer versions without a window of
+  missing results (#51; see *Text analysis* in
+  [§14](#14-structures-above-the-storage-layer))
 - What the simple match score is, and whether it is good enough that a provider
   does not need an external search engine on day one
 - How write-to-visible latency is observed in production, so a provider can see

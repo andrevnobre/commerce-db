@@ -1,0 +1,18 @@
+[package]
+name = "text"
+version = "0.0.0"
+description = "Text analysis for search: product text and query text into the same terms, for Portuguese and English"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+proptest = "1.12.0"
