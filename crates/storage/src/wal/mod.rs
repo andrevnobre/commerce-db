@@ -132,6 +132,26 @@ pub fn remove_segments(dir: &Dir, ids: &[SegmentId]) -> Result<()> {
     segment::remove_all(dir, &paths)
 }
 
+/// Removes, durably, every segment of the log in `dir` that holds only
+/// batches up to `through`: those whose successor starts by `through + 1`.
+/// The active segment has no successor, so it is never removed.
+pub(crate) fn remove_through(dir: &Dir, through: SeqNo) -> Result<()> {
+    let segments: Vec<_> = segment::list(dir)?
+        .into_iter()
+        .filter_map(|(id, path)| match id {
+            SegmentId::Log(first) => Some((first, path)),
+            SegmentId::Compacted(_) => None,
+        })
+        .collect();
+    let next = through.next();
+    let covered: Vec<_> = segments
+        .windows(2)
+        .filter(|pair| pair[1].0 <= next)
+        .map(|pair| pair[0].1.clone())
+        .collect();
+    segment::remove_all(dir, &covered)
+}
+
 /// A batch read back from the log while opening it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveredBatch {
@@ -186,11 +206,24 @@ impl Wal {
     pub(crate) fn open_with(
         dir: &Dir,
         segment_size: u64,
+        apply: impl FnMut(RecoveredBatch) -> Result<()>,
+    ) -> Result<Wal> {
+        Wal::open_after(dir, segment_size, SeqNo::ZERO, apply)
+    }
+
+    /// Opens the log of a storage that already keeps every batch up to
+    /// `after` somewhere else, as the LSM does in its tables: segments that
+    /// hold only those batches are removed unread, and the rest are replayed
+    /// into `apply`. With [`SeqNo::ZERO`], this is [`open_in`](Wal::open_in).
+    pub(crate) fn open_after(
+        dir: &Dir,
+        segment_size: u64,
+        after: SeqNo,
         mut apply: impl FnMut(RecoveredBatch) -> Result<()>,
     ) -> Result<Wal> {
         dir.fs().create_dir_all(dir.path())?;
         let lock = lock(dir)?;
-        let recovered = recovery::recover(dir, &mut apply)?;
+        let recovered = recovery::recover(dir, after, &mut apply)?;
         let (active, active_first, active_len) = match recovered.active {
             Some((first, len)) => {
                 let path = segment_path(dir.path(), SegmentId::Log(first));
@@ -283,6 +316,21 @@ impl Wal {
                 offset,
             },
         ))
+    }
+
+    /// Closes the active segment, if it holds any record, and starts a new
+    /// one at the next sequence number. The LSM does this when it freezes a
+    /// memtable, so that every memtable owns whole segments, which can be
+    /// removed once it is flushed.
+    ///
+    /// A failure is [`Error::Io`], safe to retry, and leaves the log as it
+    /// was; or [`Error::Failed`], as for an append.
+    pub(crate) fn roll_now(&mut self) -> Result<()> {
+        self.check()?;
+        if self.active_len > segment::HEADER_LEN as u64 {
+            self.roll(self.last_seq.next())?;
+        }
+        Ok(())
     }
 
     /// Closes the active segment and starts a new one at `first`. The old

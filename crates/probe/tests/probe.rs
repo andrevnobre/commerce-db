@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use probe::{Config, Report, run};
 use shapes::Budget;
-use storage::{LogStorage, MemoryStorage};
+use storage::{LsmStorage, MemoryStorage};
 
 fn small() -> Config {
     Config {
@@ -63,7 +63,7 @@ fn no_read_after_an_ack_is_stale_on_disk() {
         rate: 100.0,
         ..small()
     };
-    let report = run(LogStorage::open(dir.path()).unwrap(), &config).unwrap();
+    let report = run(LsmStorage::open(dir.path()).unwrap(), &config).unwrap();
     assert_clean(&report);
 }
 

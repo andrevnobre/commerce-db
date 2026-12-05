@@ -8,6 +8,7 @@ use bytes::Bytes;
 
 use super::block::Block;
 use super::bloom::{self, Bloom};
+use super::cache::BlockCache;
 use super::format::{BLOCK_TRAILER_LEN, FOOTER_LEN, Footer, Handle, check_block};
 use super::{Entry, compare};
 use crate::vfs::File;
@@ -21,6 +22,8 @@ pub struct Table {
     index: Vec<IndexEntry>,
     filter: Bloom,
     entries: u64,
+    /// The cache its data blocks go through, and its id there.
+    cache: Option<(Arc<BlockCache>, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +41,16 @@ impl Table {
     /// Opens the table in `file`: reads the footer, the index and the
     /// filter, and checks them.
     pub fn open(file: Arc<dyn File>) -> Result<Table> {
+        Table::open_inner(file, None)
+    }
+
+    /// [`open`](Table::open), reading data blocks through `cache`, where
+    /// this table is `id`. Every table sharing a cache needs its own id.
+    pub fn open_cached(file: Arc<dyn File>, id: u64, cache: Arc<BlockCache>) -> Result<Table> {
+        Table::open_inner(file, Some((cache, id)))
+    }
+
+    fn open_inner(file: Arc<dyn File>, cache: Option<(Arc<BlockCache>, u64)>) -> Result<Table> {
         let len = file.len()?;
         let footer_at = len
             .checked_sub(FOOTER_LEN as u64)
@@ -58,6 +71,7 @@ impl Table {
             index: Vec::new(),
             filter: Bloom::decode(&[0, 1]).expect("a valid empty filter"),
             entries: footer.entries,
+            cache: None,
         };
         let filter = table.read_block(footer.filter, "filter")?;
         table.filter = Bloom::decode(&filter).ok_or_else(|| corrupt("malformed filter"))?;
@@ -80,6 +94,7 @@ impl Table {
         if next != footer.filter.offset {
             return Err(corrupt("index does not cover the data blocks"));
         }
+        table.cache = cache;
         Ok(table)
     }
 
@@ -158,7 +173,18 @@ impl Table {
     }
 
     fn read_data(&self, block: usize) -> Result<Block> {
-        let bytes = self.read_block(self.index[block].handle, "data")?;
+        let handle = self.index[block].handle;
+        let bytes = match &self.cache {
+            None => self.read_block(handle, "data")?,
+            Some((cache, id)) => match cache.get(*id, handle.offset) {
+                Some(bytes) => bytes,
+                None => {
+                    let bytes = self.read_block(handle, "data")?;
+                    cache.insert(*id, handle.offset, bytes.clone());
+                    bytes
+                }
+            },
+        };
         Block::new(bytes).ok_or_else(|| corrupt("malformed data block"))
     }
 

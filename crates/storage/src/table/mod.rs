@@ -27,6 +27,7 @@
 
 mod block;
 mod bloom;
+mod cache;
 mod format;
 mod reader;
 mod writer;
@@ -37,6 +38,7 @@ use bytes::Bytes;
 
 use crate::SeqNo;
 
+pub use cache::{BlockCache, CacheStats};
 pub use reader::{Cursor, Table};
 pub use writer::{TableInfo, TableWriter};
 

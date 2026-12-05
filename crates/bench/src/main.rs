@@ -2,7 +2,7 @@
 //! storage implementation, and prints what it cost.
 //!
 //! ```text
-//! bench [--storage log] [--products N] [--per-category N] [--updates N]
+//! bench [--storage log|lsm] [--products N] [--per-category N] [--updates N]
 //!       [--reads N] [--scans N] [--scan-len N] [--seed N] [--dir PATH] [--json]
 //! ```
 //!
@@ -18,14 +18,14 @@ use std::str::FromStr;
 
 use bench::{Config, Subject, record, run};
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
-use storage::LogStorage;
+use storage::{LogStorage, LsmStorage};
 
 /// Counts every allocation, so the report can say how much memory the open
 /// storage holds.
 #[global_allocator]
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
-const USAGE: &str = "usage: bench [--storage log] [--products N] [--per-category N] \
+const USAGE: &str = "usage: bench [--storage log|lsm] [--products N] [--per-category N] \
                      [--updates N] [--reads N] [--scans N] [--scan-len N] [--seed N] \
                      [--dir PATH] [--json]";
 
@@ -81,7 +81,8 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     }
     match subject.as_str() {
         "log" => measure::<LogStorage>(&config, dir, json),
-        _ => Err(format!("unknown storage {subject}; known: log")),
+        "lsm" => measure::<LsmStorage>(&config, dir, json),
+        _ => Err(format!("unknown storage {subject}; known: log, lsm")),
     }
 }
 

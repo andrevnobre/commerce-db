@@ -116,6 +116,11 @@ impl Dir {
         &*self.fs
     }
 
+    /// A subdirectory, on the same file system.
+    pub fn child(&self, name: &str) -> Dir {
+        Dir::new(self.fs.clone(), self.join(name))
+    }
+
     /// The directory's path.
     pub fn path(&self) -> &Path {
         &self.path

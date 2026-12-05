@@ -6,7 +6,7 @@
 //!       [--dir PATH] [--json]
 //! ```
 //!
-//! Without `--dir` the catalog is in memory; with it, in a log in `PATH`,
+//! Without `--dir` the catalog is in memory; with it, in an LSM storage in `PATH`,
 //! which must not hold another catalog. Build with `--release`: a debug
 //! build measures the compiler's checks.
 
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::str::FromStr;
 
 use probe::{Config, run};
-use storage::{LogStorage, MemoryStorage};
+use storage::{LsmStorage, MemoryStorage};
 
 const USAGE: &str = "usage: probe [--products N] [--per-category N] [--writes N] [--rate N] \
                      [--readers N] [--skew X] [--seed N] [--budget N] [--dir PATH] [--json]";
@@ -60,7 +60,7 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let report = match dir {
         None => run(MemoryStorage::new(), &config),
         Some(dir) => {
-            let storage = LogStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
+            let storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
             run(storage, &config)
         }
     }

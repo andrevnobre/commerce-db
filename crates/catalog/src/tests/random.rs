@@ -15,7 +15,9 @@
 //! showed it: from empty, two of seven planted bugs went unnoticed.
 
 use proptest::prelude::*;
-use storage::{Direction, KeyRange, Snapshot, Storage};
+use std::sync::Arc;
+
+use storage::{Dir, Direction, KeyRange, LsmOptions, LsmStorage, SimFs, Snapshot, Storage};
 
 use super::*;
 
@@ -306,7 +308,7 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
     (op, None)
 }
 
-fn everything(catalog: &Catalog<MemoryStorage>) -> Vec<(storage::Bytes, storage::Bytes)> {
+fn everything<S: Storage>(catalog: &Catalog<S>) -> Vec<(storage::Bytes, storage::Bytes)> {
     catalog
         .storage()
         .snapshot()
@@ -316,67 +318,96 @@ fn everything(catalog: &Catalog<MemoryStorage>) -> Vec<(storage::Bytes, storage:
         .collect()
 }
 
+/// Runs `steps` against `catalog`, checking the keyspace after each.
+fn run<S: Storage>(catalog: Catalog<S>, steps: Vec<Step>) -> Result<(), TestCaseError> {
+    let t = catalog.create_tenant("acme").unwrap();
+    schema(&catalog, t);
+    // Start from a stocked store, so that sequences reach states an
+    // empty one rarely does: a withdrawn variant still in stock, a sale
+    // that empties one.
+    for product in PRODUCTS {
+        let mut input = tshirt(product, &SIZES);
+        // One product in stock but never priced: not purchasable.
+        if product == "p3" {
+            input
+                .variants
+                .iter_mut()
+                .for_each(|variant| variant.price = None);
+        }
+        catalog.put_product(t, &input).unwrap();
+        for size in SIZES {
+            catalog
+                .adjust_stock(t, &format!("{product}-{size}"), 2, false)
+                .unwrap();
+        }
+    }
+    // Size names change under RenameSize; track the current ones.
+    let mut sizes = SIZES.map(String::from);
+    let mut applied: Vec<(Request, Ack)> = Vec::new();
+    for (n, step) in steps.into_iter().enumerate() {
+        match step {
+            Step::Apply(ops) => {
+                let mut renames = Vec::new();
+                let ops = ops
+                    .iter()
+                    .map(|op| {
+                        let (op, rename) = write_op(op, &sizes);
+                        renames.extend(rename);
+                        op
+                    })
+                    .collect();
+                let request = Request {
+                    idempotency_key: format!("k{n}"),
+                    ops,
+                };
+                // Errors are expected: missing records, cycles, depth,
+                // stock. check() proves a failed request changed nothing.
+                if let Ok(ack) = catalog.apply(t, &request) {
+                    for (size, renamed) in renames {
+                        sizes[size] = renamed;
+                    }
+                    prop_assert!(!ack.replayed);
+                    applied.push((request, ack));
+                }
+            }
+            Step::Retry(pick) => {
+                if applied.is_empty() {
+                    continue;
+                }
+                let (request, ack) = &applied[pick % applied.len()];
+                let before = everything(&catalog);
+                let retry = catalog.apply(t, request).unwrap();
+                prop_assert!(retry.replayed);
+                prop_assert_eq!(&retry.results, &ack.results);
+                prop_assert_eq!(everything(&catalog), before);
+            }
+        }
+        check(&catalog, t);
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
     fn random_requests_keep_the_keyspace_consistent(steps in proptest::collection::vec(step(), 1..30)) {
-        let catalog = Catalog::new(MemoryStorage::new());
-        let t = catalog.create_tenant("acme").unwrap();
-        schema(&catalog, t);
-        // Start from a stocked store, so that sequences reach states an
-        // empty one rarely does: a withdrawn variant still in stock, a sale
-        // that empties one.
-        for product in PRODUCTS {
-            let mut input = tshirt(product, &SIZES);
-            // One product in stock but never priced: not purchasable.
-            if product == "p3" {
-                input.variants.iter_mut().for_each(|variant| variant.price = None);
-            }
-            catalog.put_product(t, &input).unwrap();
-            for size in SIZES {
-                catalog.adjust_stock(t, &format!("{product}-{size}"), 2, false).unwrap();
-            }
-        }
-        // Size names change under RenameSize; track the current ones.
-        let mut sizes = SIZES.map(String::from);
-        let mut applied: Vec<(Request, Ack)> = Vec::new();
-        for (n, step) in steps.into_iter().enumerate() {
-            match step {
-                Step::Apply(ops) => {
-                    let mut renames = Vec::new();
-                    let ops = ops
-                        .iter()
-                        .map(|op| {
-                            let (op, rename) = write_op(op, &sizes);
-                            renames.extend(rename);
-                            op
-                        })
-                        .collect();
-                    let request = Request { idempotency_key: format!("k{n}"), ops };
-                    // Errors are expected: missing records, cycles, depth,
-                    // stock. check() proves a failed request changed nothing.
-                    if let Ok(ack) = catalog.apply(t, &request) {
-                        for (size, renamed) in renames {
-                            sizes[size] = renamed;
-                        }
-                        prop_assert!(!ack.replayed);
-                        applied.push((request, ack));
-                    }
-                }
-                Step::Retry(pick) => {
-                    if applied.is_empty() {
-                        continue;
-                    }
-                    let (request, ack) = &applied[pick % applied.len()];
-                    let before = everything(&catalog);
-                    let retry = catalog.apply(t, request).unwrap();
-                    prop_assert!(retry.replayed);
-                    prop_assert_eq!(&retry.results, &ack.results);
-                    prop_assert_eq!(everything(&catalog), before);
-                }
-            }
-            check(&catalog, t);
-        }
+        run(Catalog::new(MemoryStorage::new()), steps)?;
+    }
+
+    /// The same requests on the LSM storage, with memtables small enough
+    /// that a few requests flush, so the keyspace is read back through
+    /// tables and merged scans.
+    #[test]
+    fn random_requests_keep_the_keyspace_consistent_on_the_lsm(
+        steps in proptest::collection::vec(step(), 1..30)
+    ) {
+        let dir = Dir::new(Arc::new(SimFs::new()), "/db");
+        let options = LsmOptions {
+            memtable_size: 4096,
+            background_flush: false,
+            ..LsmOptions::default()
+        };
+        run(Catalog::new(LsmStorage::open_with(&dir, options).unwrap()), steps)?;
     }
 }

@@ -261,6 +261,12 @@ impl LogStorage {
 
     pub(crate) fn open_with(dir: &Dir, segment_size: u64) -> Result<LogStorage> {
         let dir = dir.clone();
+        if dir.fs().read(&dir.join("MANIFEST")).is_ok() {
+            return Err(Error::InvalidInput(format!(
+                "{} holds an LSM storage, which LogStorage does not read",
+                dir.path().display()
+            )));
+        }
         let mut index = Index::default();
         let wal = Wal::open_with(&dir, segment_size, |batch| {
             let locations = wal::value_locations(batch.position, &batch.ops);
