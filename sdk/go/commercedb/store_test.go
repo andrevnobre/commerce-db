@@ -33,6 +33,8 @@ type fake struct {
 	mu          sync.Mutex
 	applies     []*pb.ApplyRequest
 	reads       []*pb.GetProductRequest
+	searches    []*pb.SearchProductsRequest
+	counts      []*pb.FacetCountsRequest
 	unavailable int      // fail this many calls with UNAVAILABLE first
 	ackSeqs     []uint64 // the versions of successive acks
 	readSeq     uint64
@@ -269,5 +271,71 @@ func TestOperationsReachTheWireAsWritten(t *testing.T) {
 	}
 	if m := ops[5].GetMoveCategory(); m.Parent != nil {
 		t.Fatalf("move to the roots sent parent %q", m.GetParent())
+	}
+}
+
+func (f *fake) SearchProducts(_ context.Context, r *pb.SearchProductsRequest) (*pb.SearchProductsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searches = append(f.searches, r)
+	return &pb.SearchProductsResponse{Page: &pb.SearchPage{Total: 1}, Version: token(f.readSeq)}, nil
+}
+
+func (f *fake) FacetCounts(_ context.Context, r *pb.FacetCountsRequest) (*pb.FacetCountsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.counts = append(f.counts, r)
+	return &pb.FacetCountsResponse{Result: &pb.FacetCountsResult{Total: 2}, Version: token(f.readSeq)}, nil
+}
+
+func TestSearchesAndCountsReachTheWireAsBuiltAndReadTheirWrites(t *testing.T) {
+	f := &fake{ackSeqs: []uint64{9}}
+	store := connect(t, f).Store("acme")
+	ctx := context.Background()
+	if err := store.SetPrice(ctx, "p1-M", commercedb.BRL(1990)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.Search(ctx, commercedb.SearchQuery{
+		Text:    "camiseta azu",
+		Filters: []*commercedb.Filter{commercedb.Values("size", "M", "G"), commercedb.PriceUpTo("BRL", 5000)},
+		Facets:  []*commercedb.Facet{commercedb.ValuesFacet("size"), commercedb.PriceBands("BRL", 5000, 10000)},
+		Sort:    commercedb.SortByLowestPrice("BRL"),
+		Size:    24,
+	})
+	if err != nil || page.GetTotal() != 1 {
+		t.Fatalf("page %v, err %v", page, err)
+	}
+	counts, err := store.FacetCounts(ctx, commercedb.FacetQuery{
+		Category: "roupas",
+		Filters:  []*commercedb.Filter{commercedb.IntegerBetween("weight", -5, 150)},
+		Facets:   []*commercedb.Facet{commercedb.IntegerBands("weight", 0, 100)},
+	})
+	if err != nil || counts.GetTotal() != 2 {
+		t.Fatalf("counts %v, err %v", counts, err)
+	}
+
+	search := f.searches[0]
+	if search.Category != nil {
+		t.Errorf("an empty category went out as %q", *search.Category)
+	}
+	if got := search.Filters[0].GetValues().GetValues(); len(got) != 2 || got[1] != "G" {
+		t.Errorf("values filter %v", got)
+	}
+	price := search.Filters[1].GetPrice()
+	if price.Min != nil || price.GetMax() != 5000 {
+		t.Errorf("price range %v: an open minimum must be absent, not 0", price)
+	}
+	if search.Sort.GetPriceLowest().GetCurrency() != "BRL" {
+		t.Errorf("sort %v", search.Sort)
+	}
+	weight := f.counts[0].Filters[0].GetInteger()
+	if weight.GetMin() != -5 || weight.GetMax() != 150 {
+		t.Errorf("integer range %v", weight)
+	}
+	// Both reads ask to see the write before them.
+	for _, floor := range [][]byte{search.AtLeast, f.counts[0].AtLeast} {
+		if string(floor) != string(token(9)) {
+			t.Errorf("read asked for %v, want the write's version", floor)
+		}
 	}
 }

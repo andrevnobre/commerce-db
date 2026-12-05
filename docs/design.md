@@ -1840,6 +1840,32 @@ choices of its own:
   `noUncheckedIndexedAccess` is the check; a linter is a dependency to
   add when there is a style to enforce.
 
+Facet counts and search (#53) reach the wire as two more `Storefront`
+methods, `FacetCounts` and `SearchProducts`, and the SDKs as
+`FacetCounts`/`Search` (Go) and `facetCounts`/`search` (TypeScript), with
+read-your-writes like every read — they are never stale on one server,
+and the contract is the same for when reads come from replicas. Four
+decisions:
+
+- **Filters, facets, counts and sorts are `oneof`s of small messages,**
+  mirroring the engine's types one for one: each kind carries exactly
+  what it needs (only price sorts name a currency), a client cannot send
+  a combination that means nothing, and a new kind is a new field number.
+  One message with a `kind` and every field would have left the server to
+  check what the `oneof` already guarantees.
+- **Open bounds are `optional`,** so "no minimum" is told from "minimum
+  0", which is a price. An absent sort is relevance; an absent category
+  searches the whole catalog.
+- **The SDKs build them for the caller.** Go keeps the generated messages
+  as its types, as for answers, with constructors —
+  `Values("size", "M")`, `PriceUpTo("BRL", 5000)`, `PriceBands("BRL",
+  5000, 10000)`, `SortByLowestPrice("BRL")` — so an open bound is never
+  written as a nil pointer by hand. TypeScript has plain tagged objects
+  (`{ kind: "price", currency: "BRL", max: 5000 }`, `{ lowestPrice: "BRL" }`)
+  with numbers, converted at its edge.
+- **The engine's `computed` statistic is on the wire,** in `EngineStats`,
+  for the inspection tools: reads of shapes never kept.
+
 ### The inspection API
 
 Operators get a closed set of read-only questions instead of ad-hoc

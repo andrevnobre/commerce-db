@@ -151,3 +151,111 @@ func TestAgainstTheServer(t *testing.T) {
 		t.Fatalf("unknown store: %v", err)
 	}
 }
+
+// TestSearchAgainstTheServer searches and counts facets on a real server,
+// right after the writes they must see.
+func TestSearchAgainstTheServer(t *testing.T) {
+	addr := os.Getenv("COMMERCEDB_ADDR")
+	if addr == "" {
+		t.Skip("set COMMERCEDB_ADDR to a running commerce-db")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := commercedb.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	tenant := fmt.Sprintf("sdk-search-%d", time.Now().UnixNano())
+	if err := conn.CreateTenant(ctx, tenant); err != nil {
+		t.Fatal(err)
+	}
+	store := conn.Store(tenant)
+
+	cheap, dear := commercedb.BRL(29_90), commercedb.BRL(89_90)
+	_, err = store.Apply(ctx, "setup",
+		commercedb.PutCategory(commercedb.Category{ID: "roupas", Name: "Roupas", Slug: "roupas"}),
+		commercedb.UpsertProduct(commercedb.Product{
+			ID: "camiseta-basica", Status: commercedb.Active, Title: "Camiseta básica",
+			Variants: []commercedb.Variant{{SKU: "CB-M", Price: &cheap}},
+		}),
+		commercedb.UpsertProduct(commercedb.Product{
+			ID: "camiseta-polo", Status: commercedb.Active, Title: "Camiseta polo",
+			Variants: []commercedb.Variant{{SKU: "CP-M", Price: &dear}},
+		}),
+		commercedb.UpsertProduct(commercedb.Product{
+			ID: "caneca", Status: commercedb.Active, Title: "Caneca",
+			Variants: []commercedb.Variant{{SKU: "CN-U", Price: &cheap}},
+		}),
+		commercedb.LinkCategory("camiseta-basica", "roupas", 0),
+		commercedb.LinkCategory("camiseta-polo", "roupas", 1),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Typing, priciest first: both T-shirts, and the mug is not one.
+	page, err := store.Search(ctx, commercedb.SearchQuery{
+		Text:   "camisetas pol",
+		Facets: []*commercedb.Facet{commercedb.PriceBands("BRL", 50_00)},
+		Sort:   commercedb.SortByHighestPrice("BRL"),
+		Size:   10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.GetTotal() != 1 || page.GetProducts()[0].GetId() != "camiseta-polo" {
+		t.Fatalf("search for a polo found %v", page)
+	}
+	all, err := store.Search(ctx, commercedb.SearchQuery{
+		Text: "camiseta ", Sort: commercedb.SortByHighestPrice("BRL"), Size: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := cardIDs(all.GetProducts()); fmt.Sprint(ids) != "[camiseta-polo camiseta-basica]" {
+		t.Fatalf("priciest first: %v", ids)
+	}
+
+	// A new price is in the next search through this Store.
+	if err := store.SetPrice(ctx, "CB-M", commercedb.BRL(99_90)); err != nil {
+		t.Fatal(err)
+	}
+	all, err = store.Search(ctx, commercedb.SearchQuery{
+		Text: "camiseta ", Sort: commercedb.SortByHighestPrice("BRL"), Size: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := cardIDs(all.GetProducts()); fmt.Sprint(ids) != "[camiseta-basica camiseta-polo]" {
+		t.Fatalf("after the price change: %v", ids)
+	}
+
+	// Facet counts of the category: both products now cost 50.00 or more.
+	counts, err := store.FacetCounts(ctx, commercedb.FacetQuery{
+		Category: "roupas",
+		Facets:   []*commercedb.Facet{commercedb.PriceBands("BRL", 50_00)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bands := counts.GetFacets()[0].GetCounts()
+	if counts.GetTotal() != 2 || bands[0].GetProducts() != 0 || bands[1].GetProducts() != 2 {
+		t.Fatalf("counts %v", counts)
+	}
+
+	// A bad query is refused, and not retried.
+	_, err = store.Search(ctx, commercedb.SearchQuery{Sort: commercedb.SortByCategoryRank(), Size: 10})
+	var failure *commercedb.Error
+	if !errors.As(err, &failure) || failure.Code != codes.InvalidArgument || failure.Retryable() {
+		t.Fatalf("rank without a category: %v", err)
+	}
+}
+
+func cardIDs(cards []*commercedb.ProductCard) []string {
+	ids := make([]string, len(cards))
+	for i, card := range cards {
+		ids[i] = card.GetId()
+	}
+	return ids
+}

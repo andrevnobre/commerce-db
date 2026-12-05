@@ -10,8 +10,12 @@ import { connectNodeAdapter } from "@connectrpc/connect-node";
 import {
   AckSchema,
   type ApplyRequest,
+  type FacetCountsRequest,
+  FacetCountsResponseSchema,
   type GetProductRequest,
   GetProductResponseSchema,
+  type SearchProductsRequest,
+  SearchProductsResponseSchema,
   OpResultSchema,
   Storefront,
   Writes,
@@ -31,6 +35,8 @@ export function token(seq: number): Uint8Array {
 export class Fake {
   applies: ApplyRequest[] = [];
   reads: GetProductRequest[] = [];
+  searches: SearchProductsRequest[] = [];
+  counts: FacetCountsRequest[] = [];
   /** Fail this many calls with UNAVAILABLE first. */
   unavailable = 0;
   /** The versions of successive acks. */
@@ -63,6 +69,24 @@ export class Fake {
         this.reads.push(request);
         return create(GetProductResponseSchema, {
           product: { id: request.product, variants: [{ sku: "x", stock: 3n, price: { amountMinor: 990n, currency: "BRL" } }] },
+          version: token(this.readSeq),
+        });
+      },
+      searchProducts: (request) => {
+        this.searches.push(request);
+        return create(SearchProductsResponseSchema, {
+          page: {
+            total: 1n,
+            products: [{ id: "p1", title: "Camiseta" }],
+            facets: [{ counts: [{ value: { case: "price", value: { max: 4999n } }, products: 1n }] }],
+          },
+          version: token(this.readSeq),
+        });
+      },
+      facetCounts: (request) => {
+        this.counts.push(request);
+        return create(FacetCountsResponseSchema, {
+          result: { total: 2n, facets: [{ counts: [{ value: { case: "name", value: "M" }, products: 2n }] }] },
           version: token(this.readSeq),
         });
       },

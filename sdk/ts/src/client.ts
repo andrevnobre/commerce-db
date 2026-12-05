@@ -4,12 +4,33 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient, type Client, type Transport } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
 
-import { cardOut, pageOut, resultsOut, viewOut } from "./convert.ts";
+import {
+  cardOut,
+  countsOut,
+  facetsIn,
+  filtersIn,
+  pageOut,
+  resultsOut,
+  searchPageOut,
+  sortIn,
+  viewOut,
+} from "./convert.ts";
 import { convert } from "./errors.ts";
 import { Admin, ApplyRequestSchema, Inspection, Storefront, Writes } from "./gen/commerce/v1/commerce_pb.js";
 import { Inspector } from "./inspector.ts";
 import type { Op } from "./ops.ts";
-import type { CategoryPage, ProductCard, ProductInput, ProductView, Price, Result } from "./types.ts";
+import type {
+  CategoryPage,
+  FacetCountsResult,
+  FacetQuery,
+  Price,
+  ProductCard,
+  ProductInput,
+  ProductView,
+  Result,
+  SearchPage,
+  SearchQuery,
+} from "./types.ts";
 import { op } from "./ops.ts";
 import { Version } from "./version.ts";
 
@@ -190,6 +211,54 @@ export class Store {
     );
     this.#observe(response.version);
     return response.page && pageOut(response.page);
+  }
+
+  /**
+   * How many products of a category and its subcategories carry each value
+   * of each facet, under the filters; undefined when the category does not
+   * exist.
+   */
+  async facetCounts(query: FacetQuery, options: ReadOptions = {}): Promise<FacetCountsResult | undefined> {
+    const filters = filtersIn(query.filters);
+    const facets = facetsIn(query.facets);
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.facetCounts({
+        tenant: this.tenant,
+        category: query.category,
+        filters,
+        facets,
+        onlyPurchasable: query.onlyPurchasable ?? false,
+        atLeast: this.#floor(options),
+      }),
+    );
+    this.#observe(response.version);
+    return response.result && countsOut(response.result);
+  }
+
+  /**
+   * The products whose text has every word typed, narrowed by the filters,
+   * in order, a page at a time, with facet counts over the result;
+   * undefined when the query names a category that does not exist.
+   */
+  async search(query: SearchQuery, options: ReadOptions = {}): Promise<SearchPage | undefined> {
+    const filters = filtersIn(query.filters);
+    const facets = facetsIn(query.facets);
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.searchProducts({
+        tenant: this.tenant,
+        text: query.text ?? "",
+        category: query.category,
+        filters,
+        facets,
+        onlyPurchasable: query.onlyPurchasable ?? false,
+        sort: sortIn(query.sort),
+        page: query.page ?? 0,
+        size: query.size ?? 24,
+        atLeast: this.#floor(options),
+      }),
+    );
+    this.#observe(response.version);
+    return response.page && searchPageOut(response.page);
   }
 
   /**

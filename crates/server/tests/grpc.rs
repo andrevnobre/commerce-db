@@ -565,3 +565,114 @@ async fn inspection_explains_answers_and_shows_what_writes_dropped() {
     assert!(stats.closures >= 2 && stats.invalidated >= 1);
     assert_eq!(stats.tenant.unwrap().kept, 0);
 }
+
+#[tokio::test]
+async fn facets_and_search_answer_over_the_wire() {
+    let (mut clients, version) = storefront().await;
+    let size = proto::Facet {
+        facet: Some(proto::facet::Facet::Values(proto::ValuesFacet {
+            attribute: "size".into(),
+        })),
+    };
+    let price = proto::Facet {
+        facet: Some(proto::facet::Facet::Price(proto::PriceBands {
+            currency: "BRL".into(),
+            boundaries: vec![2000],
+        })),
+    };
+    let under_25 = proto::Filter {
+        filter: Some(proto::filter::Filter::Price(proto::PriceRange {
+            currency: "BRL".into(),
+            min: None,
+            max: Some(2500),
+        })),
+    };
+
+    let counts = clients
+        .storefront
+        .facet_counts(proto::FacetCountsRequest {
+            tenant: "acme".into(),
+            category: "roupas".into(),
+            filters: vec![under_25.clone()],
+            facets: vec![size.clone(), price.clone()],
+            only_purchasable: false,
+            at_least: version.clone(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .result
+        .unwrap();
+    assert_eq!(counts.total, 1, "only p1 is under 25.00");
+    let count = |name: &str, products| proto::FacetCount {
+        value: Some(proto::facet_count::Value::Name(name.into())),
+        products,
+    };
+    assert_eq!(counts.facets[0].counts, [count("M", 1)]);
+    // The price facet ignores the price filter: both bands have a product.
+    let bands: Vec<u64> = counts.facets[1].counts.iter().map(|c| c.products).collect();
+    assert_eq!(bands, [1, 1]);
+
+    let search = |text: &str, sort| proto::SearchProductsRequest {
+        tenant: "acme".into(),
+        text: text.into(),
+        category: Some("roupas".into()),
+        filters: vec![],
+        facets: vec![size.clone()],
+        only_purchasable: false,
+        sort: Some(proto::Sort { sort: Some(sort) }),
+        page: 0,
+        size: 10,
+        at_least: version.clone(),
+    };
+    let highest = proto::sort::Sort::PriceHighest(proto::PriceHighest {
+        currency: "BRL".into(),
+    });
+    let page = clients
+        .storefront
+        .search_products(search("t-shirt ", highest))
+        .await
+        .unwrap()
+        .into_inner()
+        .page
+        .unwrap();
+    assert_eq!(page.total, 2);
+    let ids: Vec<&str> = page.products.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids, ["p2", "p1"]);
+    assert_eq!(page.facets[0].counts, [count("M", 2)]);
+    assert!(!page.truncated);
+
+    // Typing narrows: "p1" is in one SKU.
+    let typing = clients
+        .storefront
+        .search_products(search(
+            "cotton p1",
+            proto::sort::Sort::Relevance(proto::Relevance {}),
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .page
+        .unwrap();
+    assert_eq!(typing.total, 1);
+
+    // A missing category is an absent answer; a bad page size is refused.
+    let mut missing = search("", proto::sort::Sort::Newest(proto::Newest {}));
+    missing.category = Some("nowhere".into());
+    let answer = clients.storefront.search_products(missing).await.unwrap();
+    assert!(answer.into_inner().page.is_none());
+    let mut bad = search("", proto::sort::Sort::Newest(proto::Newest {}));
+    bad.size = 0;
+    let error = clients.storefront.search_products(bad).await.unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    let empty = proto::FacetCountsRequest {
+        tenant: "acme".into(),
+        category: "roupas".into(),
+        filters: vec![proto::Filter { filter: None }],
+        facets: vec![],
+        only_purchasable: false,
+        at_least: vec![],
+    };
+    let error = clients.storefront.facet_counts(empty).await.unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+}

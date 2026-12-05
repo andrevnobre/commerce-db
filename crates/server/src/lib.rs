@@ -30,7 +30,11 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use catalog::{Catalog, Request, TenantId};
-use shapes::{Engine, GetProduct, ListCategoryPage, PageParams, RelatedBlock, RelatedParams};
+use catalog::{FacetQuery, SearchQuery};
+use shapes::{
+    Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
+    RelatedParams, SearchProducts,
+};
 use storage::Storage;
 use tokio::net::TcpListener;
 use tonic::codegen::tokio_stream;
@@ -183,6 +187,62 @@ impl<S: Storage + 'static> Storefront for Service<S> {
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::ListCategoryPageResponse {
                 page: answer.output.as_ref().as_ref().map(convert::category_page),
+                version: convert::version(answer.version),
+            }))
+        })
+        .await
+    }
+
+    async fn facet_counts(
+        &self,
+        call: Call<proto::FacetCountsRequest>,
+    ) -> Result<Response<proto::FacetCountsResponse>, Status> {
+        let request = call.into_inner();
+        let at_least = convert::at_least(&request.at_least)?;
+        let query = FacetQuery {
+            category: request.category,
+            filters: convert::filters(request.filters)?,
+            facets: convert::facets(request.facets)?,
+            only_purchasable: request.only_purchasable,
+        };
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let answer = service
+                .engine
+                .answer::<FacetCountsShape>(tenant, &query, at_least)
+                .map_err(failure::from_shapes)?;
+            Ok(Response::new(proto::FacetCountsResponse {
+                result: answer.output.as_ref().as_ref().map(convert::facet_counts),
+                version: convert::version(answer.version),
+            }))
+        })
+        .await
+    }
+
+    async fn search_products(
+        &self,
+        call: Call<proto::SearchProductsRequest>,
+    ) -> Result<Response<proto::SearchProductsResponse>, Status> {
+        let request = call.into_inner();
+        let at_least = convert::at_least(&request.at_least)?;
+        let query = SearchQuery {
+            text: request.text,
+            category: request.category,
+            filters: convert::filters(request.filters)?,
+            facets: convert::facets(request.facets)?,
+            only_purchasable: request.only_purchasable,
+            sort: convert::sort(request.sort),
+            page: request.page,
+            size: request.size,
+        };
+        self.blocking(move |service| {
+            let tenant = service.tenant(&request.tenant)?;
+            let answer = service
+                .engine
+                .answer::<SearchProducts>(tenant, &query, at_least)
+                .map_err(failure::from_shapes)?;
+            Ok(Response::new(proto::SearchProductsResponse {
+                page: answer.output.as_ref().as_ref().map(convert::search_page),
                 version: convert::version(answer.version),
             }))
         })

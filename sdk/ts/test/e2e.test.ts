@@ -109,3 +109,52 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     conn.close();
   }
 });
+
+it("searches and counts facets against the server", { skip: !addr && "set COMMERCEDB_ADDR to a running commerce-db" }, async () => {
+  const conn = connect(addr!);
+  try {
+    const tenant = `sdk-ts-search-${Date.now()}-${process.pid}`;
+    await conn.createTenant(tenant);
+    const store = conn.store(tenant);
+    await store.apply(
+      "setup",
+      op.putCategory({ id: "roupas", name: "Roupas", slug: "roupas" }),
+      op.upsertProduct({ id: "camiseta-basica", status: "active", title: "Camiseta básica", variants: [{ sku: "CB-M", price: brl(2990) }] }),
+      op.upsertProduct({ id: "camiseta-polo", status: "active", title: "Camiseta polo", variants: [{ sku: "CP-M", price: brl(8990) }] }),
+      op.upsertProduct({ id: "caneca", status: "active", title: "Caneca", variants: [{ sku: "CN-U", price: brl(2990) }] }),
+      op.linkCategory("camiseta-basica", "roupas"),
+      op.linkCategory("camiseta-polo", "roupas"),
+    );
+
+    // Typing narrows; the mug is never a T-shirt.
+    const typing = await store.search({ text: "camisetas pol", sort: { highestPrice: "BRL" } });
+    assert.deepEqual(typing?.products.map((p) => p.id), ["camiseta-polo"]);
+    const ids = async () =>
+      (await store.search({ text: "camiseta ", sort: { highestPrice: "BRL" } }))?.products.map((p) => p.id);
+    assert.deepEqual(await ids(), ["camiseta-polo", "camiseta-basica"]);
+
+    // A new price is in the next search through this Store.
+    await store.setPrice("CB-M", brl(9990));
+    assert.deepEqual(await ids(), ["camiseta-basica", "camiseta-polo"]);
+
+    const counts = await store.facetCounts({
+      category: "roupas",
+      facets: [{ kind: "price", currency: "BRL", boundaries: [5000] }],
+    });
+    assert.deepEqual(counts, {
+      total: 2,
+      facets: [[
+        { value: { kind: "price", max: 4999 }, products: 0 },
+        { value: { kind: "price", min: 5000 }, products: 2 },
+      ]],
+    });
+
+    await assert.rejects(store.search({ sort: "categoryRank" }), (error: unknown) => {
+      assert.ok(error instanceof CommerceDbError);
+      assert.equal(error.code, Code.InvalidArgument);
+      return true;
+    });
+  } finally {
+    conn.close();
+  }
+});

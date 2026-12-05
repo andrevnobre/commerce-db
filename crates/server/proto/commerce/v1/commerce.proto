@@ -26,6 +26,14 @@ service Storefront {
   rpc ListCategoryPage(ListCategoryPageRequest) returns (ListCategoryPageResponse);
   // The first products of a product's related block.
   rpc RelatedBlock(RelatedBlockRequest) returns (RelatedBlockResponse);
+  // How many products of a category and its subcategories carry each
+  // value of each facet asked for, under the filters given. Computed on
+  // every read from the index, never kept.
+  rpc FacetCounts(FacetCountsRequest) returns (FacetCountsResponse);
+  // Products whose text has every word typed, narrowed by filters, in an
+  // order, a page at a time, with facet counts over the result. Computed
+  // on every read from the index, never kept.
+  rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse);
 }
 
 message GetProductRequest {
@@ -75,6 +83,185 @@ message RelatedBlockResponse {
 message RelatedProducts {
   repeated ProductCard products = 1;
 }
+
+message FacetCountsRequest {
+  string tenant = 1;
+  // The category, with its subcategories.
+  string category = 2;
+  // A variant must pass every filter. At most one per attribute, and one
+  // for price.
+  repeated Filter filters = 3;
+  // What to count, at most 32, none twice. Each is counted against every
+  // filter but its own.
+  repeated Facet facets = 4;
+  // Count only variants that can be bought.
+  bool only_purchasable = 5;
+  bytes at_least = 6;
+}
+
+message FacetCountsResponse {
+  // Absent when the category does not exist.
+  optional FacetCountsResult result = 1;
+  bytes version = 2;
+}
+
+message FacetCountsResult {
+  // How many products pass every filter.
+  uint64 total = 1;
+  // The counts of each facet, in the request's order.
+  repeated FacetResult facets = 2;
+}
+
+message SearchProductsRequest {
+  string tenant = 1;
+  // What the shopper typed. Every word must match; a last word not
+  // followed by a space is a prefix. Empty searches everything in scope.
+  string text = 2;
+  // A category to search in, with its subcategories; absent for the whole
+  // catalog.
+  optional string category = 3;
+  repeated Filter filters = 4;
+  // Counted over the result, the text always applied.
+  repeated Facet facets = 5;
+  bool only_purchasable = 6;
+  // Absent is relevance.
+  Sort sort = 7;
+  // From 0.
+  uint32 page = 8;
+  // 1 to 100.
+  uint32 size = 9;
+  bytes at_least = 10;
+}
+
+message SearchProductsResponse {
+  // Absent when the category named does not exist.
+  optional SearchPage page = 1;
+  bytes version = 2;
+}
+
+message SearchPage {
+  // How many products matched.
+  uint64 total = 1;
+  // The page, in order.
+  repeated ProductCard products = 2;
+  // The facet counts over the result, in the request's order.
+  repeated FacetResult facets = 3;
+  // The word being typed starts more terms than search expands it into.
+  bool truncated = 4;
+}
+
+// One filter: some values of an attribute, or a range. Bounds are
+// inclusive, in the unit values are written in (minor units, the scaled
+// integer); an absent bound is open.
+message Filter {
+  oneof filter {
+    ValuesFilter values = 1;
+    IntegerRange integer = 2;
+    PriceRange price = 3;
+  }
+}
+
+// Any of `values` of an enum, enum set or bool attribute ("true",
+// "false" for a bool).
+message ValuesFilter {
+  string attribute = 1;
+  repeated string values = 2;
+}
+
+message IntegerRange {
+  string attribute = 1;
+  optional sint64 min = 2;
+  optional sint64 max = 3;
+}
+
+message PriceRange {
+  string currency = 1;
+  optional uint64 min = 2;
+  optional uint64 max = 3;
+}
+
+// What to count.
+message Facet {
+  oneof facet {
+    // Each value of an enum, enum set or bool attribute.
+    ValuesFacet values = 1;
+    // Bands of an integer attribute.
+    IntegerBands integer = 2;
+    // Bands of prices in one currency.
+    PriceBands price = 3;
+  }
+}
+
+message ValuesFacet {
+  string attribute = 1;
+}
+
+// Bands below the first boundary, from each to just below the next, and
+// from the last up. Boundaries strictly increasing, 1 to 32.
+message IntegerBands {
+  string attribute = 1;
+  repeated sint64 boundaries = 2;
+}
+
+message PriceBands {
+  string currency = 1;
+  repeated uint64 boundaries = 2;
+}
+
+message FacetResult {
+  // Values with products, in declared order, plus any value its own filter
+  // ticks; or every band.
+  repeated FacetCount counts = 1;
+}
+
+message FacetCount {
+  oneof value {
+    // An attribute value's name.
+    string name = 1;
+    IntegerBand integer = 2;
+    PriceBand price = 3;
+  }
+  // How many products.
+  uint64 products = 4;
+}
+
+// Both bounds inclusive; absent at an open end.
+message IntegerBand {
+  optional sint64 min = 1;
+  optional sint64 max = 2;
+}
+
+message PriceBand {
+  optional uint64 min = 1;
+  optional uint64 max = 2;
+}
+
+// The order of search results. Every order ends with the newest product
+// first, so pages are stable.
+message Sort {
+  oneof sort {
+    // By match score; without text, newest.
+    Relevance relevance = 1;
+    Newest newest = 2;
+    // By the lowest price among the variants that matched.
+    PriceLowest price_lowest = 3;
+    // By the highest price among the variants that matched.
+    PriceHighest price_highest = 4;
+    // The category's own order, then its subcategories' products. Needs a
+    // category.
+    CategoryRank category_rank = 5;
+  }
+}
+
+message Relevance {}
+message Newest {}
+message PriceLowest {
+  string currency = 1;
+}
+message PriceHighest {
+  string currency = 1;
+}
+message CategoryRank {}
 
 message ProductView {
   string id = 1;
@@ -609,6 +796,8 @@ message EngineStats {
   uint64 cleared = 11;
   // The requested tenant's share, when one was named.
   optional TenantStats tenant = 12;
+  // Reads of shapes never kept (facet counts, search): computed each time.
+  uint64 computed = 13;
 }
 
 message TenantStats {
