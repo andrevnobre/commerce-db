@@ -17,6 +17,7 @@ postings = { path = "../postings" }
 prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
 sha2 = "0.11.2"
 storage = { path = "../storage" }
+text = { path = "../text" }
 thiserror = "2.0.21"
 
 [dev-dependencies]

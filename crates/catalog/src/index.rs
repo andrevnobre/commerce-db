@@ -16,8 +16,8 @@
 //! changes, which only matter when they cross zero — writes nothing.
 //!
 //! Prices and integer attributes are indexed for range filters, as a band
-//! list and an ordered key per document (`src/ranges.rs`). Text attributes
-//! are not indexed here: terms need a structure of their own.
+//! list and an ordered key per document (`src/ranges.rs`), and a document's
+//! text as one posting list per term and field (`src/terms.rs`).
 //!
 //! The decisions are in `docs/design.md` §14, *The attribute index*.
 
@@ -30,6 +30,7 @@ use storage::{Bytes, Snapshot};
 use crate::catalog::{Tx, View};
 use crate::layout::{self, ProductKey, TenantKey};
 use crate::ranges::{self, Currency, Field};
+use crate::terms::{self, TermKey};
 use crate::{Error, Result, stored};
 
 /// How many documents one `Documents` key maps to their products: a chunk
@@ -69,10 +70,12 @@ pub(crate) enum PostingKey {
 }
 
 /// One thing the index holds for a document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Entry {
     /// The document is in a posting list.
     List(PostingKey),
+    /// The document has a term in one of its text fields.
+    Term(TermKey),
     /// The document has `value` in a range field: an ordered key.
     Value(Field, i128),
 }
@@ -84,21 +87,26 @@ pub(crate) type Entries = BTreeMap<u64, BTreeSet<Entry>>;
 /// write, after its operations and before its batch is built.
 pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
     let tenant = tx.view.tenant();
-    let mut products = BTreeSet::new();
+    // Each touched product, and whether the write touched its text: its
+    // header or a variant. Only then can its terms change, so a price or
+    // stock change, the most common write, analyzes no text.
+    let mut products: BTreeMap<u64, bool> = BTreeMap::new();
     for (key, _) in tx.view.pending() {
-        if let TenantKey::Product(product, _) = TenantKey::decode(tenant, key)? {
-            products.insert(product);
+        if let TenantKey::Product(product, part) = TenantKey::decode(tenant, key)? {
+            let text = matches!(part, ProductKey::Header | ProductKey::Variant(_));
+            *products.entry(product).or_default() |= text;
         }
     }
 
     // What changes, grouped by the key it is stored under.
-    let mut lists: BTreeMap<(PostingKey, u64), Vec<(u16, bool)>> = BTreeMap::new();
+    // Edits to posting blocks, by the block's key.
+    let mut lists: BTreeMap<Vec<u8>, Vec<(u16, bool)>> = BTreeMap::new();
     let mut values: Vec<(Vec<u8>, bool)> = Vec::new();
     let mut owners: BTreeMap<u64, Vec<(u32, Option<u64>)>> = BTreeMap::new();
-    for product in products {
+    for (product, text) in products {
         let range = layout::product_family(tenant, product);
-        let before = entries(tenant, product, &tx.view.scan_before(&range)?)?;
-        let after = entries(tenant, product, &tx.view.scan(&range)?)?;
+        let before = entries(tenant, product, &tx.view.scan_before(&range)?, text)?;
+        let after = entries(tenant, product, &tx.view.scan(&range)?, text)?;
         let empty = BTreeSet::new();
         let documents: BTreeSet<u64> = before.keys().chain(after.keys()).copied().collect();
         for document in documents {
@@ -112,13 +120,19 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
                 .map(|entry| (entry, true))
                 .chain(old.difference(new).map(|entry| (entry, false)));
             for (entry, present) in changes {
-                match *entry {
-                    Entry::List(list) => {
-                        lists.entry((list, block)).or_default().push((low, present))
-                    }
-                    Entry::Value(field, value) => {
-                        values.push((layout::range_value(tenant, field, value, document), present))
-                    }
+                match entry {
+                    Entry::List(list) => lists
+                        .entry(layout::posting(tenant, list, block))
+                        .or_default()
+                        .push((low, present)),
+                    Entry::Term(term) => lists
+                        .entry(layout::term_posting(tenant, term, block))
+                        .or_default()
+                        .push((low, present)),
+                    Entry::Value(field, value) => values.push((
+                        layout::range_value(tenant, *field, *value, document),
+                        present,
+                    )),
                 }
             }
             let (chunk, offset) = chunk_of(document);
@@ -136,8 +150,7 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
         }
     }
 
-    for ((list, block), edits) in lists {
-        let key = layout::posting(tenant, &list, block);
+    for (key, edits) in lists {
         let mut container = match tx.view.raw(&key)? {
             Some(bytes) => decode_container(&bytes, &key)?,
             None => Container::new(),
@@ -177,15 +190,18 @@ pub(crate) fn update<Sn: Snapshot>(tx: &mut Tx<'_, Sn>) -> Result<()> {
             tx.put(key, &map)?;
         }
     }
-    Ok(())
+    terms::update_value_terms(tx)
 }
 
 /// The documents of one product and the lists each is in, from the keys of
-/// its family; empty for a product that does not exist.
+/// its family; empty for a product that does not exist. Without `text`,
+/// the term entries are left out: callers that compare two states whose
+/// text is the same can skip analyzing it.
 pub(crate) fn entries(
     tenant: TenantId,
     product: u64,
     family: &[(Bytes, Bytes)],
+    text: bool,
 ) -> Result<Entries> {
     let mut header = None;
     let mut variants: BTreeMap<u64, stored::Variant> = BTreeMap::new();
@@ -220,6 +236,12 @@ pub(crate) fn entries(
         return Ok(Entries::new());
     };
     let active = header.status() == stored::Status::Active;
+    // The product's own text, analyzed once for all its variants.
+    let product_terms = if text {
+        terms::product_terms(&header)
+    } else {
+        BTreeSet::new()
+    };
     let mut entries = Entries::new();
     for (v, variant) in variants {
         if variant.document == 0 {
@@ -244,7 +266,13 @@ pub(crate) fn entries(
             );
         }
         let mut attributes = header.attributes.clone();
-        attributes.extend(variant.attributes);
+        attributes.extend(variant.attributes.clone());
+        if text {
+            let terms = terms::variant_terms(&variant, &attributes);
+            for term in product_terms.iter().cloned().chain(terms) {
+                lists.insert(Entry::Term(term));
+            }
+        }
         for (attribute, value) in attributes {
             match value.value {
                 Some(stored::Value::Enum(value)) => {

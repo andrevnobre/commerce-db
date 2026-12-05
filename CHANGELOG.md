@@ -24,6 +24,10 @@ SDKs without notice: nothing here is for production yet.
   and query text into the same terms — accent folding, plural stemming,
   stopwords dropped from queries, the word being typed kept as a prefix
   (#50).
+- A term index: the terms of each variant's title, description, text
+  attributes and SKU, by field, kept in the write path, with prefix lookup
+  over the sorted keys and enum value names searchable through a
+  dictionary that a rename rewrites without touching products (#51).
 
 ### Changed
 - Every variant now has a document number in the attribute index. Data

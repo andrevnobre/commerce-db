@@ -21,7 +21,8 @@ use crate::index::{DOCUMENTS_PER_CHUNK, PostingKey};
 use crate::layout::{self, ProductKey};
 use crate::model::{MAX_CATEGORY_DEPTH, MAX_RELATED};
 use crate::ranges::{Currency, Field};
-use crate::record::{Part, RecordType};
+use crate::record::{Part, RecordType, TextField};
+use crate::terms::TermKey;
 use crate::{Catalog, stored};
 
 pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
@@ -179,6 +180,11 @@ pub(crate) fn check<S: Storage>(catalog: &Catalog<S>, t: TenantId) {
                         layout::attribute_value_by_name(t, a, &name.name),
                         stored::IdRef { id: v }.encode_to_vec(),
                     );
+                    // The dictionary of value names: each distinct term once.
+                    let terms: BTreeSet<String> = text::analyze(&name.name).into_iter().collect();
+                    for term in terms {
+                        derive(layout::value_term(t, &term, a, v), Vec::new());
+                    }
                 }
             }
             RecordType::Idempotency => {
@@ -281,6 +287,7 @@ fn derive_index(
     }
 
     let mut lists: BTreeMap<PostingKey, postings::Postings> = BTreeMap::new();
+    let mut term_lists: BTreeMap<(String, TextField), postings::Postings> = BTreeMap::new();
     let mut ranged: Vec<(Field, i128, u64)> = Vec::new();
     let mut owners: BTreeMap<u64, stored::DocumentChunk> = BTreeMap::new();
     let mut documents = BTreeSet::new();
@@ -310,6 +317,32 @@ fn derive_index(
             for &category in &family.categories {
                 add(PostingKey::Category { category });
             }
+            // Text: the product's title and description, the variant's
+            // external id, and every text attribute, the variant's winning.
+            let mut texts = vec![
+                (TextField::Title, header.title.clone()),
+                (TextField::Description, header.description.clone()),
+                (TextField::Sku, variant.external_id.clone()),
+            ];
+            for (a, value) in &header.attributes {
+                let value = variant.attributes.get(a).unwrap_or(value);
+                if let Some(stored::Value::Text(text)) = &value.value {
+                    texts.push((TextField::Text, text.clone()));
+                }
+            }
+            for (a, value) in &variant.attributes {
+                if let (false, Some(stored::Value::Text(text))) =
+                    (header.attributes.contains_key(a), &value.value)
+                {
+                    texts.push((TextField::Text, text.clone()));
+                }
+            }
+            for (field, text) in texts {
+                for term in text::analyze(&text) {
+                    term_lists.entry((term, field)).or_default().insert(d);
+                }
+            }
+
             // The numbers range filters read: its price and integers.
             let mut numbers: Vec<(Field, i128)> = Vec::new();
             if let Some(price) = family.price.get(&v) {
@@ -357,6 +390,12 @@ fn derive_index(
     for (list, documents) in lists {
         for (block, container) in documents.blocks() {
             derived.push((layout::posting(t, &list, block), container.encode()));
+        }
+    }
+    for ((term, field), documents) in term_lists {
+        let key = TermKey { field, term };
+        for (block, container) in documents.blocks() {
+            derived.push((layout::term_posting(t, &key, block), container.encode()));
         }
     }
     for (chunk, owners) in owners {

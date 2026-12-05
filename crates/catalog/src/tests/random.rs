@@ -22,6 +22,14 @@ use super::*;
 const PRODUCTS: [&str; 4] = ["p0", "p1", "p2", "p3"];
 const CATEGORIES: [&str; 4] = ["c0", "c1", "c2", "c3"];
 const SIZES: [&str; 3] = ["P", "M", "G"];
+/// Descriptions and care texts: shared words, plurals and accents, so that
+/// rewriting a product moves some terms and keeps others.
+const TEXTS: [&str; 4] = [
+    "",
+    "Camisetas de algodão",
+    "Camiseta básica, algodão orgânico",
+    "Lavar à mão",
+];
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -37,6 +45,8 @@ enum Op {
         polyester: bool,
         /// The product's weight, if any; its last variant overrides it.
         weight: Option<i64>,
+        /// Which of a few texts its description and care attribute hold.
+        text: usize,
     },
     SetPrice {
         product: usize,
@@ -116,14 +126,16 @@ fn op() -> impl Strategy<Value = Op> {
             prop::bool::weighted(0.8),
             any::<bool>(),
             proptest::option::of(prop::sample::select(vec![-200i64, -1, 0, 1, 150, 199, 200])),
+            0..TEXTS.len(),
         )
-            .prop_map(|(product, sizes, active, priced, polyester, weight)| Op::PutProduct {
+            .prop_map(|(product, sizes, active, priced, polyester, weight, text)| Op::PutProduct {
                 product,
                 sizes,
                 active,
                 priced,
                 polyester,
                 weight,
+                text,
             }),
         2 => (
             product.clone(),
@@ -173,6 +185,7 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
             priced,
             polyester,
             weight,
+            text,
         } => {
             let chosen: Vec<&str> = chosen.iter().map(|&s| sizes[s].as_str()).collect();
             let mut input = tshirt(PRODUCTS[*product], &chosen);
@@ -189,6 +202,12 @@ fn write_op(op: &Op, sizes: &[String; 3]) -> (WriteOp, Option<(usize, String)>) 
                     "material".into(),
                     AttributeValue::EnumSet(BTreeSet::from(["polyester".into()])),
                 );
+            }
+            input.description = TEXTS[*text].into();
+            if let (1, Some(first)) = (*text % 2, input.variants.first_mut()) {
+                first
+                    .attributes
+                    .insert("care".into(), AttributeValue::Text(TEXTS[*text].into()));
             }
             if let Some(weight) = weight {
                 input
