@@ -7,6 +7,7 @@ use storage::{LogStorage, LsmStorage, MemoryStorage, Storage};
 use super::*;
 use crate::layout;
 use crate::stored;
+use crate::{Tenant, TenantSettings, TenantStatus};
 
 fn ids(categories: &[Category]) -> Vec<&str> {
     categories.iter().map(|c| c.external_id.as_str()).collect()
@@ -50,6 +51,126 @@ fn tenants_are_named_and_isolated() {
 }
 
 // ---- Attributes -------------------------------------------------------------
+
+#[test]
+fn tenant_settings_change_and_take_config_versions() {
+    let catalog = Catalog::new(MemoryStorage::new());
+    assert_eq!(catalog.config_version().unwrap(), 0);
+    let acme = catalog.create_tenant("acme").unwrap();
+    catalog.create_tenant("globex").unwrap();
+    assert_eq!(catalog.config_version().unwrap(), 2);
+
+    let created = catalog.tenant_record("acme").unwrap().unwrap();
+    assert_eq!(
+        created,
+        Tenant {
+            id: acme,
+            name: "acme".into(),
+            status: TenantStatus::Active,
+            settings: TenantSettings::default(),
+            changed_at: 1,
+        }
+    );
+    assert_eq!(catalog.tenant_record("initech").unwrap(), None);
+
+    let set = TenantSettings {
+        max_answers: Some(50),
+    };
+    let changed = catalog.set_tenant_settings("acme", set).unwrap();
+    assert_eq!((changed.settings, changed.changed_at), (set, 3));
+    // The same settings again change nothing, and take no version.
+    let again = catalog.set_tenant_settings("acme", set).unwrap();
+    assert_eq!(again, changed);
+    assert_eq!(catalog.config_version().unwrap(), 3);
+
+    let suspended = catalog
+        .set_tenant_status("acme", TenantStatus::Suspended)
+        .unwrap();
+    assert_eq!(
+        (suspended.status, suspended.settings, suspended.changed_at),
+        (TenantStatus::Suspended, set, 4)
+    );
+    // Replacing the settings keeps the status: unset goes to the default.
+    let reset = catalog
+        .set_tenant_settings("acme", TenantSettings::default())
+        .unwrap();
+    assert_eq!(
+        (reset.status, reset.settings, reset.changed_at),
+        (TenantStatus::Suspended, TenantSettings::default(), 5)
+    );
+    assert_eq!(catalog.tenant_record("acme").unwrap().unwrap(), reset);
+    // The other tenant is untouched.
+    assert_eq!(
+        catalog.tenant_record("globex").unwrap().unwrap().changed_at,
+        2
+    );
+
+    assert!(matches!(
+        catalog.set_tenant_settings("initech", set),
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        catalog.set_tenant_status("initech", TenantStatus::Active),
+        Err(Error::NotFound(_))
+    ));
+    let too_many = TenantSettings {
+        max_answers: Some(crate::MAX_ANSWERS_SETTING + 1),
+    };
+    assert!(matches!(
+        catalog.set_tenant_settings("acme", too_many),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(catalog.config_version().unwrap(), 5);
+}
+
+#[test]
+fn a_tenant_record_from_before_settings_reads_as_active() {
+    let catalog = Catalog::new(MemoryStorage::new());
+    let acme = catalog.create_tenant("acme").unwrap();
+    // The value as every version before #82 wrote it: a name alone.
+    let mut batch = storage::WriteBatch::new();
+    batch
+        .put(
+            layout::tenant(acme),
+            prost::Message::encode_to_vec(&stored::Name {
+                name: "acme".into(),
+            }),
+        )
+        .unwrap();
+    catalog.storage().write(batch).unwrap();
+
+    let record = catalog.tenant_record("acme").unwrap().unwrap();
+    assert_eq!(
+        (record.status, record.settings, record.changed_at),
+        (TenantStatus::Active, TenantSettings::default(), 0)
+    );
+    let changed = catalog
+        .set_tenant_status("acme", TenantStatus::Suspended)
+        .unwrap();
+    assert_eq!((changed.name.as_str(), changed.changed_at), ("acme", 2));
+}
+
+#[test]
+fn tenant_settings_survive_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = TenantSettings {
+        max_answers: Some(7),
+    };
+    let before = {
+        let catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());
+        catalog.create_tenant("acme").unwrap();
+        catalog.set_tenant_settings("acme", set).unwrap();
+        catalog
+            .set_tenant_status("acme", TenantStatus::Suspended)
+            .unwrap()
+    };
+    let catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());
+    assert_eq!(catalog.tenant_record("acme").unwrap().unwrap(), before);
+    assert_eq!(catalog.config_version().unwrap(), 3);
+    // The counter goes on from where it was.
+    catalog.create_tenant("globex").unwrap();
+    assert_eq!(catalog.config_version().unwrap(), 4);
+}
 
 #[test]
 fn attribute_schemas_only_grow() {

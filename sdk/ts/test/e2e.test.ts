@@ -99,6 +99,25 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     const stats = await inspector.stats(tenant);
     assert.ok(stats.closures > 0 && stats.tenant !== undefined);
 
+    // Settings apply at once; a suspended store is refused, then served.
+    const set = await conn.setTenantSettings(tenant, { maxAnswers: 1 });
+    assert.deepEqual([set.settings, set.inEffect], [{ maxAnswers: 1 }, { maxAnswers: 1 }]);
+    assert.ok(set.configVersion >= set.changedAt);
+    assert.equal((await inspector.stats(tenant)).tenant?.budget, 1);
+    assert.equal((await conn.suspendTenant(tenant)).suspended, true);
+    await assert.rejects(store.getProduct("camiseta-basica"), (error) => {
+      assert.ok(error instanceof CommerceDbError);
+      assert.equal(error.code, Code.FailedPrecondition);
+      assert.equal(error.tenantSuspended, true);
+      return true;
+    });
+    assert.equal((await conn.resumeTenant(tenant)).suspended, false);
+    await store.getProduct("camiseta-basica");
+    const reset = await conn.setTenantSettings(tenant, {});
+    assert.deepEqual(reset.settings, {});
+    assert.equal(reset.inEffect.maxAnswers, 10_000);
+    assert.equal((await conn.getTenant(tenant)).changedAt, reset.changedAt);
+
     // A store that does not exist.
     await assert.rejects(conn.store("no-such-store").getProduct("x"), (error) => {
       assert.ok(error instanceof CommerceDbError);

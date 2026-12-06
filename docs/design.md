@@ -2278,7 +2278,8 @@ decisions:
    they will need a generic call beside these, decided with the DSL.
 2. **Services follow the callers of [§7](#how-applications-connect).**
    `Storefront` reads, `Writes` applies requests, `Invalidations` streams
-   changes, `Admin` creates tenants. When credentials arrive, a role maps
+   changes, `Admin` creates tenants and sets their settings ([Tenant
+   settings](#tenant-settings)). When credentials arrive, a role maps
    to services: a storefront backend gets `Storefront` and nothing else.
 3. **Every request names its tenant, by name, in a field.** A field is in
    the contract and in the generated code; a header is easy to forget and
@@ -2851,6 +2852,70 @@ without the index. Of ten planted bugs, nine were caught at first; the
 tenth — scoring a product by its best word instead of the sum — by a case
 added for it, after which the generator leans towards relevance.
 
+### Tenant settings
+
+Every per-tenant limit M4 adds needs a home that obeys
+[§12](#static-stability-is-the-binding-constraint): the node holds it and
+never asks anyone for it on the request path. #82 gives tenants that
+home, with the two settings that act today — the answer budget and the
+status. Five decisions:
+
+1. **One record per tenant: the one it already had.** `(system, Tenant,
+   id)` held the tenant's name since M0; its value grows to the name, the
+   status, the settings and `changed_at`. The old value was a message
+   with the name as field 1, which the new one keeps, so a directory
+   written before #82 reads as active tenants with every setting unset —
+   no migration, no format version. One key per kind of setting was the
+   alternative: several reads per tenant for a separation nothing needs
+   yet. A setting enters the record when something applies it: write
+   rate and stored bytes come with the quotas (#86), a budget in bytes
+   with #87.
+2. **Unset means the node's default, and defaults live in code.** A
+   tenant given nothing keeps 10,000 answers, the engine's existing
+   default; raising the default raises it for every tenant that did not
+   choose its own. Writing the default into each record would make a new
+   default a rewrite of every record and lose the difference between
+   "chose 10,000" and "never chose". `max_answers` above 1,000,000 is
+   refused as a typo.
+3. **Kept in memory, write-through, from local storage only.** The
+   server's map from tenant name to id now holds the status, the budget
+   and `changed_at`. The first call for a tenant reads its record from
+   the node's storage; an Admin change writes the record, then updates
+   the map and applies the budget before it answers. Nothing else
+   changes a record, so the map never expires. A call that read a record
+   just before an Admin change could put the old one back: the map takes
+   a record only if its `changed_at` is later than the one it holds. A
+   new budget applies at once — the tenant's least recently read answers
+   are pushed out until it fits.
+4. **Admin replaces, and status is separate.** `GetTenant`;
+   `SetTenantSettings` replaces every setting, an unset one going back to
+   the default; `SetTenantStatus` sets active or suspended. Replacing is
+   what a control plane reconciling desired state sends, and repeating it
+   is harmless: settings equal to the current ones write nothing and
+   take no version, so the SDKs retry these calls like reads. Status has
+   its own call because suspending is an action, not a limit: a settings
+   update that does not mention the status must not wake a suspended
+   tenant.
+5. **Suspension refuses Storefront and Writes, keeps everything else.**
+   Calls fail with `FAILED_PRECONDITION` and a `TenantSuspended` detail:
+   not `UNAVAILABLE`, which clients retry, nor `PERMISSION_DENIED`, which
+   credentials will mean (#83). An import is checked chunk by chunk, so
+   one running when its tenant is suspended stops at the next chunk.
+   Inspection and Admin still work — an operator must be able to look at
+   a suspended tenant, and to resume it. Its kept answers are dropped,
+   handing their memory back. Its data stays.
+
+**The config version** ([§12](#configuration-propagation-must-be-versioned))
+is a counter in the system space, `(system, IdCounter, ConfigVersion)`,
+taken by every change to a tenant record — creating it, changing its
+settings or its status — in the same batch as the change, so the two
+never disagree after a crash. The record keeps the version of its last
+change. Every Admin answer and `GetStats` report the node's version.
+With one node it only counts; with several, it is how a rollout is seen.
+
+Deleting a tenant stays out of M4: it needs a range delete the LSM does
+not have (see the open questions).
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3263,6 +3328,10 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How the invalidation stream resumes after a version: how many recent
   closures are kept, and when a subscriber gets a reset instead
   ([§14](#the-wire-protocol))
+- How a tenant is deleted: every key in its space, possibly millions,
+  needs a range delete the LSM does not have, and the name and id must
+  never come back with old data under them
+  ([§14](#tenant-settings))
 - Whether calls honour deadlines, which needs the engine's work to be
   cancellable or bounded ([§14](#the-wire-protocol))
 - Whether versions should be comparable in the contract, so that clients

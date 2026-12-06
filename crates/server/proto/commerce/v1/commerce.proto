@@ -603,7 +603,14 @@ message ErrorDetail {
   optional uint32 op_index = 1;
   oneof reason {
     InsufficientStock insufficient_stock = 2;
+    TenantSuspended tenant_suspended = 3;
   }
+}
+
+// The tenant is suspended: its Storefront and Writes calls fail with
+// FAILED_PRECONDITION until it is active again. Its data is kept.
+message TenantSuspended {
+  string tenant = 1;
 }
 
 message InsufficientStock {
@@ -867,6 +874,8 @@ message EngineStats {
   optional TenantStats tenant = 12;
   // Reads of shapes never kept (facet counts, search): computed each time.
   uint64 computed = 13;
+  // The node's config version: how many changes to tenants it has made.
+  uint64 config_version = 14;
 }
 
 message TenantStats {
@@ -880,15 +889,72 @@ message TenantStats {
 
 // ---- Administration ---------------------------------------------------------
 
-// Until the control plane exists (docs/design.md §12), tenants are
-// created here. Unauthenticated, like everything in this version.
+// Tenants and their settings, until the control plane exists
+// (docs/design.md §12) and then for it. Settings live in the node's own
+// storage, so the node serves on with them while the control plane is
+// down. Every change takes the node's next config version, which every
+// answer here reports. Unauthenticated, like everything in this version.
 service Admin {
   // ALREADY_EXISTS if the name is taken.
   rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
+  // NOT_FOUND if there is no such tenant.
+  rpc GetTenant(GetTenantRequest) returns (TenantInfo);
+  // Replaces every setting: one not set goes back to the node's default.
+  // Applies at once. The settings it already has change nothing and take
+  // no config version, so sending the same settings again is safe.
+  rpc SetTenantSettings(SetTenantSettingsRequest) returns (TenantInfo);
+  // Suspends a tenant or makes it active again. A suspended tenant's
+  // Storefront and Writes calls fail with FAILED_PRECONDITION and a
+  // TenantSuspended detail; Inspection and Admin still work, and its data
+  // is kept. Its kept answers are dropped.
+  rpc SetTenantStatus(SetTenantStatusRequest) returns (TenantInfo);
 }
 
 message CreateTenantRequest {
   string name = 1;
 }
 
-message CreateTenantResponse {}
+message CreateTenantResponse {
+  // The node's config version after the tenant was created.
+  uint64 config_version = 1;
+}
+
+message GetTenantRequest {
+  string name = 1;
+}
+
+message SetTenantSettingsRequest {
+  string name = 1;
+  TenantSettings settings = 2;
+}
+
+message SetTenantStatusRequest {
+  string name = 1;
+  TenantStatus status = 2;
+}
+
+enum TenantStatus {
+  TENANT_STATUS_UNSPECIFIED = 0;
+  TENANT_STATUS_ACTIVE = 1;
+  TENANT_STATUS_SUSPENDED = 2;
+}
+
+message TenantSettings {
+  // Most answers it may keep, up to 1,000,000; the node's default (10,000)
+  // when not set.
+  optional uint64 max_answers = 1;
+}
+
+message TenantInfo {
+  string name = 1;
+  TenantStatus status = 2;
+  // As given: a setting not set takes the node's default.
+  TenantSettings settings = 3;
+  // What applies: the settings with the defaults filled in.
+  TenantSettings in_effect = 4;
+  // The config version of its last change; 0 if it has not changed since
+  // before config versions existed.
+  uint64 changed_at = 5;
+  // The node's config version when it answered.
+  uint64 config_version = 6;
+}

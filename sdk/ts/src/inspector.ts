@@ -120,6 +120,8 @@ export interface EngineStats {
   cleared: number;
   /** Reads of shapes never kept (facet counts, search): computed each time. */
   computed: number;
+  /** The server's config version: how many changes to tenants it has made. */
+  configVersion: number;
   tenant?: { kept: number; budget: number; remembered: number };
 }
 
@@ -307,6 +309,7 @@ export class Inspector {
       closureMs: ms(s.closureNs),
       cleared: toNumber(s.cleared),
       computed: toNumber(s.computed),
+      configVersion: toNumber(s.configVersion),
       ...(s.tenant && {
         tenant: {
           kept: toNumber(s.tenant.kept),

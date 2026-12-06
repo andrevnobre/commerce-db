@@ -23,13 +23,22 @@ export class CommerceDbError extends Error {
   readonly opIndex: number | undefined;
   /** Set when a stock decrease would have gone below zero. */
   readonly insufficientStock: InsufficientStock | undefined;
+  /** Whether the call's tenant is suspended. */
+  readonly tenantSuspended: boolean;
 
-  constructor(code: Code, message: string, opIndex?: number, insufficientStock?: InsufficientStock) {
+  constructor(
+    code: Code,
+    message: string,
+    opIndex?: number,
+    insufficientStock?: InsufficientStock,
+    tenantSuspended = false,
+  ) {
     super(`commerce-db: ${Code[code]}: ${message}`);
     this.name = "CommerceDbError";
     this.code = code;
     this.opIndex = opIndex;
     this.insufficientStock = insufficientStock;
+    this.tenantSuspended = tenantSuspended;
   }
 
   /** Whether the same call may succeed later. */
@@ -48,5 +57,6 @@ export function convert(error: unknown): unknown {
     error.rawMessage,
     detail?.opIndex,
     stock && { sku: stock.sku, stock: toNumber(stock.stock) },
+    detail?.reason.case === "tenantSuspended",
   );
 }

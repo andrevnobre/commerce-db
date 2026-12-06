@@ -15,9 +15,14 @@
 //! - **Inspection**: read-only answers for operators — tenants, records,
 //!   a record's stored keys, what an answer is made from, recent closures,
 //!   engine statistics. Every call is logged to standard error.
-//! - **Admin**: tenant creation, until the control plane exists.
+//! - **Admin**: tenants and their settings — create, read, change,
+//!   suspend — until the control plane exists, and then for it.
 //!
-//! Every request names its tenant. The engine is synchronous — a write
+//! Every request names its tenant. The tenant's id, status and settings
+//! are kept in memory once looked up, and every Admin change updates them
+//! as it writes them, so no call waits on anything but the node's own
+//! storage (`docs/design.md` §12, *Static stability*). A suspended
+//! tenant's Storefront and Writes calls are refused. The engine is synchronous — a write
 //! waits for its sync — so each call runs on tokio's blocking pool and
 //! never stalls the threads that move bytes. The decisions behind this are
 //! in `docs/design.md` §14, *The wire protocol*.
@@ -33,7 +38,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use catalog::{Catalog, ImportMode, Request, TenantId};
+use catalog::{Catalog, ImportMode, Request, TenantId, TenantSettings, TenantStatus};
 use catalog::{FacetQuery, SearchQuery};
 use shapes::{
     Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
@@ -70,9 +75,20 @@ impl<S> Clone for Service<S> {
 /// The engine, and the tenants looked up so far.
 struct Inner<S> {
     engine: Engine<S>,
-    /// Tenant ids by name. Tenants are never renamed or deleted, so an
-    /// entry never goes stale.
-    tenants: Mutex<HashMap<String, TenantId>>,
+    /// Tenants by name, as last read or written. Tenants are never renamed
+    /// or deleted, and every change to one goes through this node's Admin
+    /// service, which updates its entry: an entry never goes stale.
+    tenants: Mutex<HashMap<String, Known>>,
+}
+
+/// What a call needs to know of its tenant.
+#[derive(Debug, Clone, Copy)]
+struct Known {
+    id: TenantId,
+    suspended: bool,
+    /// The config version of the tenant's last change: of two records of
+    /// it, the later one wins.
+    changed_at: u64,
 }
 
 impl<S: Storage + 'static> Service<S> {
@@ -119,28 +135,97 @@ impl<S: Storage + 'static> Service<S> {
 }
 
 impl<S: Storage> Inner<S> {
-    /// The id of the tenant named `name`.
+    /// The id of the tenant named `name`, for a Storefront or Writes call:
+    /// refused if the tenant is suspended.
     fn tenant(&self, name: &str) -> Result<TenantId, Status> {
-        if let Some(&id) = self
-            .tenants
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-        {
-            return Ok(id);
+        let known = self.known(name)?;
+        if known.suspended {
+            return Err(failure::suspended(name));
         }
-        let id = self
+        Ok(known.id)
+    }
+
+    /// The id of the tenant named `name`, whatever its status: for
+    /// Inspection, which must be able to look at a suspended tenant.
+    fn any_tenant(&self, name: &str) -> Result<TenantId, Status> {
+        Ok(self.known(name)?.id)
+    }
+
+    /// What is known of the tenant named `name`: from memory, or on the
+    /// first call from the node's storage.
+    fn known(&self, name: &str) -> Result<Known, Status> {
+        if let Some(&known) = lock(&self.tenants).get(name) {
+            return Ok(known);
+        }
+        let record = self
             .engine
             .catalog()
-            .tenant(name)
+            .tenant_record(name)
             .map_err(failure::from_catalog)?
             .ok_or_else(|| Status::not_found(format!("tenant {name:?}")))?;
-        self.tenants
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_owned(), id);
-        Ok(id)
+        Ok(self.learn(&record))
     }
+
+    /// Takes `record` as the tenant's current state, unless a later one is
+    /// already known — a call that read the record before an Admin change
+    /// must not put the old one back — and applies its answer budget.
+    fn learn(&self, record: &catalog::Tenant) -> Known {
+        let mut tenants = lock(&self.tenants);
+        if let Some(&known) = tenants.get(&record.name)
+            && known.changed_at >= record.changed_at
+        {
+            return known;
+        }
+        let known = Known {
+            id: record.id,
+            suspended: record.status == TenantStatus::Suspended,
+            changed_at: record.changed_at,
+        };
+        // Under the lock, so budgets apply in the order records are taken.
+        let answers = match record.settings.max_answers {
+            _ if known.suspended => 0,
+            Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
+            None => self.engine.budget().answers_per_tenant,
+        };
+        self.engine.set_answer_budget(record.id, answers);
+        tenants.insert(record.name.clone(), known);
+        known
+    }
+
+    /// `settings` with the node's defaults filled in.
+    fn in_effect(&self, settings: TenantSettings) -> TenantSettings {
+        TenantSettings {
+            max_answers: Some(
+                settings
+                    .max_answers
+                    .unwrap_or(self.engine.budget().answers_per_tenant as u64),
+            ),
+        }
+    }
+
+    /// `record` as Admin answers it, at the node's current config version.
+    fn info(&self, record: &catalog::Tenant) -> Result<proto::TenantInfo, Status> {
+        Ok(proto::TenantInfo {
+            name: record.name.clone(),
+            status: convert::tenant_status(record.status) as i32,
+            settings: Some(convert::tenant_settings(record.settings)),
+            in_effect: Some(convert::tenant_settings(self.in_effect(record.settings))),
+            changed_at: record.changed_at,
+            config_version: self.config_version()?,
+        })
+    }
+
+    fn config_version(&self) -> Result<u64, Status> {
+        self.engine
+            .catalog()
+            .config_version()
+            .map_err(failure::from_catalog)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // The map is only ever inserted into whole entries.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Binds `addr` for [`Service::serve`]; also returns the address bound,
@@ -322,6 +407,7 @@ impl<S: Storage + 'static> Service<S> {
             Ok(proto::ImportMode::Replace) => ImportMode::Replace,
             Err(_) => return Err(Status::invalid_argument("unknown import mode")),
         };
+        let name = start.tenant.clone();
         let mut import = self
             .blocking(move |service| {
                 let tenant = service.tenant(&start.tenant)?;
@@ -336,8 +422,11 @@ impl<S: Storage + 'static> Service<S> {
             let answer = match message.message {
                 Some(In::Chunk(chunk)) => {
                     let ops = convert::ops(chunk.ops)?;
+                    let name = name.clone();
                     let (back, applied) = self
                         .blocking(move |service| {
+                            // A tenant suspended halfway takes no more chunks.
+                            service.tenant(&name)?;
                             let applied = service.engine.catalog().import_chunk(&mut import, ops);
                             Ok((import, applied))
                         })
@@ -456,12 +545,67 @@ impl<S: Storage + 'static> Admin for Service<S> {
     ) -> Result<Response<proto::CreateTenantResponse>, Status> {
         let name = call.into_inner().name;
         self.blocking(move |service| {
-            service
-                .engine
-                .catalog()
+            let catalog = service.engine.catalog();
+            catalog
                 .create_tenant(&name)
                 .map_err(failure::from_catalog)?;
-            Ok(Response::new(proto::CreateTenantResponse {}))
+            Ok(Response::new(proto::CreateTenantResponse {
+                config_version: service.config_version()?,
+            }))
+        })
+        .await
+    }
+
+    async fn get_tenant(
+        &self,
+        call: Call<proto::GetTenantRequest>,
+    ) -> Result<Response<proto::TenantInfo>, Status> {
+        let name = call.into_inner().name;
+        self.blocking(move |service| {
+            let record = service
+                .engine
+                .catalog()
+                .tenant_record(&name)
+                .map_err(failure::from_catalog)?
+                .ok_or_else(|| Status::not_found(format!("tenant {name:?}")))?;
+            service.learn(&record);
+            Ok(Response::new(service.info(&record)?))
+        })
+        .await
+    }
+
+    async fn set_tenant_settings(
+        &self,
+        call: Call<proto::SetTenantSettingsRequest>,
+    ) -> Result<Response<proto::TenantInfo>, Status> {
+        let request = call.into_inner();
+        let settings = convert::from_tenant_settings(request.settings);
+        self.blocking(move |service| {
+            let record = service
+                .engine
+                .catalog()
+                .set_tenant_settings(&request.name, settings)
+                .map_err(failure::from_catalog)?;
+            service.learn(&record);
+            Ok(Response::new(service.info(&record)?))
+        })
+        .await
+    }
+
+    async fn set_tenant_status(
+        &self,
+        call: Call<proto::SetTenantStatusRequest>,
+    ) -> Result<Response<proto::TenantInfo>, Status> {
+        let request = call.into_inner();
+        let status = convert::from_tenant_status(request.status)?;
+        self.blocking(move |service| {
+            let record = service
+                .engine
+                .catalog()
+                .set_tenant_status(&request.name, status)
+                .map_err(failure::from_catalog)?;
+            service.learn(&record);
+            Ok(Response::new(service.info(&record)?))
         })
         .await
     }
@@ -506,7 +650,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             format_args!("kind={kind:?} after={:?}", request.after),
         );
         self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+            let tenant = service.any_tenant(&request.tenant)?;
             let after = (!request.after.is_empty()).then_some(request.after.as_str());
             let records = service
                 .engine
@@ -546,7 +690,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             format_args!("kind={kind:?} id={:?}", request.id),
         );
         self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+            let tenant = service.any_tenant(&request.tenant)?;
             let reader = service
                 .engine
                 .catalog()
@@ -596,7 +740,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             .ok_or_else(|| Status::invalid_argument("no shape to explain"))?;
         audit("explain_answer", &request.tenant, format_args!("{shape:?}"));
         self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+            let tenant = service.any_tenant(&request.tenant)?;
             let engine = &service.engine;
             let explanation = match shape {
                 Asked::GetProduct(r) => engine.explain::<GetProduct>(tenant, &r.product),
@@ -637,7 +781,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             format_args!("limit={}", request.limit),
         );
         self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+            let tenant = service.any_tenant(&request.tenant)?;
             let limit = match request.limit {
                 0 => shapes::RECENT_CLOSURES,
                 limit => limit as usize,
@@ -663,13 +807,38 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         self.blocking(move |service| {
             let tenant = match request.tenant.as_str() {
                 "" => None,
-                name => Some(service.engine.tenant_stats(service.tenant(name)?)),
+                name => Some(service.engine.tenant_stats(service.any_tenant(name)?)),
             };
             Ok(Response::new(convert::stats(
                 &service.engine.stats(),
                 tenant,
+                service.config_version()?,
             )))
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use storage::MemoryStorage;
+
+    #[test]
+    fn an_older_record_does_not_replace_a_newer_one() {
+        let service = Service::on(MemoryStorage::new());
+        let inner = &service.0;
+        let catalog = inner.engine.catalog();
+        catalog.create_tenant("acme").unwrap();
+        // A call reads the record, then an Admin change lands before the
+        // call takes what it read.
+        let read = catalog.tenant_record("acme").unwrap().unwrap();
+        let suspended = catalog
+            .set_tenant_status("acme", TenantStatus::Suspended)
+            .unwrap();
+        inner.learn(&suspended);
+        inner.learn(&read);
+        assert!(inner.known("acme").unwrap().suspended);
+        assert_eq!(inner.engine.tenant_stats(read.id).budget, 0);
     }
 }

@@ -13,6 +13,7 @@ import {
   resultsOut,
   searchPageOut,
   sortIn,
+  toNumber,
   viewOut,
 } from "./convert.ts";
 import { convert } from "./errors.ts";
@@ -23,6 +24,8 @@ import {
   ImportRequestSchema,
   Inspection,
   Storefront,
+  TenantStatus,
+  type TenantInfo,
   Writes,
 } from "./gen/commerce/v1/commerce_pb.js";
 import { Inspector } from "./inspector.ts";
@@ -41,6 +44,27 @@ import type {
 } from "./types.ts";
 import { op } from "./ops.ts";
 import { Version } from "./version.ts";
+
+/** A tenant's limits. One left out takes the server's default. */
+export interface TenantSettings {
+  /** Most answers the tenant may keep in memory, up to 1,000,000. */
+  maxAnswers?: number;
+}
+
+/** A tenant as the server holds it. */
+export interface Tenant {
+  name: string;
+  /** A suspended tenant's storefront and write calls fail with `FailedPrecondition`; its data is kept. */
+  suspended: boolean;
+  /** As given. */
+  settings: TenantSettings;
+  /** With the server's defaults filled in. */
+  inEffect: TenantSettings;
+  /** The config version of its last change. */
+  changedAt: number;
+  /** The server's config version when it answered. */
+  configVersion: number;
+}
 
 /** How to connect. */
 export interface ConnectOptions {
@@ -110,6 +134,51 @@ export class Conn {
     } catch (error) {
       throw convert(error);
     }
+  }
+
+  /** A tenant's status and settings. */
+  async getTenant(name: string): Promise<Tenant> {
+    return this.#tenant(() => this.#admin.getTenant({ name }));
+  }
+
+  /**
+   * Replaces every setting of a tenant: one left out goes back to the
+   * server's default. Applies at once. Sending the settings a tenant
+   * already has changes nothing, so it is retried like a read.
+   */
+  async setTenantSettings(name: string, settings: TenantSettings): Promise<Tenant> {
+    const maxAnswers = settings.maxAnswers === undefined ? undefined : BigInt(settings.maxAnswers);
+    return this.#tenant(() => this.#admin.setTenantSettings({ name, settings: { maxAnswers } }));
+  }
+
+  /** Refuses a tenant's storefront and write calls, keeping its data, until `resumeTenant`. */
+  async suspendTenant(name: string): Promise<Tenant> {
+    return this.#tenant(() => this.#admin.setTenantStatus({ name, status: TenantStatus.SUSPENDED }));
+  }
+
+  /** Serves a suspended tenant again. */
+  async resumeTenant(name: string): Promise<Tenant> {
+    return this.#tenant(() => this.#admin.setTenantStatus({ name, status: TenantStatus.ACTIVE }));
+  }
+
+  /** Runs an Admin call that answers a tenant: each is safe to repeat. */
+  async #tenant(call: () => Promise<TenantInfo>): Promise<Tenant> {
+    let info: TenantInfo;
+    try {
+      info = await this.retry(call);
+    } catch (error) {
+      throw convert(error);
+    }
+    const settings = (s: TenantInfo["settings"]): TenantSettings =>
+      s?.maxAnswers === undefined ? {} : { maxAnswers: toNumber(s.maxAnswers) };
+    return {
+      name: info.name,
+      suspended: info.status === TenantStatus.SUSPENDED,
+      settings: settings(info.settings),
+      inEffect: settings(info.inEffect),
+      changedAt: toNumber(info.changedAt),
+      configVersion: toNumber(info.configVersion),
+    };
   }
 
   /** Closes the connection, unless it came from `options.transport`. */

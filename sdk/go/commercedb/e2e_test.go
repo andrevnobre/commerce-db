@@ -145,6 +145,34 @@ func TestAgainstTheServer(t *testing.T) {
 		t.Fatalf("stats %v, %v", stats, err)
 	}
 
+	// Settings apply at once; a suspended store is refused, then served.
+	one := uint64(1)
+	set, err := conn.SetTenantSettings(ctx, tenant, commercedb.TenantSettings{MaxAnswers: &one})
+	if err != nil || set.Settings.MaxAnswers == nil || *set.InEffect.MaxAnswers != 1 || set.ConfigVersion < set.ChangedAt {
+		t.Fatalf("settings %+v, %v", set, err)
+	}
+	if stats, err := inspector.Stats(ctx, tenant); err != nil || stats.Tenant.Budget != 1 {
+		t.Fatalf("budget %v, %v", stats, err)
+	}
+	if _, err := conn.SuspendTenant(ctx, tenant); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.GetProduct(ctx, "camiseta-basica")
+	if !errors.As(err, &e) || e.Code != codes.FailedPrecondition || !e.TenantSuspended {
+		t.Fatalf("suspended: %v (%+v)", err, e)
+	}
+	resumed, err := conn.ResumeTenant(ctx, tenant)
+	if err != nil || resumed.Suspended {
+		t.Fatalf("resumed %+v, %v", resumed, err)
+	}
+	if _, err := store.GetProduct(ctx, "camiseta-basica"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := conn.GetTenant(ctx, tenant)
+	if err != nil || got.Suspended || *got.Settings.MaxAnswers != 1 {
+		t.Fatalf("tenant %+v, %v", got, err)
+	}
+
 	// A store that does not exist.
 	_, err = conn.Store("no-such-store").GetProduct(ctx, "x")
 	if commercedb.CodeOf(err) != codes.NotFound {

@@ -23,6 +23,8 @@ type Error struct {
 	// InsufficientStock is set when a stock decrease would have gone below
 	// zero.
 	InsufficientStock *InsufficientStock
+	// TenantSuspended is set when the call's tenant is suspended.
+	TenantSuspended bool
 }
 
 // InsufficientStock is what an oversell found.
@@ -73,6 +75,9 @@ func convert(err error) error {
 		}
 		if stock := d.GetInsufficientStock(); stock != nil {
 			e.InsufficientStock = &InsufficientStock{SKU: stock.Sku, Stock: stock.Stock}
+		}
+		if d.GetTenantSuspended() != nil {
+			e.TenantSuspended = true
 		}
 	}
 	return e

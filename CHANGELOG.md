@@ -10,6 +10,14 @@ SDKs without notice: nothing here is for production yet.
 - `probe neighbours`: small tenants measured alone and beside a big one
   that imports and is read hard, with the ratio of their p99s and what
   the shared storage did; the probe reports read latency too (#81).
+- Tenant settings in the node's own storage: `Admin` reads a tenant
+  (`GetTenant`), replaces its settings (`SetTenantSettings`, for now the
+  most answers it may keep) and suspends or resumes it
+  (`SetTenantStatus`). Changes apply at once and survive a restart. A
+  suspended tenant's Storefront and Writes calls fail with
+  `FAILED_PRECONDITION` and a `TenantSuspended` detail; its data is kept.
+  Every change takes the node's next config version, reported by Admin
+  and `GetStats`. Both SDKs have the calls and the error (#82).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

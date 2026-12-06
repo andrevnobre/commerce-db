@@ -17,7 +17,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u64)]
 pub(crate) enum RecordType {
-    /// System space. `(system, Tenant, id)` → the tenant's name.
+    /// System space. `(system, Tenant, id)` → the tenant's name, status
+    /// and settings.
     Tenant = 1,
     /// System space. `(system, TenantByName, name)` → the tenant's id.
     TenantByName = 2,
@@ -67,6 +68,10 @@ pub(crate) enum RecordType {
     /// attribute `a` has `term` in its name, as analyzer `version` makes
     /// it. Search finds a value's products through its posting list.
     ValueTerms = 21,
+    /// System space. No keys of its own: `(system, IdCounter,
+    /// ConfigVersion)` counts the changes to tenant records, the node's
+    /// config version.
+    ConfigVersion = 22,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -146,7 +151,7 @@ pub(crate) enum TextField {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 21] = [
+    pub(crate) const ALL: [RecordType; 22] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -168,6 +173,7 @@ impl RecordType {
         RecordType::Documents,
         RecordType::Ranges,
         RecordType::ValueTerms,
+        RecordType::ConfigVersion,
     ];
 
     pub(crate) const fn number(self) -> u64 {

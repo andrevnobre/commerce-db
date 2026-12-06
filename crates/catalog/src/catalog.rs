@@ -141,40 +141,6 @@ impl<S: Storage> Catalog<S> {
         &self.storage
     }
 
-    /// Creates a tenant and returns its id. Ids are never reused.
-    pub fn create_tenant(&self, name: &str) -> Result<TenantId> {
-        check_name("tenant name", name)?;
-        self.write(Space::System, |tx| {
-            if tx.view.exists(&layout::tenant_by_name(name))? {
-                return Err(Error::AlreadyExists(format!("tenant {name:?}")));
-            }
-            let id =
-                TenantId::new(tx.allocate(RecordType::Tenant)?).expect("ids are allocated from 1");
-            tx.put(
-                layout::tenant(id),
-                &stored::Name {
-                    name: name.to_owned(),
-                },
-            )?;
-            tx.put(
-                layout::tenant_by_name(name),
-                &stored::IdRef { id: id.get() },
-            )?;
-            Ok(id)
-        })
-    }
-
-    /// The id of the tenant named `name`.
-    pub fn tenant(&self, name: &str) -> Result<Option<TenantId>> {
-        let view = self.view(Space::System)?;
-        let Some(found) = view.get::<stored::IdRef>(&layout::tenant_by_name(name))? else {
-            return Ok(None);
-        };
-        TenantId::new(found.id)
-            .map(Some)
-            .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))
-    }
-
     /// A reader of one tenant's catalog at one point in time: every read
     /// through it sees the same snapshot, so reads that span records never
     /// mix two states of the catalog.

@@ -245,6 +245,55 @@ func (RecordKind) EnumDescriptor() ([]byte, []int) {
 	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{3}
 }
 
+type TenantStatus int32
+
+const (
+	TenantStatus_TENANT_STATUS_UNSPECIFIED TenantStatus = 0
+	TenantStatus_TENANT_STATUS_ACTIVE      TenantStatus = 1
+	TenantStatus_TENANT_STATUS_SUSPENDED   TenantStatus = 2
+)
+
+// Enum value maps for TenantStatus.
+var (
+	TenantStatus_name = map[int32]string{
+		0: "TENANT_STATUS_UNSPECIFIED",
+		1: "TENANT_STATUS_ACTIVE",
+		2: "TENANT_STATUS_SUSPENDED",
+	}
+	TenantStatus_value = map[string]int32{
+		"TENANT_STATUS_UNSPECIFIED": 0,
+		"TENANT_STATUS_ACTIVE":      1,
+		"TENANT_STATUS_SUSPENDED":   2,
+	}
+)
+
+func (x TenantStatus) Enum() *TenantStatus {
+	p := new(TenantStatus)
+	*p = x
+	return p
+}
+
+func (x TenantStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TenantStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_commerce_v1_commerce_proto_enumTypes[4].Descriptor()
+}
+
+func (TenantStatus) Type() protoreflect.EnumType {
+	return &file_commerce_v1_commerce_proto_enumTypes[4]
+}
+
+func (x TenantStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TenantStatus.Descriptor instead.
+func (TenantStatus) EnumDescriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{4}
+}
+
 type GetProductRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Tenant string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
@@ -4864,6 +4913,7 @@ type ErrorDetail struct {
 	// Types that are valid to be assigned to Reason:
 	//
 	//	*ErrorDetail_InsufficientStock
+	//	*ErrorDetail_TenantSuspended
 	Reason        isErrorDetail_Reason `protobuf_oneof:"reason"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4922,6 +4972,15 @@ func (x *ErrorDetail) GetInsufficientStock() *InsufficientStock {
 	return nil
 }
 
+func (x *ErrorDetail) GetTenantSuspended() *TenantSuspended {
+	if x != nil {
+		if x, ok := x.Reason.(*ErrorDetail_TenantSuspended); ok {
+			return x.TenantSuspended
+		}
+	}
+	return nil
+}
+
 type isErrorDetail_Reason interface {
 	isErrorDetail_Reason()
 }
@@ -4930,7 +4989,59 @@ type ErrorDetail_InsufficientStock struct {
 	InsufficientStock *InsufficientStock `protobuf:"bytes,2,opt,name=insufficient_stock,json=insufficientStock,proto3,oneof"`
 }
 
+type ErrorDetail_TenantSuspended struct {
+	TenantSuspended *TenantSuspended `protobuf:"bytes,3,opt,name=tenant_suspended,json=tenantSuspended,proto3,oneof"`
+}
+
 func (*ErrorDetail_InsufficientStock) isErrorDetail_Reason() {}
+
+func (*ErrorDetail_TenantSuspended) isErrorDetail_Reason() {}
+
+// The tenant is suspended: its Storefront and Writes calls fail with
+// FAILED_PRECONDITION until it is active again. Its data is kept.
+type TenantSuspended struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tenant        string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TenantSuspended) Reset() {
+	*x = TenantSuspended{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TenantSuspended) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TenantSuspended) ProtoMessage() {}
+
+func (x *TenantSuspended) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TenantSuspended.ProtoReflect.Descriptor instead.
+func (*TenantSuspended) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *TenantSuspended) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
 
 type InsufficientStock struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4943,7 +5054,7 @@ type InsufficientStock struct {
 
 func (x *InsufficientStock) Reset() {
 	*x = InsufficientStock{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4955,7 +5066,7 @@ func (x *InsufficientStock) String() string {
 func (*InsufficientStock) ProtoMessage() {}
 
 func (x *InsufficientStock) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4968,7 +5079,7 @@ func (x *InsufficientStock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InsufficientStock.ProtoReflect.Descriptor instead.
 func (*InsufficientStock) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{69}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *InsufficientStock) GetSku() string {
@@ -4996,7 +5107,7 @@ type SubscribeRequest struct {
 
 func (x *SubscribeRequest) Reset() {
 	*x = SubscribeRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5008,7 +5119,7 @@ func (x *SubscribeRequest) String() string {
 func (*SubscribeRequest) ProtoMessage() {}
 
 func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5021,7 +5132,7 @@ func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{70}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SubscribeRequest) GetTenant() string {
@@ -5054,7 +5165,7 @@ type Invalidation struct {
 
 func (x *Invalidation) Reset() {
 	*x = Invalidation{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5066,7 +5177,7 @@ func (x *Invalidation) String() string {
 func (*Invalidation) ProtoMessage() {}
 
 func (x *Invalidation) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5079,7 +5190,7 @@ func (x *Invalidation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invalidation.ProtoReflect.Descriptor instead.
 func (*Invalidation) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{71}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *Invalidation) GetVersion() []byte {
@@ -5121,7 +5232,7 @@ type Tag struct {
 
 func (x *Tag) Reset() {
 	*x = Tag{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5133,7 +5244,7 @@ func (x *Tag) String() string {
 func (*Tag) ProtoMessage() {}
 
 func (x *Tag) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5146,7 +5257,7 @@ func (x *Tag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tag.ProtoReflect.Descriptor instead.
 func (*Tag) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{72}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *Tag) GetKind() isTag_Kind {
@@ -5264,7 +5375,7 @@ type ListTenantsRequest struct {
 
 func (x *ListTenantsRequest) Reset() {
 	*x = ListTenantsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5276,7 +5387,7 @@ func (x *ListTenantsRequest) String() string {
 func (*ListTenantsRequest) ProtoMessage() {}
 
 func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5289,7 +5400,7 @@ func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{73}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{74}
 }
 
 type ListTenantsResponse struct {
@@ -5301,7 +5412,7 @@ type ListTenantsResponse struct {
 
 func (x *ListTenantsResponse) Reset() {
 	*x = ListTenantsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5313,7 +5424,7 @@ func (x *ListTenantsResponse) String() string {
 func (*ListTenantsResponse) ProtoMessage() {}
 
 func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5326,7 +5437,7 @@ func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{74}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListTenantsResponse) GetNames() []string {
@@ -5350,7 +5461,7 @@ type ListRecordsRequest struct {
 
 func (x *ListRecordsRequest) Reset() {
 	*x = ListRecordsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5362,7 +5473,7 @@ func (x *ListRecordsRequest) String() string {
 func (*ListRecordsRequest) ProtoMessage() {}
 
 func (x *ListRecordsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5375,7 +5486,7 @@ func (x *ListRecordsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecordsRequest.ProtoReflect.Descriptor instead.
 func (*ListRecordsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{75}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListRecordsRequest) GetTenant() string {
@@ -5417,7 +5528,7 @@ type ListRecordsResponse struct {
 
 func (x *ListRecordsResponse) Reset() {
 	*x = ListRecordsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5429,7 +5540,7 @@ func (x *ListRecordsResponse) String() string {
 func (*ListRecordsResponse) ProtoMessage() {}
 
 func (x *ListRecordsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5442,7 +5553,7 @@ func (x *ListRecordsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecordsResponse.ProtoReflect.Descriptor instead.
 func (*ListRecordsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{76}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ListRecordsResponse) GetRecords() []*RecordSummary {
@@ -5473,7 +5584,7 @@ type RecordSummary struct {
 
 func (x *RecordSummary) Reset() {
 	*x = RecordSummary{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5485,7 +5596,7 @@ func (x *RecordSummary) String() string {
 func (*RecordSummary) ProtoMessage() {}
 
 func (x *RecordSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5498,7 +5609,7 @@ func (x *RecordSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordSummary.ProtoReflect.Descriptor instead.
 func (*RecordSummary) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{77}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *RecordSummary) GetId() string {
@@ -5533,7 +5644,7 @@ type GetRecordRequest struct {
 
 func (x *GetRecordRequest) Reset() {
 	*x = GetRecordRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5545,7 +5656,7 @@ func (x *GetRecordRequest) String() string {
 func (*GetRecordRequest) ProtoMessage() {}
 
 func (x *GetRecordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5558,7 +5669,7 @@ func (x *GetRecordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRecordRequest.ProtoReflect.Descriptor instead.
 func (*GetRecordRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{78}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GetRecordRequest) GetTenant() string {
@@ -5602,7 +5713,7 @@ type GetRecordResponse struct {
 
 func (x *GetRecordResponse) Reset() {
 	*x = GetRecordResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5614,7 +5725,7 @@ func (x *GetRecordResponse) String() string {
 func (*GetRecordResponse) ProtoMessage() {}
 
 func (x *GetRecordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5627,7 +5738,7 @@ func (x *GetRecordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRecordResponse.ProtoReflect.Descriptor instead.
 func (*GetRecordResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{79}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *GetRecordResponse) GetEntries() []*RawEntry {
@@ -5711,7 +5822,7 @@ type ProductRecord struct {
 
 func (x *ProductRecord) Reset() {
 	*x = ProductRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5723,7 +5834,7 @@ func (x *ProductRecord) String() string {
 func (*ProductRecord) ProtoMessage() {}
 
 func (x *ProductRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5736,7 +5847,7 @@ func (x *ProductRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProductRecord.ProtoReflect.Descriptor instead.
 func (*ProductRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{80}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ProductRecord) GetId() string {
@@ -5809,7 +5920,7 @@ type VariantRecord struct {
 
 func (x *VariantRecord) Reset() {
 	*x = VariantRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5821,7 +5932,7 @@ func (x *VariantRecord) String() string {
 func (*VariantRecord) ProtoMessage() {}
 
 func (x *VariantRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5834,7 +5945,7 @@ func (x *VariantRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VariantRecord.ProtoReflect.Descriptor instead.
 func (*VariantRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{81}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *VariantRecord) GetSku() string {
@@ -5882,7 +5993,7 @@ type Membership struct {
 
 func (x *Membership) Reset() {
 	*x = Membership{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5894,7 +6005,7 @@ func (x *Membership) String() string {
 func (*Membership) ProtoMessage() {}
 
 func (x *Membership) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5907,7 +6018,7 @@ func (x *Membership) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Membership.ProtoReflect.Descriptor instead.
 func (*Membership) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{82}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *Membership) GetCategory() string {
@@ -5940,7 +6051,7 @@ type CategoryRecord struct {
 
 func (x *CategoryRecord) Reset() {
 	*x = CategoryRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5952,7 +6063,7 @@ func (x *CategoryRecord) String() string {
 func (*CategoryRecord) ProtoMessage() {}
 
 func (x *CategoryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5965,7 +6076,7 @@ func (x *CategoryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryRecord.ProtoReflect.Descriptor instead.
 func (*CategoryRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{83}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CategoryRecord) GetId() string {
@@ -6024,7 +6135,7 @@ type AttributeRecord struct {
 
 func (x *AttributeRecord) Reset() {
 	*x = AttributeRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6036,7 +6147,7 @@ func (x *AttributeRecord) String() string {
 func (*AttributeRecord) ProtoMessage() {}
 
 func (x *AttributeRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6049,7 +6160,7 @@ func (x *AttributeRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeRecord.ProtoReflect.Descriptor instead.
 func (*AttributeRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{84}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AttributeRecord) GetName() string {
@@ -6094,7 +6205,7 @@ type RawEntry struct {
 
 func (x *RawEntry) Reset() {
 	*x = RawEntry{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6106,7 +6217,7 @@ func (x *RawEntry) String() string {
 func (*RawEntry) ProtoMessage() {}
 
 func (x *RawEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6119,7 +6230,7 @@ func (x *RawEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawEntry.ProtoReflect.Descriptor instead.
 func (*RawEntry) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{85}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *RawEntry) GetKey() string {
@@ -6168,7 +6279,7 @@ type ExplainAnswerRequest struct {
 
 func (x *ExplainAnswerRequest) Reset() {
 	*x = ExplainAnswerRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6180,7 +6291,7 @@ func (x *ExplainAnswerRequest) String() string {
 func (*ExplainAnswerRequest) ProtoMessage() {}
 
 func (x *ExplainAnswerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6193,7 +6304,7 @@ func (x *ExplainAnswerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainAnswerRequest.ProtoReflect.Descriptor instead.
 func (*ExplainAnswerRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{86}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ExplainAnswerRequest) GetTenant() string {
@@ -6273,7 +6384,7 @@ type Explanation struct {
 
 func (x *Explanation) Reset() {
 	*x = Explanation{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6285,7 +6396,7 @@ func (x *Explanation) String() string {
 func (*Explanation) ProtoMessage() {}
 
 func (x *Explanation) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6298,7 +6409,7 @@ func (x *Explanation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Explanation.ProtoReflect.Descriptor instead.
 func (*Explanation) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{87}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *Explanation) GetKept() bool {
@@ -6333,7 +6444,7 @@ type RecentClosuresRequest struct {
 
 func (x *RecentClosuresRequest) Reset() {
 	*x = RecentClosuresRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6345,7 +6456,7 @@ func (x *RecentClosuresRequest) String() string {
 func (*RecentClosuresRequest) ProtoMessage() {}
 
 func (x *RecentClosuresRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6358,7 +6469,7 @@ func (x *RecentClosuresRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentClosuresRequest.ProtoReflect.Descriptor instead.
 func (*RecentClosuresRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{88}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *RecentClosuresRequest) GetTenant() string {
@@ -6384,7 +6495,7 @@ type RecentClosuresResponse struct {
 
 func (x *RecentClosuresResponse) Reset() {
 	*x = RecentClosuresResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6396,7 +6507,7 @@ func (x *RecentClosuresResponse) String() string {
 func (*RecentClosuresResponse) ProtoMessage() {}
 
 func (x *RecentClosuresResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6409,7 +6520,7 @@ func (x *RecentClosuresResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentClosuresResponse.ProtoReflect.Descriptor instead.
 func (*RecentClosuresResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{89}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *RecentClosuresResponse) GetClosures() []*Closure {
@@ -6437,7 +6548,7 @@ type Closure struct {
 
 func (x *Closure) Reset() {
 	*x = Closure{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6449,7 +6560,7 @@ func (x *Closure) String() string {
 func (*Closure) ProtoMessage() {}
 
 func (x *Closure) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6462,7 +6573,7 @@ func (x *Closure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Closure.ProtoReflect.Descriptor instead.
 func (*Closure) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{90}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *Closure) GetVersion() []byte {
@@ -6510,7 +6621,7 @@ type GetStatsRequest struct {
 
 func (x *GetStatsRequest) Reset() {
 	*x = GetStatsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6522,7 +6633,7 @@ func (x *GetStatsRequest) String() string {
 func (*GetStatsRequest) ProtoMessage() {}
 
 func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6535,7 +6646,7 @@ func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{91}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *GetStatsRequest) GetTenant() string {
@@ -6572,14 +6683,16 @@ type EngineStats struct {
 	// The requested tenant's share, when one was named.
 	Tenant *TenantStats `protobuf:"bytes,12,opt,name=tenant,proto3,oneof" json:"tenant,omitempty"`
 	// Reads of shapes never kept (facet counts, search): computed each time.
-	Computed      uint64 `protobuf:"varint,13,opt,name=computed,proto3" json:"computed,omitempty"`
+	Computed uint64 `protobuf:"varint,13,opt,name=computed,proto3" json:"computed,omitempty"`
+	// The node's config version: how many changes to tenants it has made.
+	ConfigVersion uint64 `protobuf:"varint,14,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EngineStats) Reset() {
 	*x = EngineStats{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6591,7 +6704,7 @@ func (x *EngineStats) String() string {
 func (*EngineStats) ProtoMessage() {}
 
 func (x *EngineStats) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6604,7 +6717,7 @@ func (x *EngineStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EngineStats.ProtoReflect.Descriptor instead.
 func (*EngineStats) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{92}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *EngineStats) GetHits() uint64 {
@@ -6698,6 +6811,13 @@ func (x *EngineStats) GetComputed() uint64 {
 	return 0
 }
 
+func (x *EngineStats) GetConfigVersion() uint64 {
+	if x != nil {
+		return x.ConfigVersion
+	}
+	return 0
+}
+
 type TenantStats struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Answers kept.
@@ -6712,7 +6832,7 @@ type TenantStats struct {
 
 func (x *TenantStats) Reset() {
 	*x = TenantStats{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6724,7 +6844,7 @@ func (x *TenantStats) String() string {
 func (*TenantStats) ProtoMessage() {}
 
 func (x *TenantStats) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6737,7 +6857,7 @@ func (x *TenantStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantStats.ProtoReflect.Descriptor instead.
 func (*TenantStats) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{93}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *TenantStats) GetKept() uint64 {
@@ -6770,7 +6890,7 @@ type CreateTenantRequest struct {
 
 func (x *CreateTenantRequest) Reset() {
 	*x = CreateTenantRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6782,7 +6902,7 @@ func (x *CreateTenantRequest) String() string {
 func (*CreateTenantRequest) ProtoMessage() {}
 
 func (x *CreateTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6795,7 +6915,7 @@ func (x *CreateTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantRequest.ProtoReflect.Descriptor instead.
 func (*CreateTenantRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{94}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *CreateTenantRequest) GetName() string {
@@ -6806,14 +6926,16 @@ func (x *CreateTenantRequest) GetName() string {
 }
 
 type CreateTenantResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The node's config version after the tenant was created.
+	ConfigVersion uint64 `protobuf:"varint,1,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTenantResponse) Reset() {
 	*x = CreateTenantResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6825,7 +6947,7 @@ func (x *CreateTenantResponse) String() string {
 func (*CreateTenantResponse) ProtoMessage() {}
 
 func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6838,7 +6960,297 @@ func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantResponse.ProtoReflect.Descriptor instead.
 func (*CreateTenantResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{95}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *CreateTenantResponse) GetConfigVersion() uint64 {
+	if x != nil {
+		return x.ConfigVersion
+	}
+	return 0
+}
+
+type GetTenantRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTenantRequest) Reset() {
+	*x = GetTenantRequest{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTenantRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTenantRequest) ProtoMessage() {}
+
+func (x *GetTenantRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTenantRequest.ProtoReflect.Descriptor instead.
+func (*GetTenantRequest) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *GetTenantRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type SetTenantSettingsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Settings      *TenantSettings        `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetTenantSettingsRequest) Reset() {
+	*x = SetTenantSettingsRequest{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetTenantSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetTenantSettingsRequest) ProtoMessage() {}
+
+func (x *SetTenantSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetTenantSettingsRequest.ProtoReflect.Descriptor instead.
+func (*SetTenantSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *SetTenantSettingsRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SetTenantSettingsRequest) GetSettings() *TenantSettings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+type SetTenantStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status        TenantStatus           `protobuf:"varint,2,opt,name=status,proto3,enum=commerce.v1.TenantStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetTenantStatusRequest) Reset() {
+	*x = SetTenantStatusRequest{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetTenantStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetTenantStatusRequest) ProtoMessage() {}
+
+func (x *SetTenantStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetTenantStatusRequest.ProtoReflect.Descriptor instead.
+func (*SetTenantStatusRequest) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *SetTenantStatusRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SetTenantStatusRequest) GetStatus() TenantStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TenantStatus_TENANT_STATUS_UNSPECIFIED
+}
+
+type TenantSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Most answers it may keep, up to 1,000,000; the node's default (10,000)
+	// when not set.
+	MaxAnswers    *uint64 `protobuf:"varint,1,opt,name=max_answers,json=maxAnswers,proto3,oneof" json:"max_answers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TenantSettings) Reset() {
+	*x = TenantSettings{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TenantSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TenantSettings) ProtoMessage() {}
+
+func (x *TenantSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TenantSettings.ProtoReflect.Descriptor instead.
+func (*TenantSettings) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *TenantSettings) GetMaxAnswers() uint64 {
+	if x != nil && x.MaxAnswers != nil {
+		return *x.MaxAnswers
+	}
+	return 0
+}
+
+type TenantInfo struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status TenantStatus           `protobuf:"varint,2,opt,name=status,proto3,enum=commerce.v1.TenantStatus" json:"status,omitempty"`
+	// As given: a setting not set takes the node's default.
+	Settings *TenantSettings `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
+	// What applies: the settings with the defaults filled in.
+	InEffect *TenantSettings `protobuf:"bytes,4,opt,name=in_effect,json=inEffect,proto3" json:"in_effect,omitempty"`
+	// The config version of its last change; 0 if it has not changed since
+	// before config versions existed.
+	ChangedAt uint64 `protobuf:"varint,5,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
+	// The node's config version when it answered.
+	ConfigVersion uint64 `protobuf:"varint,6,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TenantInfo) Reset() {
+	*x = TenantInfo{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TenantInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TenantInfo) ProtoMessage() {}
+
+func (x *TenantInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TenantInfo.ProtoReflect.Descriptor instead.
+func (*TenantInfo) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *TenantInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *TenantInfo) GetStatus() TenantStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TenantStatus_TENANT_STATUS_UNSPECIFIED
+}
+
+func (x *TenantInfo) GetSettings() *TenantSettings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+func (x *TenantInfo) GetInEffect() *TenantSettings {
+	if x != nil {
+		return x.InEffect
+	}
+	return nil
+}
+
+func (x *TenantInfo) GetChangedAt() uint64 {
+	if x != nil {
+		return x.ChangedAt
+	}
+	return 0
+}
+
+func (x *TenantInfo) GetConfigVersion() uint64 {
+	if x != nil {
+		return x.ConfigVersion
+	}
+	return 0
 }
 
 var File_commerce_v1_commerce_proto protoreflect.FileDescriptor
@@ -7184,12 +7596,15 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\x05stock\x18\x04 \x01(\x12H\x00R\x05stock\x12\x1c\n" +
 	"\bunlinked\x18\x05 \x01(\bH\x00R\bunlinkedB\b\n" +
 	"\x06result\"\x06\n" +
-	"\x04Done\"\x95\x01\n" +
+	"\x04Done\"\xe0\x01\n" +
 	"\vErrorDetail\x12\x1e\n" +
 	"\bop_index\x18\x01 \x01(\rH\x01R\aopIndex\x88\x01\x01\x12O\n" +
-	"\x12insufficient_stock\x18\x02 \x01(\v2\x1e.commerce.v1.InsufficientStockH\x00R\x11insufficientStockB\b\n" +
+	"\x12insufficient_stock\x18\x02 \x01(\v2\x1e.commerce.v1.InsufficientStockH\x00R\x11insufficientStock\x12I\n" +
+	"\x10tenant_suspended\x18\x03 \x01(\v2\x1c.commerce.v1.TenantSuspendedH\x00R\x0ftenantSuspendedB\b\n" +
 	"\x06reasonB\v\n" +
-	"\t_op_index\";\n" +
+	"\t_op_index\")\n" +
+	"\x0fTenantSuspended\x12\x16\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\";\n" +
 	"\x11InsufficientStock\x12\x10\n" +
 	"\x03sku\x18\x01 \x01(\tR\x03sku\x12\x14\n" +
 	"\x05stock\x18\x02 \x01(\x03R\x05stock\"@\n" +
@@ -7308,7 +7723,7 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\n" +
 	"at_unix_ms\x18\x05 \x01(\x03R\batUnixMs\")\n" +
 	"\x0fGetStatsRequest\x12\x16\n" +
-	"\x06tenant\x18\x01 \x01(\tR\x06tenant\"\x9d\x03\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\"\xc4\x03\n" +
 	"\vEngineStats\x12\x12\n" +
 	"\x04hits\x18\x01 \x01(\x04R\x04hits\x12\x16\n" +
 	"\x06misses\x18\x02 \x01(\x04R\x06misses\x12\x1c\n" +
@@ -7324,7 +7739,8 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	" \x01(\x04R\tclosureNs\x12\x18\n" +
 	"\acleared\x18\v \x01(\x04R\acleared\x125\n" +
 	"\x06tenant\x18\f \x01(\v2\x18.commerce.v1.TenantStatsH\x00R\x06tenant\x88\x01\x01\x12\x1a\n" +
-	"\bcomputed\x18\r \x01(\x04R\bcomputedB\t\n" +
+	"\bcomputed\x18\r \x01(\x04R\bcomputed\x12%\n" +
+	"\x0econfig_version\x18\x0e \x01(\x04R\rconfigVersionB\t\n" +
 	"\a_tenant\"Y\n" +
 	"\vTenantStats\x12\x12\n" +
 	"\x04kept\x18\x01 \x01(\x04R\x04kept\x12\x16\n" +
@@ -7333,8 +7749,30 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"remembered\x18\x03 \x01(\x04R\n" +
 	"remembered\")\n" +
 	"\x13CreateTenantRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x16\n" +
-	"\x14CreateTenantResponse*<\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"=\n" +
+	"\x14CreateTenantResponse\x12%\n" +
+	"\x0econfig_version\x18\x01 \x01(\x04R\rconfigVersion\"&\n" +
+	"\x10GetTenantRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"g\n" +
+	"\x18SetTenantSettingsRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x127\n" +
+	"\bsettings\x18\x02 \x01(\v2\x1b.commerce.v1.TenantSettingsR\bsettings\"_\n" +
+	"\x16SetTenantStatusRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x19.commerce.v1.TenantStatusR\x06status\"F\n" +
+	"\x0eTenantSettings\x12$\n" +
+	"\vmax_answers\x18\x01 \x01(\x04H\x00R\n" +
+	"maxAnswers\x88\x01\x01B\x0e\n" +
+	"\f_max_answers\"\x8c\x02\n" +
+	"\n" +
+	"TenantInfo\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x19.commerce.v1.TenantStatusR\x06status\x127\n" +
+	"\bsettings\x18\x03 \x01(\v2\x1b.commerce.v1.TenantSettingsR\bsettings\x128\n" +
+	"\tin_effect\x18\x04 \x01(\v2\x1b.commerce.v1.TenantSettingsR\binEffect\x12\x1d\n" +
+	"\n" +
+	"changed_at\x18\x05 \x01(\x04R\tchangedAt\x12%\n" +
+	"\x0econfig_version\x18\x06 \x01(\x04R\rconfigVersion*<\n" +
 	"\n" +
 	"ImportMode\x12\x15\n" +
 	"\x11IMPORT_MODE_MERGE\x10\x00\x12\x17\n" +
@@ -7356,7 +7794,11 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\x17RECORD_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13RECORD_KIND_PRODUCT\x10\x01\x12\x18\n" +
 	"\x14RECORD_KIND_CATEGORY\x10\x02\x12\x19\n" +
-	"\x15RECORD_KIND_ATTRIBUTE\x10\x032\xbe\x03\n" +
+	"\x15RECORD_KIND_ATTRIBUTE\x10\x03*d\n" +
+	"\fTenantStatus\x12\x1d\n" +
+	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14TENANT_STATUS_ACTIVE\x10\x01\x12\x1b\n" +
+	"\x17TENANT_STATUS_SUSPENDED\x10\x022\xbe\x03\n" +
 	"\n" +
 	"Storefront\x12M\n" +
 	"\n" +
@@ -7377,9 +7819,12 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\tGetRecord\x12\x1d.commerce.v1.GetRecordRequest\x1a\x1e.commerce.v1.GetRecordResponse\x12L\n" +
 	"\rExplainAnswer\x12!.commerce.v1.ExplainAnswerRequest\x1a\x18.commerce.v1.Explanation\x12Y\n" +
 	"\x0eRecentClosures\x12\".commerce.v1.RecentClosuresRequest\x1a#.commerce.v1.RecentClosuresResponse\x12B\n" +
-	"\bGetStats\x12\x1c.commerce.v1.GetStatsRequest\x1a\x18.commerce.v1.EngineStats2\\\n" +
+	"\bGetStats\x12\x1c.commerce.v1.GetStatsRequest\x1a\x18.commerce.v1.EngineStats2\xc7\x02\n" +
 	"\x05Admin\x12S\n" +
-	"\fCreateTenant\x12 .commerce.v1.CreateTenantRequest\x1a!.commerce.v1.CreateTenantResponseb\x06proto3"
+	"\fCreateTenant\x12 .commerce.v1.CreateTenantRequest\x1a!.commerce.v1.CreateTenantResponse\x12C\n" +
+	"\tGetTenant\x12\x1d.commerce.v1.GetTenantRequest\x1a\x17.commerce.v1.TenantInfo\x12S\n" +
+	"\x11SetTenantSettings\x12%.commerce.v1.SetTenantSettingsRequest\x1a\x17.commerce.v1.TenantInfo\x12O\n" +
+	"\x0fSetTenantStatus\x12#.commerce.v1.SetTenantStatusRequest\x1a\x17.commerce.v1.TenantInfob\x06proto3"
 
 var (
 	file_commerce_v1_commerce_proto_rawDescOnce sync.Once
@@ -7393,255 +7838,274 @@ func file_commerce_v1_commerce_proto_rawDescGZIP() []byte {
 	return file_commerce_v1_commerce_proto_rawDescData
 }
 
-var file_commerce_v1_commerce_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 102)
+var file_commerce_v1_commerce_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 108)
 var file_commerce_v1_commerce_proto_goTypes = []any{
 	(ImportMode)(0),                  // 0: commerce.v1.ImportMode
 	(Status)(0),                      // 1: commerce.v1.Status
 	(AttributeKind)(0),               // 2: commerce.v1.AttributeKind
 	(RecordKind)(0),                  // 3: commerce.v1.RecordKind
-	(*GetProductRequest)(nil),        // 4: commerce.v1.GetProductRequest
-	(*GetProductResponse)(nil),       // 5: commerce.v1.GetProductResponse
-	(*ListCategoryPageRequest)(nil),  // 6: commerce.v1.ListCategoryPageRequest
-	(*ListCategoryPageResponse)(nil), // 7: commerce.v1.ListCategoryPageResponse
-	(*RelatedBlockRequest)(nil),      // 8: commerce.v1.RelatedBlockRequest
-	(*RelatedBlockResponse)(nil),     // 9: commerce.v1.RelatedBlockResponse
-	(*RelatedProducts)(nil),          // 10: commerce.v1.RelatedProducts
-	(*FacetCountsRequest)(nil),       // 11: commerce.v1.FacetCountsRequest
-	(*FacetCountsResponse)(nil),      // 12: commerce.v1.FacetCountsResponse
-	(*FacetCountsResult)(nil),        // 13: commerce.v1.FacetCountsResult
-	(*SearchProductsRequest)(nil),    // 14: commerce.v1.SearchProductsRequest
-	(*SearchProductsResponse)(nil),   // 15: commerce.v1.SearchProductsResponse
-	(*SearchPage)(nil),               // 16: commerce.v1.SearchPage
-	(*Filter)(nil),                   // 17: commerce.v1.Filter
-	(*ValuesFilter)(nil),             // 18: commerce.v1.ValuesFilter
-	(*IntegerRange)(nil),             // 19: commerce.v1.IntegerRange
-	(*PriceRange)(nil),               // 20: commerce.v1.PriceRange
-	(*Facet)(nil),                    // 21: commerce.v1.Facet
-	(*ValuesFacet)(nil),              // 22: commerce.v1.ValuesFacet
-	(*IntegerBands)(nil),             // 23: commerce.v1.IntegerBands
-	(*PriceBands)(nil),               // 24: commerce.v1.PriceBands
-	(*FacetResult)(nil),              // 25: commerce.v1.FacetResult
-	(*FacetCount)(nil),               // 26: commerce.v1.FacetCount
-	(*IntegerBand)(nil),              // 27: commerce.v1.IntegerBand
-	(*PriceBand)(nil),                // 28: commerce.v1.PriceBand
-	(*Sort)(nil),                     // 29: commerce.v1.Sort
-	(*Relevance)(nil),                // 30: commerce.v1.Relevance
-	(*Newest)(nil),                   // 31: commerce.v1.Newest
-	(*PriceLowest)(nil),              // 32: commerce.v1.PriceLowest
-	(*PriceHighest)(nil),             // 33: commerce.v1.PriceHighest
-	(*CategoryRank)(nil),             // 34: commerce.v1.CategoryRank
-	(*ProductView)(nil),              // 35: commerce.v1.ProductView
-	(*VariantView)(nil),              // 36: commerce.v1.VariantView
-	(*ProductCard)(nil),              // 37: commerce.v1.ProductCard
-	(*CategoryPage)(nil),             // 38: commerce.v1.CategoryPage
-	(*Breadcrumb)(nil),               // 39: commerce.v1.Breadcrumb
-	(*CategoryRef)(nil),              // 40: commerce.v1.CategoryRef
-	(*Price)(nil),                    // 41: commerce.v1.Price
-	(*AttributeValue)(nil),           // 42: commerce.v1.AttributeValue
-	(*EnumSet)(nil),                  // 43: commerce.v1.EnumSet
-	(*ImportRequest)(nil),            // 44: commerce.v1.ImportRequest
-	(*ImportStart)(nil),              // 45: commerce.v1.ImportStart
-	(*ImportChunk)(nil),              // 46: commerce.v1.ImportChunk
-	(*ImportFinish)(nil),             // 47: commerce.v1.ImportFinish
-	(*ImportResponse)(nil),           // 48: commerce.v1.ImportResponse
-	(*ChunkAck)(nil),                 // 49: commerce.v1.ChunkAck
-	(*ImportDone)(nil),               // 50: commerce.v1.ImportDone
-	(*ApplyRequest)(nil),             // 51: commerce.v1.ApplyRequest
-	(*WriteOp)(nil),                  // 52: commerce.v1.WriteOp
-	(*ProductInput)(nil),             // 53: commerce.v1.ProductInput
-	(*VariantInput)(nil),             // 54: commerce.v1.VariantInput
-	(*DeleteProduct)(nil),            // 55: commerce.v1.DeleteProduct
-	(*SetPrice)(nil),                 // 56: commerce.v1.SetPrice
-	(*AdjustStock)(nil),              // 57: commerce.v1.AdjustStock
-	(*SetAvailability)(nil),          // 58: commerce.v1.SetAvailability
-	(*CategoryInput)(nil),            // 59: commerce.v1.CategoryInput
-	(*MoveCategory)(nil),             // 60: commerce.v1.MoveCategory
-	(*DeleteCategory)(nil),           // 61: commerce.v1.DeleteCategory
-	(*DefineAttribute)(nil),          // 62: commerce.v1.DefineAttribute
-	(*AddEnumValue)(nil),             // 63: commerce.v1.AddEnumValue
-	(*RenameEnumValue)(nil),          // 64: commerce.v1.RenameEnumValue
-	(*LinkCategory)(nil),             // 65: commerce.v1.LinkCategory
-	(*UnlinkCategory)(nil),           // 66: commerce.v1.UnlinkCategory
-	(*LinkRelated)(nil),              // 67: commerce.v1.LinkRelated
-	(*UnlinkRelated)(nil),            // 68: commerce.v1.UnlinkRelated
-	(*Ack)(nil),                      // 69: commerce.v1.Ack
-	(*OpResult)(nil),                 // 70: commerce.v1.OpResult
-	(*Done)(nil),                     // 71: commerce.v1.Done
-	(*ErrorDetail)(nil),              // 72: commerce.v1.ErrorDetail
-	(*InsufficientStock)(nil),        // 73: commerce.v1.InsufficientStock
-	(*SubscribeRequest)(nil),         // 74: commerce.v1.SubscribeRequest
-	(*Invalidation)(nil),             // 75: commerce.v1.Invalidation
-	(*Tag)(nil),                      // 76: commerce.v1.Tag
-	(*ListTenantsRequest)(nil),       // 77: commerce.v1.ListTenantsRequest
-	(*ListTenantsResponse)(nil),      // 78: commerce.v1.ListTenantsResponse
-	(*ListRecordsRequest)(nil),       // 79: commerce.v1.ListRecordsRequest
-	(*ListRecordsResponse)(nil),      // 80: commerce.v1.ListRecordsResponse
-	(*RecordSummary)(nil),            // 81: commerce.v1.RecordSummary
-	(*GetRecordRequest)(nil),         // 82: commerce.v1.GetRecordRequest
-	(*GetRecordResponse)(nil),        // 83: commerce.v1.GetRecordResponse
-	(*ProductRecord)(nil),            // 84: commerce.v1.ProductRecord
-	(*VariantRecord)(nil),            // 85: commerce.v1.VariantRecord
-	(*Membership)(nil),               // 86: commerce.v1.Membership
-	(*CategoryRecord)(nil),           // 87: commerce.v1.CategoryRecord
-	(*AttributeRecord)(nil),          // 88: commerce.v1.AttributeRecord
-	(*RawEntry)(nil),                 // 89: commerce.v1.RawEntry
-	(*ExplainAnswerRequest)(nil),     // 90: commerce.v1.ExplainAnswerRequest
-	(*Explanation)(nil),              // 91: commerce.v1.Explanation
-	(*RecentClosuresRequest)(nil),    // 92: commerce.v1.RecentClosuresRequest
-	(*RecentClosuresResponse)(nil),   // 93: commerce.v1.RecentClosuresResponse
-	(*Closure)(nil),                  // 94: commerce.v1.Closure
-	(*GetStatsRequest)(nil),          // 95: commerce.v1.GetStatsRequest
-	(*EngineStats)(nil),              // 96: commerce.v1.EngineStats
-	(*TenantStats)(nil),              // 97: commerce.v1.TenantStats
-	(*CreateTenantRequest)(nil),      // 98: commerce.v1.CreateTenantRequest
-	(*CreateTenantResponse)(nil),     // 99: commerce.v1.CreateTenantResponse
-	nil,                              // 100: commerce.v1.ProductView.AttributesEntry
-	nil,                              // 101: commerce.v1.VariantView.AttributesEntry
-	nil,                              // 102: commerce.v1.ProductInput.AttributesEntry
-	nil,                              // 103: commerce.v1.VariantInput.AttributesEntry
-	nil,                              // 104: commerce.v1.ProductRecord.AttributesEntry
-	nil,                              // 105: commerce.v1.VariantRecord.AttributesEntry
+	(TenantStatus)(0),                // 4: commerce.v1.TenantStatus
+	(*GetProductRequest)(nil),        // 5: commerce.v1.GetProductRequest
+	(*GetProductResponse)(nil),       // 6: commerce.v1.GetProductResponse
+	(*ListCategoryPageRequest)(nil),  // 7: commerce.v1.ListCategoryPageRequest
+	(*ListCategoryPageResponse)(nil), // 8: commerce.v1.ListCategoryPageResponse
+	(*RelatedBlockRequest)(nil),      // 9: commerce.v1.RelatedBlockRequest
+	(*RelatedBlockResponse)(nil),     // 10: commerce.v1.RelatedBlockResponse
+	(*RelatedProducts)(nil),          // 11: commerce.v1.RelatedProducts
+	(*FacetCountsRequest)(nil),       // 12: commerce.v1.FacetCountsRequest
+	(*FacetCountsResponse)(nil),      // 13: commerce.v1.FacetCountsResponse
+	(*FacetCountsResult)(nil),        // 14: commerce.v1.FacetCountsResult
+	(*SearchProductsRequest)(nil),    // 15: commerce.v1.SearchProductsRequest
+	(*SearchProductsResponse)(nil),   // 16: commerce.v1.SearchProductsResponse
+	(*SearchPage)(nil),               // 17: commerce.v1.SearchPage
+	(*Filter)(nil),                   // 18: commerce.v1.Filter
+	(*ValuesFilter)(nil),             // 19: commerce.v1.ValuesFilter
+	(*IntegerRange)(nil),             // 20: commerce.v1.IntegerRange
+	(*PriceRange)(nil),               // 21: commerce.v1.PriceRange
+	(*Facet)(nil),                    // 22: commerce.v1.Facet
+	(*ValuesFacet)(nil),              // 23: commerce.v1.ValuesFacet
+	(*IntegerBands)(nil),             // 24: commerce.v1.IntegerBands
+	(*PriceBands)(nil),               // 25: commerce.v1.PriceBands
+	(*FacetResult)(nil),              // 26: commerce.v1.FacetResult
+	(*FacetCount)(nil),               // 27: commerce.v1.FacetCount
+	(*IntegerBand)(nil),              // 28: commerce.v1.IntegerBand
+	(*PriceBand)(nil),                // 29: commerce.v1.PriceBand
+	(*Sort)(nil),                     // 30: commerce.v1.Sort
+	(*Relevance)(nil),                // 31: commerce.v1.Relevance
+	(*Newest)(nil),                   // 32: commerce.v1.Newest
+	(*PriceLowest)(nil),              // 33: commerce.v1.PriceLowest
+	(*PriceHighest)(nil),             // 34: commerce.v1.PriceHighest
+	(*CategoryRank)(nil),             // 35: commerce.v1.CategoryRank
+	(*ProductView)(nil),              // 36: commerce.v1.ProductView
+	(*VariantView)(nil),              // 37: commerce.v1.VariantView
+	(*ProductCard)(nil),              // 38: commerce.v1.ProductCard
+	(*CategoryPage)(nil),             // 39: commerce.v1.CategoryPage
+	(*Breadcrumb)(nil),               // 40: commerce.v1.Breadcrumb
+	(*CategoryRef)(nil),              // 41: commerce.v1.CategoryRef
+	(*Price)(nil),                    // 42: commerce.v1.Price
+	(*AttributeValue)(nil),           // 43: commerce.v1.AttributeValue
+	(*EnumSet)(nil),                  // 44: commerce.v1.EnumSet
+	(*ImportRequest)(nil),            // 45: commerce.v1.ImportRequest
+	(*ImportStart)(nil),              // 46: commerce.v1.ImportStart
+	(*ImportChunk)(nil),              // 47: commerce.v1.ImportChunk
+	(*ImportFinish)(nil),             // 48: commerce.v1.ImportFinish
+	(*ImportResponse)(nil),           // 49: commerce.v1.ImportResponse
+	(*ChunkAck)(nil),                 // 50: commerce.v1.ChunkAck
+	(*ImportDone)(nil),               // 51: commerce.v1.ImportDone
+	(*ApplyRequest)(nil),             // 52: commerce.v1.ApplyRequest
+	(*WriteOp)(nil),                  // 53: commerce.v1.WriteOp
+	(*ProductInput)(nil),             // 54: commerce.v1.ProductInput
+	(*VariantInput)(nil),             // 55: commerce.v1.VariantInput
+	(*DeleteProduct)(nil),            // 56: commerce.v1.DeleteProduct
+	(*SetPrice)(nil),                 // 57: commerce.v1.SetPrice
+	(*AdjustStock)(nil),              // 58: commerce.v1.AdjustStock
+	(*SetAvailability)(nil),          // 59: commerce.v1.SetAvailability
+	(*CategoryInput)(nil),            // 60: commerce.v1.CategoryInput
+	(*MoveCategory)(nil),             // 61: commerce.v1.MoveCategory
+	(*DeleteCategory)(nil),           // 62: commerce.v1.DeleteCategory
+	(*DefineAttribute)(nil),          // 63: commerce.v1.DefineAttribute
+	(*AddEnumValue)(nil),             // 64: commerce.v1.AddEnumValue
+	(*RenameEnumValue)(nil),          // 65: commerce.v1.RenameEnumValue
+	(*LinkCategory)(nil),             // 66: commerce.v1.LinkCategory
+	(*UnlinkCategory)(nil),           // 67: commerce.v1.UnlinkCategory
+	(*LinkRelated)(nil),              // 68: commerce.v1.LinkRelated
+	(*UnlinkRelated)(nil),            // 69: commerce.v1.UnlinkRelated
+	(*Ack)(nil),                      // 70: commerce.v1.Ack
+	(*OpResult)(nil),                 // 71: commerce.v1.OpResult
+	(*Done)(nil),                     // 72: commerce.v1.Done
+	(*ErrorDetail)(nil),              // 73: commerce.v1.ErrorDetail
+	(*TenantSuspended)(nil),          // 74: commerce.v1.TenantSuspended
+	(*InsufficientStock)(nil),        // 75: commerce.v1.InsufficientStock
+	(*SubscribeRequest)(nil),         // 76: commerce.v1.SubscribeRequest
+	(*Invalidation)(nil),             // 77: commerce.v1.Invalidation
+	(*Tag)(nil),                      // 78: commerce.v1.Tag
+	(*ListTenantsRequest)(nil),       // 79: commerce.v1.ListTenantsRequest
+	(*ListTenantsResponse)(nil),      // 80: commerce.v1.ListTenantsResponse
+	(*ListRecordsRequest)(nil),       // 81: commerce.v1.ListRecordsRequest
+	(*ListRecordsResponse)(nil),      // 82: commerce.v1.ListRecordsResponse
+	(*RecordSummary)(nil),            // 83: commerce.v1.RecordSummary
+	(*GetRecordRequest)(nil),         // 84: commerce.v1.GetRecordRequest
+	(*GetRecordResponse)(nil),        // 85: commerce.v1.GetRecordResponse
+	(*ProductRecord)(nil),            // 86: commerce.v1.ProductRecord
+	(*VariantRecord)(nil),            // 87: commerce.v1.VariantRecord
+	(*Membership)(nil),               // 88: commerce.v1.Membership
+	(*CategoryRecord)(nil),           // 89: commerce.v1.CategoryRecord
+	(*AttributeRecord)(nil),          // 90: commerce.v1.AttributeRecord
+	(*RawEntry)(nil),                 // 91: commerce.v1.RawEntry
+	(*ExplainAnswerRequest)(nil),     // 92: commerce.v1.ExplainAnswerRequest
+	(*Explanation)(nil),              // 93: commerce.v1.Explanation
+	(*RecentClosuresRequest)(nil),    // 94: commerce.v1.RecentClosuresRequest
+	(*RecentClosuresResponse)(nil),   // 95: commerce.v1.RecentClosuresResponse
+	(*Closure)(nil),                  // 96: commerce.v1.Closure
+	(*GetStatsRequest)(nil),          // 97: commerce.v1.GetStatsRequest
+	(*EngineStats)(nil),              // 98: commerce.v1.EngineStats
+	(*TenantStats)(nil),              // 99: commerce.v1.TenantStats
+	(*CreateTenantRequest)(nil),      // 100: commerce.v1.CreateTenantRequest
+	(*CreateTenantResponse)(nil),     // 101: commerce.v1.CreateTenantResponse
+	(*GetTenantRequest)(nil),         // 102: commerce.v1.GetTenantRequest
+	(*SetTenantSettingsRequest)(nil), // 103: commerce.v1.SetTenantSettingsRequest
+	(*SetTenantStatusRequest)(nil),   // 104: commerce.v1.SetTenantStatusRequest
+	(*TenantSettings)(nil),           // 105: commerce.v1.TenantSettings
+	(*TenantInfo)(nil),               // 106: commerce.v1.TenantInfo
+	nil,                              // 107: commerce.v1.ProductView.AttributesEntry
+	nil,                              // 108: commerce.v1.VariantView.AttributesEntry
+	nil,                              // 109: commerce.v1.ProductInput.AttributesEntry
+	nil,                              // 110: commerce.v1.VariantInput.AttributesEntry
+	nil,                              // 111: commerce.v1.ProductRecord.AttributesEntry
+	nil,                              // 112: commerce.v1.VariantRecord.AttributesEntry
 }
 var file_commerce_v1_commerce_proto_depIdxs = []int32{
-	35,  // 0: commerce.v1.GetProductResponse.product:type_name -> commerce.v1.ProductView
-	38,  // 1: commerce.v1.ListCategoryPageResponse.page:type_name -> commerce.v1.CategoryPage
-	10,  // 2: commerce.v1.RelatedBlockResponse.related:type_name -> commerce.v1.RelatedProducts
-	37,  // 3: commerce.v1.RelatedProducts.products:type_name -> commerce.v1.ProductCard
-	17,  // 4: commerce.v1.FacetCountsRequest.filters:type_name -> commerce.v1.Filter
-	21,  // 5: commerce.v1.FacetCountsRequest.facets:type_name -> commerce.v1.Facet
-	13,  // 6: commerce.v1.FacetCountsResponse.result:type_name -> commerce.v1.FacetCountsResult
-	25,  // 7: commerce.v1.FacetCountsResult.facets:type_name -> commerce.v1.FacetResult
-	17,  // 8: commerce.v1.SearchProductsRequest.filters:type_name -> commerce.v1.Filter
-	21,  // 9: commerce.v1.SearchProductsRequest.facets:type_name -> commerce.v1.Facet
-	29,  // 10: commerce.v1.SearchProductsRequest.sort:type_name -> commerce.v1.Sort
-	16,  // 11: commerce.v1.SearchProductsResponse.page:type_name -> commerce.v1.SearchPage
-	37,  // 12: commerce.v1.SearchPage.products:type_name -> commerce.v1.ProductCard
-	25,  // 13: commerce.v1.SearchPage.facets:type_name -> commerce.v1.FacetResult
-	18,  // 14: commerce.v1.Filter.values:type_name -> commerce.v1.ValuesFilter
-	19,  // 15: commerce.v1.Filter.integer:type_name -> commerce.v1.IntegerRange
-	20,  // 16: commerce.v1.Filter.price:type_name -> commerce.v1.PriceRange
-	22,  // 17: commerce.v1.Facet.values:type_name -> commerce.v1.ValuesFacet
-	23,  // 18: commerce.v1.Facet.integer:type_name -> commerce.v1.IntegerBands
-	24,  // 19: commerce.v1.Facet.price:type_name -> commerce.v1.PriceBands
-	26,  // 20: commerce.v1.FacetResult.counts:type_name -> commerce.v1.FacetCount
-	27,  // 21: commerce.v1.FacetCount.integer:type_name -> commerce.v1.IntegerBand
-	28,  // 22: commerce.v1.FacetCount.price:type_name -> commerce.v1.PriceBand
-	30,  // 23: commerce.v1.Sort.relevance:type_name -> commerce.v1.Relevance
-	31,  // 24: commerce.v1.Sort.newest:type_name -> commerce.v1.Newest
-	32,  // 25: commerce.v1.Sort.price_lowest:type_name -> commerce.v1.PriceLowest
-	33,  // 26: commerce.v1.Sort.price_highest:type_name -> commerce.v1.PriceHighest
-	34,  // 27: commerce.v1.Sort.category_rank:type_name -> commerce.v1.CategoryRank
-	100, // 28: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
-	36,  // 29: commerce.v1.ProductView.variants:type_name -> commerce.v1.VariantView
-	39,  // 30: commerce.v1.ProductView.breadcrumbs:type_name -> commerce.v1.Breadcrumb
-	41,  // 31: commerce.v1.ProductView.price_from:type_name -> commerce.v1.Price
-	101, // 32: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
-	41,  // 33: commerce.v1.VariantView.price:type_name -> commerce.v1.Price
-	41,  // 34: commerce.v1.ProductCard.price_from:type_name -> commerce.v1.Price
-	40,  // 35: commerce.v1.CategoryPage.breadcrumb:type_name -> commerce.v1.CategoryRef
-	37,  // 36: commerce.v1.CategoryPage.products:type_name -> commerce.v1.ProductCard
-	40,  // 37: commerce.v1.Breadcrumb.categories:type_name -> commerce.v1.CategoryRef
-	43,  // 38: commerce.v1.AttributeValue.enum_set:type_name -> commerce.v1.EnumSet
-	45,  // 39: commerce.v1.ImportRequest.start:type_name -> commerce.v1.ImportStart
-	46,  // 40: commerce.v1.ImportRequest.chunk:type_name -> commerce.v1.ImportChunk
-	47,  // 41: commerce.v1.ImportRequest.finish:type_name -> commerce.v1.ImportFinish
+	36,  // 0: commerce.v1.GetProductResponse.product:type_name -> commerce.v1.ProductView
+	39,  // 1: commerce.v1.ListCategoryPageResponse.page:type_name -> commerce.v1.CategoryPage
+	11,  // 2: commerce.v1.RelatedBlockResponse.related:type_name -> commerce.v1.RelatedProducts
+	38,  // 3: commerce.v1.RelatedProducts.products:type_name -> commerce.v1.ProductCard
+	18,  // 4: commerce.v1.FacetCountsRequest.filters:type_name -> commerce.v1.Filter
+	22,  // 5: commerce.v1.FacetCountsRequest.facets:type_name -> commerce.v1.Facet
+	14,  // 6: commerce.v1.FacetCountsResponse.result:type_name -> commerce.v1.FacetCountsResult
+	26,  // 7: commerce.v1.FacetCountsResult.facets:type_name -> commerce.v1.FacetResult
+	18,  // 8: commerce.v1.SearchProductsRequest.filters:type_name -> commerce.v1.Filter
+	22,  // 9: commerce.v1.SearchProductsRequest.facets:type_name -> commerce.v1.Facet
+	30,  // 10: commerce.v1.SearchProductsRequest.sort:type_name -> commerce.v1.Sort
+	17,  // 11: commerce.v1.SearchProductsResponse.page:type_name -> commerce.v1.SearchPage
+	38,  // 12: commerce.v1.SearchPage.products:type_name -> commerce.v1.ProductCard
+	26,  // 13: commerce.v1.SearchPage.facets:type_name -> commerce.v1.FacetResult
+	19,  // 14: commerce.v1.Filter.values:type_name -> commerce.v1.ValuesFilter
+	20,  // 15: commerce.v1.Filter.integer:type_name -> commerce.v1.IntegerRange
+	21,  // 16: commerce.v1.Filter.price:type_name -> commerce.v1.PriceRange
+	23,  // 17: commerce.v1.Facet.values:type_name -> commerce.v1.ValuesFacet
+	24,  // 18: commerce.v1.Facet.integer:type_name -> commerce.v1.IntegerBands
+	25,  // 19: commerce.v1.Facet.price:type_name -> commerce.v1.PriceBands
+	27,  // 20: commerce.v1.FacetResult.counts:type_name -> commerce.v1.FacetCount
+	28,  // 21: commerce.v1.FacetCount.integer:type_name -> commerce.v1.IntegerBand
+	29,  // 22: commerce.v1.FacetCount.price:type_name -> commerce.v1.PriceBand
+	31,  // 23: commerce.v1.Sort.relevance:type_name -> commerce.v1.Relevance
+	32,  // 24: commerce.v1.Sort.newest:type_name -> commerce.v1.Newest
+	33,  // 25: commerce.v1.Sort.price_lowest:type_name -> commerce.v1.PriceLowest
+	34,  // 26: commerce.v1.Sort.price_highest:type_name -> commerce.v1.PriceHighest
+	35,  // 27: commerce.v1.Sort.category_rank:type_name -> commerce.v1.CategoryRank
+	107, // 28: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
+	37,  // 29: commerce.v1.ProductView.variants:type_name -> commerce.v1.VariantView
+	40,  // 30: commerce.v1.ProductView.breadcrumbs:type_name -> commerce.v1.Breadcrumb
+	42,  // 31: commerce.v1.ProductView.price_from:type_name -> commerce.v1.Price
+	108, // 32: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
+	42,  // 33: commerce.v1.VariantView.price:type_name -> commerce.v1.Price
+	42,  // 34: commerce.v1.ProductCard.price_from:type_name -> commerce.v1.Price
+	41,  // 35: commerce.v1.CategoryPage.breadcrumb:type_name -> commerce.v1.CategoryRef
+	38,  // 36: commerce.v1.CategoryPage.products:type_name -> commerce.v1.ProductCard
+	41,  // 37: commerce.v1.Breadcrumb.categories:type_name -> commerce.v1.CategoryRef
+	44,  // 38: commerce.v1.AttributeValue.enum_set:type_name -> commerce.v1.EnumSet
+	46,  // 39: commerce.v1.ImportRequest.start:type_name -> commerce.v1.ImportStart
+	47,  // 40: commerce.v1.ImportRequest.chunk:type_name -> commerce.v1.ImportChunk
+	48,  // 41: commerce.v1.ImportRequest.finish:type_name -> commerce.v1.ImportFinish
 	0,   // 42: commerce.v1.ImportStart.mode:type_name -> commerce.v1.ImportMode
-	52,  // 43: commerce.v1.ImportChunk.ops:type_name -> commerce.v1.WriteOp
-	49,  // 44: commerce.v1.ImportResponse.chunk:type_name -> commerce.v1.ChunkAck
-	50,  // 45: commerce.v1.ImportResponse.done:type_name -> commerce.v1.ImportDone
-	69,  // 46: commerce.v1.ChunkAck.ack:type_name -> commerce.v1.Ack
-	52,  // 47: commerce.v1.ApplyRequest.ops:type_name -> commerce.v1.WriteOp
-	53,  // 48: commerce.v1.WriteOp.upsert_product:type_name -> commerce.v1.ProductInput
-	55,  // 49: commerce.v1.WriteOp.delete_product:type_name -> commerce.v1.DeleteProduct
-	56,  // 50: commerce.v1.WriteOp.set_price:type_name -> commerce.v1.SetPrice
-	57,  // 51: commerce.v1.WriteOp.adjust_stock:type_name -> commerce.v1.AdjustStock
-	58,  // 52: commerce.v1.WriteOp.set_availability:type_name -> commerce.v1.SetAvailability
-	59,  // 53: commerce.v1.WriteOp.put_category:type_name -> commerce.v1.CategoryInput
-	60,  // 54: commerce.v1.WriteOp.move_category:type_name -> commerce.v1.MoveCategory
-	61,  // 55: commerce.v1.WriteOp.delete_category:type_name -> commerce.v1.DeleteCategory
-	62,  // 56: commerce.v1.WriteOp.define_attribute:type_name -> commerce.v1.DefineAttribute
-	63,  // 57: commerce.v1.WriteOp.add_enum_value:type_name -> commerce.v1.AddEnumValue
-	64,  // 58: commerce.v1.WriteOp.rename_enum_value:type_name -> commerce.v1.RenameEnumValue
-	65,  // 59: commerce.v1.WriteOp.link_category:type_name -> commerce.v1.LinkCategory
-	66,  // 60: commerce.v1.WriteOp.unlink_category:type_name -> commerce.v1.UnlinkCategory
-	67,  // 61: commerce.v1.WriteOp.link_related:type_name -> commerce.v1.LinkRelated
-	68,  // 62: commerce.v1.WriteOp.unlink_related:type_name -> commerce.v1.UnlinkRelated
+	53,  // 43: commerce.v1.ImportChunk.ops:type_name -> commerce.v1.WriteOp
+	50,  // 44: commerce.v1.ImportResponse.chunk:type_name -> commerce.v1.ChunkAck
+	51,  // 45: commerce.v1.ImportResponse.done:type_name -> commerce.v1.ImportDone
+	70,  // 46: commerce.v1.ChunkAck.ack:type_name -> commerce.v1.Ack
+	53,  // 47: commerce.v1.ApplyRequest.ops:type_name -> commerce.v1.WriteOp
+	54,  // 48: commerce.v1.WriteOp.upsert_product:type_name -> commerce.v1.ProductInput
+	56,  // 49: commerce.v1.WriteOp.delete_product:type_name -> commerce.v1.DeleteProduct
+	57,  // 50: commerce.v1.WriteOp.set_price:type_name -> commerce.v1.SetPrice
+	58,  // 51: commerce.v1.WriteOp.adjust_stock:type_name -> commerce.v1.AdjustStock
+	59,  // 52: commerce.v1.WriteOp.set_availability:type_name -> commerce.v1.SetAvailability
+	60,  // 53: commerce.v1.WriteOp.put_category:type_name -> commerce.v1.CategoryInput
+	61,  // 54: commerce.v1.WriteOp.move_category:type_name -> commerce.v1.MoveCategory
+	62,  // 55: commerce.v1.WriteOp.delete_category:type_name -> commerce.v1.DeleteCategory
+	63,  // 56: commerce.v1.WriteOp.define_attribute:type_name -> commerce.v1.DefineAttribute
+	64,  // 57: commerce.v1.WriteOp.add_enum_value:type_name -> commerce.v1.AddEnumValue
+	65,  // 58: commerce.v1.WriteOp.rename_enum_value:type_name -> commerce.v1.RenameEnumValue
+	66,  // 59: commerce.v1.WriteOp.link_category:type_name -> commerce.v1.LinkCategory
+	67,  // 60: commerce.v1.WriteOp.unlink_category:type_name -> commerce.v1.UnlinkCategory
+	68,  // 61: commerce.v1.WriteOp.link_related:type_name -> commerce.v1.LinkRelated
+	69,  // 62: commerce.v1.WriteOp.unlink_related:type_name -> commerce.v1.UnlinkRelated
 	1,   // 63: commerce.v1.ProductInput.status:type_name -> commerce.v1.Status
-	102, // 64: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
-	54,  // 65: commerce.v1.ProductInput.variants:type_name -> commerce.v1.VariantInput
-	103, // 66: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
-	41,  // 67: commerce.v1.VariantInput.price:type_name -> commerce.v1.Price
-	41,  // 68: commerce.v1.SetPrice.price:type_name -> commerce.v1.Price
+	109, // 64: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
+	55,  // 65: commerce.v1.ProductInput.variants:type_name -> commerce.v1.VariantInput
+	110, // 66: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
+	42,  // 67: commerce.v1.VariantInput.price:type_name -> commerce.v1.Price
+	42,  // 68: commerce.v1.SetPrice.price:type_name -> commerce.v1.Price
 	2,   // 69: commerce.v1.DefineAttribute.kind:type_name -> commerce.v1.AttributeKind
-	70,  // 70: commerce.v1.Ack.results:type_name -> commerce.v1.OpResult
-	71,  // 71: commerce.v1.OpResult.done:type_name -> commerce.v1.Done
-	71,  // 72: commerce.v1.OpResult.created:type_name -> commerce.v1.Done
-	71,  // 73: commerce.v1.OpResult.updated:type_name -> commerce.v1.Done
-	73,  // 74: commerce.v1.ErrorDetail.insufficient_stock:type_name -> commerce.v1.InsufficientStock
-	76,  // 75: commerce.v1.Invalidation.tags:type_name -> commerce.v1.Tag
-	3,   // 76: commerce.v1.ListRecordsRequest.kind:type_name -> commerce.v1.RecordKind
-	81,  // 77: commerce.v1.ListRecordsResponse.records:type_name -> commerce.v1.RecordSummary
-	3,   // 78: commerce.v1.GetRecordRequest.kind:type_name -> commerce.v1.RecordKind
-	89,  // 79: commerce.v1.GetRecordResponse.entries:type_name -> commerce.v1.RawEntry
-	84,  // 80: commerce.v1.GetRecordResponse.product:type_name -> commerce.v1.ProductRecord
-	87,  // 81: commerce.v1.GetRecordResponse.category:type_name -> commerce.v1.CategoryRecord
-	88,  // 82: commerce.v1.GetRecordResponse.attribute:type_name -> commerce.v1.AttributeRecord
-	1,   // 83: commerce.v1.ProductRecord.status:type_name -> commerce.v1.Status
-	104, // 84: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
-	85,  // 85: commerce.v1.ProductRecord.variants:type_name -> commerce.v1.VariantRecord
-	86,  // 86: commerce.v1.ProductRecord.categories:type_name -> commerce.v1.Membership
-	105, // 87: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
-	41,  // 88: commerce.v1.VariantRecord.price:type_name -> commerce.v1.Price
-	2,   // 89: commerce.v1.AttributeRecord.kind:type_name -> commerce.v1.AttributeKind
-	4,   // 90: commerce.v1.ExplainAnswerRequest.get_product:type_name -> commerce.v1.GetProductRequest
-	6,   // 91: commerce.v1.ExplainAnswerRequest.list_category_page:type_name -> commerce.v1.ListCategoryPageRequest
-	8,   // 92: commerce.v1.ExplainAnswerRequest.related_block:type_name -> commerce.v1.RelatedBlockRequest
-	76,  // 93: commerce.v1.Explanation.tags:type_name -> commerce.v1.Tag
-	94,  // 94: commerce.v1.RecentClosuresResponse.closures:type_name -> commerce.v1.Closure
-	76,  // 95: commerce.v1.Closure.changed:type_name -> commerce.v1.Tag
-	97,  // 96: commerce.v1.EngineStats.tenant:type_name -> commerce.v1.TenantStats
-	42,  // 97: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	42,  // 98: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	42,  // 99: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	42,  // 100: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	42,  // 101: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	42,  // 102: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	4,   // 103: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
-	6,   // 104: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
-	8,   // 105: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
-	11,  // 106: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
-	14,  // 107: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
-	51,  // 108: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
-	44,  // 109: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
-	74,  // 110: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
-	77,  // 111: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
-	79,  // 112: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
-	82,  // 113: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
-	90,  // 114: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
-	92,  // 115: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
-	95,  // 116: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
-	98,  // 117: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
-	5,   // 118: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
-	7,   // 119: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
-	9,   // 120: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
-	12,  // 121: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
-	15,  // 122: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
-	69,  // 123: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
-	48,  // 124: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
-	75,  // 125: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
-	78,  // 126: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
-	80,  // 127: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
-	83,  // 128: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
-	91,  // 129: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
-	93,  // 130: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
-	96,  // 131: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
-	99,  // 132: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
-	118, // [118:133] is the sub-list for method output_type
-	103, // [103:118] is the sub-list for method input_type
-	103, // [103:103] is the sub-list for extension type_name
-	103, // [103:103] is the sub-list for extension extendee
-	0,   // [0:103] is the sub-list for field type_name
+	71,  // 70: commerce.v1.Ack.results:type_name -> commerce.v1.OpResult
+	72,  // 71: commerce.v1.OpResult.done:type_name -> commerce.v1.Done
+	72,  // 72: commerce.v1.OpResult.created:type_name -> commerce.v1.Done
+	72,  // 73: commerce.v1.OpResult.updated:type_name -> commerce.v1.Done
+	75,  // 74: commerce.v1.ErrorDetail.insufficient_stock:type_name -> commerce.v1.InsufficientStock
+	74,  // 75: commerce.v1.ErrorDetail.tenant_suspended:type_name -> commerce.v1.TenantSuspended
+	78,  // 76: commerce.v1.Invalidation.tags:type_name -> commerce.v1.Tag
+	3,   // 77: commerce.v1.ListRecordsRequest.kind:type_name -> commerce.v1.RecordKind
+	83,  // 78: commerce.v1.ListRecordsResponse.records:type_name -> commerce.v1.RecordSummary
+	3,   // 79: commerce.v1.GetRecordRequest.kind:type_name -> commerce.v1.RecordKind
+	91,  // 80: commerce.v1.GetRecordResponse.entries:type_name -> commerce.v1.RawEntry
+	86,  // 81: commerce.v1.GetRecordResponse.product:type_name -> commerce.v1.ProductRecord
+	89,  // 82: commerce.v1.GetRecordResponse.category:type_name -> commerce.v1.CategoryRecord
+	90,  // 83: commerce.v1.GetRecordResponse.attribute:type_name -> commerce.v1.AttributeRecord
+	1,   // 84: commerce.v1.ProductRecord.status:type_name -> commerce.v1.Status
+	111, // 85: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
+	87,  // 86: commerce.v1.ProductRecord.variants:type_name -> commerce.v1.VariantRecord
+	88,  // 87: commerce.v1.ProductRecord.categories:type_name -> commerce.v1.Membership
+	112, // 88: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
+	42,  // 89: commerce.v1.VariantRecord.price:type_name -> commerce.v1.Price
+	2,   // 90: commerce.v1.AttributeRecord.kind:type_name -> commerce.v1.AttributeKind
+	5,   // 91: commerce.v1.ExplainAnswerRequest.get_product:type_name -> commerce.v1.GetProductRequest
+	7,   // 92: commerce.v1.ExplainAnswerRequest.list_category_page:type_name -> commerce.v1.ListCategoryPageRequest
+	9,   // 93: commerce.v1.ExplainAnswerRequest.related_block:type_name -> commerce.v1.RelatedBlockRequest
+	78,  // 94: commerce.v1.Explanation.tags:type_name -> commerce.v1.Tag
+	96,  // 95: commerce.v1.RecentClosuresResponse.closures:type_name -> commerce.v1.Closure
+	78,  // 96: commerce.v1.Closure.changed:type_name -> commerce.v1.Tag
+	99,  // 97: commerce.v1.EngineStats.tenant:type_name -> commerce.v1.TenantStats
+	105, // 98: commerce.v1.SetTenantSettingsRequest.settings:type_name -> commerce.v1.TenantSettings
+	4,   // 99: commerce.v1.SetTenantStatusRequest.status:type_name -> commerce.v1.TenantStatus
+	4,   // 100: commerce.v1.TenantInfo.status:type_name -> commerce.v1.TenantStatus
+	105, // 101: commerce.v1.TenantInfo.settings:type_name -> commerce.v1.TenantSettings
+	105, // 102: commerce.v1.TenantInfo.in_effect:type_name -> commerce.v1.TenantSettings
+	43,  // 103: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	43,  // 104: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	43,  // 105: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	43,  // 106: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	43,  // 107: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	43,  // 108: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	5,   // 109: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
+	7,   // 110: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
+	9,   // 111: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
+	12,  // 112: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
+	15,  // 113: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
+	52,  // 114: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
+	45,  // 115: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
+	76,  // 116: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
+	79,  // 117: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
+	81,  // 118: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
+	84,  // 119: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
+	92,  // 120: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
+	94,  // 121: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
+	97,  // 122: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
+	100, // 123: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
+	102, // 124: commerce.v1.Admin.GetTenant:input_type -> commerce.v1.GetTenantRequest
+	103, // 125: commerce.v1.Admin.SetTenantSettings:input_type -> commerce.v1.SetTenantSettingsRequest
+	104, // 126: commerce.v1.Admin.SetTenantStatus:input_type -> commerce.v1.SetTenantStatusRequest
+	6,   // 127: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
+	8,   // 128: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
+	10,  // 129: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
+	13,  // 130: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
+	16,  // 131: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
+	70,  // 132: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
+	49,  // 133: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
+	77,  // 134: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
+	80,  // 135: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
+	82,  // 136: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
+	85,  // 137: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
+	93,  // 138: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
+	95,  // 139: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
+	98,  // 140: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
+	101, // 141: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
+	106, // 142: commerce.v1.Admin.GetTenant:output_type -> commerce.v1.TenantInfo
+	106, // 143: commerce.v1.Admin.SetTenantSettings:output_type -> commerce.v1.TenantInfo
+	106, // 144: commerce.v1.Admin.SetTenantStatus:output_type -> commerce.v1.TenantInfo
+	127, // [127:145] is the sub-list for method output_type
+	109, // [109:127] is the sub-list for method input_type
+	109, // [109:109] is the sub-list for extension type_name
+	109, // [109:109] is the sub-list for extension extendee
+	0,   // [0:109] is the sub-list for field type_name
 }
 
 func init() { file_commerce_v1_commerce_proto_init() }
@@ -7730,8 +8194,9 @@ func file_commerce_v1_commerce_proto_init() {
 	}
 	file_commerce_v1_commerce_proto_msgTypes[68].OneofWrappers = []any{
 		(*ErrorDetail_InsufficientStock)(nil),
+		(*ErrorDetail_TenantSuspended)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[72].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[73].OneofWrappers = []any{
 		(*Tag_Product)(nil),
 		(*Tag_ProductCard)(nil),
 		(*Tag_Related)(nil),
@@ -7739,26 +8204,27 @@ func file_commerce_v1_commerce_proto_init() {
 		(*Tag_CategoryMembers)(nil),
 		(*Tag_Attribute)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[79].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[80].OneofWrappers = []any{
 		(*GetRecordResponse_Product)(nil),
 		(*GetRecordResponse_Category)(nil),
 		(*GetRecordResponse_Attribute)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[81].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[83].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[86].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[82].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[84].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[87].OneofWrappers = []any{
 		(*ExplainAnswerRequest_GetProduct)(nil),
 		(*ExplainAnswerRequest_ListCategoryPage)(nil),
 		(*ExplainAnswerRequest_RelatedBlock)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[92].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[93].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[100].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_v1_commerce_proto_rawDesc), len(file_commerce_v1_commerce_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   102,
+			NumEnums:      5,
+			NumMessages:   108,
 			NumExtensions: 0,
 			NumServices:   5,
 		},
