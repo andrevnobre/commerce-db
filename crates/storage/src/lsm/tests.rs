@@ -497,3 +497,41 @@ fn compaction_keeps_reads_to_a_few_tables() {
     assert!(stats.table_bytes < 20 * 200, "{} bytes", stats.table_bytes);
     assert_eq!(all(&storage).len(), 19);
 }
+
+#[test]
+fn a_deletion_keeps_hiding_a_key_in_a_frozen_memtable() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    storage.put("k", "v").unwrap();
+    // Frozen, and not yet flushed: the put waits in an older memtable.
+    {
+        let mut writer = storage.shared.writer.lock().unwrap();
+        storage.shared.freeze(&mut writer, false).unwrap();
+    }
+    storage.delete("k").unwrap();
+    assert_eq!(storage.get(b"k").unwrap(), None);
+    storage.flush().unwrap();
+    assert_eq!(storage.get(b"k").unwrap(), None);
+    drop(storage);
+    assert_eq!(open(&dir).get(b"k").unwrap(), None);
+}
+
+#[test]
+fn keys_born_and_deleted_in_the_memtable_leave_nothing() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(
+        &dir,
+        LsmOptions {
+            memtable_size: 1 << 20,
+            ..tiny(false)
+        },
+    );
+    for i in 0..1000 {
+        let mut batch = WriteBatch::new();
+        batch.put(format!("rank/{i:04}"), "").unwrap();
+        storage.write(batch).unwrap();
+        storage.delete(format!("rank/{i:04}")).unwrap();
+    }
+    assert_eq!(storage.stats().unwrap().memtable_bytes, 0);
+    assert!(all(&storage).is_empty());
+}

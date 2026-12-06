@@ -39,6 +39,12 @@ SDKs without notice: nothing here is for production yet.
   are dropped; a table that overlaps nothing below moves down unwritten.
   Compaction reads around the block cache. The benchmark reports exact
   write amplification for the LSM (#67).
+- The memtable prunes as it is written: versions no live snapshot can
+  see go, and a deletion that hides nothing older goes too, so a
+  best-sellers listing whose ranks keep changing no longer walks over
+  dead keys. Page 1's p99 under continuous rank changes stays under
+  300 µs, where it reached 1.03 ms (`bench --example ranks`). A memtable
+  is also frozen once its log reaches four times its size (#68).
 
 ## v0.2.0 — 2026-12-05
 

@@ -1335,9 +1335,11 @@ tables at its snapshot's sequence number. There is no compaction yet
    flush keeps only the newest version of each key, deletions included:
    a snapshot taken before the freeze keeps reading the memtable itself,
    and one taken after reads at a sequence number past every version in
-   it. So snapshots need no registry; each holds the `Version` it
-   started from — its memtables and tables, by pointer — which keeps
-   them alive until it is dropped. Tests flush on the writing thread
+   it. Each snapshot holds the `Version` it started from — its
+   memtables and tables, by pointer — which keeps them alive until it is
+   dropped. (Snapshots needed no registry for this; #68 brought one back
+   for pruning the active memtable, [below](#tombstones-on-hot-ranges).)
+   Tests flush on the writing thread
    instead, so that a crash after a given number of changes is
    deterministic.
 3. **The manifest is one small file, rewritten whole and committed by a
@@ -1463,6 +1465,74 @@ two tables in level 0 to read, so the histories now use 3; and a move
 that left the table in its level was never reached, since no history
 made a table overlap nothing below, so a test now makes one — and the
 bug then loops forever, which the test run's timeout reports.
+
+### Tombstones on hot ranges
+
+A best-sellers listing is a scan of `(t, CategoryMembers, c, rank, p)`,
+and a rank change deletes one key and writes another
+([§15](#two-storage-level-hazards-specific-to-peak)). The products that
+move most are near the top, so the deletions gather at the start of the
+range page 1 reads. #68 measured it with `cargo run --release -p bench
+--example ranks`: one category of 2,000 products, rounds of 1,000 swaps
+among the top ranks, page 1 (24 products) read 300 times after each.
+On the LSM as #67 left it, page 1's p99 climbed from 80 µs to 1.03 ms
+as the memtable filled, fell at each flush and climbed again; on
+`LogStorage`, whose index drops a deleted key at once, it stayed under
+265 µs. Four decisions:
+
+1. **The memtable prunes as it is written.** The cost was not in the
+   tables but in the memtable, which kept every version: each dead key
+   left its put and its deletion on the scan's path. Now a write prunes
+   the keys it touches as `LogStorage`'s index does — of the versions at
+   or before the oldest live snapshot, only the newest stays — and a
+   deletion left alone is dropped as well when no older memtable or table
+   can hold its key (a frozen memtable has it, or a table's range and
+   Bloom filter allow it). A rank key born and deleted in one memtable
+   leaves nothing. That needs to know the oldest live snapshot, so
+   snapshots register their sequence number again, under the state lock;
+   the write reads the horizon and inserts under the same lock, so no
+   snapshot appears in between. Because the catalog reads from a snapshot
+   while it writes, the horizon always trails the batch by one, and keys
+   whose pruning had to wait are queued, in sequence order, and pruned
+   by a later write once the horizon passes them. Since the memtable can
+   then stay small while its log keeps growing, a memtable is also frozen
+   once the log behind it reaches four times the memtable size, and a
+   frozen memtable that pruning emptied flushes nothing but its point in
+   the log.
+2. **The rank stays in the key.** Out of the key, page 1 would read and
+   sort the whole category, and the shape cache would not save it at
+   peak, when every rank change invalidates the page. Coarser rank steps
+   in the key would leave fewer deletions, but every page would have to
+   sort inside buckets, and a big jump still makes one. With pruning,
+   the ordered scan keeps its cost.
+3. **No sooner compaction of deletion-heavy tables, for now.** After
+   pruning, the deletions that survive are the ones that must: one per
+   key an older table holds. Level 0 compacts into level 1 at four
+   tables, and at the bottom of the data that drops them. A store large
+   enough to keep deletions in deep levels may need RocksDB's rule —
+   compact a table whose deletions are dense — and each table already
+   counts its deletions, but no measurement asks for it yet.
+4. **No range deletes.** A range delete marks a whole span deleted at
+   once; it is what dropping a category or a tenant would want, but a
+   rank change deletes one key, and those bulk deletions are rare.
+
+The bound: **page 1's p99 stays under 300 µs** through 40,000 swaps,
+both with 4 MiB memtables and with 256 KiB ones that flush and compact
+during the run. The worst p99 of a round, over three runs with 4 MiB
+memtables, was 205, 217 and 279 µs, and 209 µs with 256 KiB ones;
+`LogStorage`'s own worst on the same benchmark is 262 µs, and the LSM
+before pruning reached 1.03 ms
+([benchmarks](benchmarks.md#best-sellers-under-rank-changes-2026-12-06-68)).
+A first draft of this bound said 250 µs, from every fourth round of one
+run; the worst round of all of them, rerun, did not hold it, so the bound
+was set from the worst rounds of several runs instead. The catalog benchmark lost nothing: write amplification fell from 1.36
+to 1.17, since dead versions no longer reach the tables.
+
+Six bugs were planted in the pruning. Five were caught at once; the
+sixth, forgetting frozen memtables when deciding a deletion hides
+nothing, was not, because without background threads a frozen memtable
+is flushed at once and is never there when a deletion arrives. A test
+now freezes one by hand and deletes its key.
 
 ### Where "from scratch" stops
 
