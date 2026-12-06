@@ -59,7 +59,8 @@ pub(crate) struct Recovered {
 ///
 /// `after` is the last batch already kept elsewhere — in the LSM, in table
 /// files — or [`SeqNo::ZERO`]. Segments holding only batches up to it are
-/// removed unread, and the log must continue right after it.
+/// removed unread; the batches up to it in the first segment left are read
+/// and checked but not applied; and the log must reach at least `after`.
 pub(crate) fn recover(
     dir: &Dir,
     after: SeqNo,
@@ -119,20 +120,31 @@ pub(crate) fn recover(
             }
         }
         segments = live;
-        last_seq = after;
+        // The first segment left may still hold batches up to `after`: the
+        // storage does not start a segment where its flushes end. Replay
+        // checks them, in order, but does not apply them.
+        last_seq = match segments.first() {
+            Some((first, _)) if *first <= after => SeqNo::new(first.get() - 1),
+            _ => after,
+        };
     }
 
-    let recovered = replay_segments(dir, segments, last_seq, apply)?;
+    let mut recovered = replay_segments(dir, segments, last_seq, after, apply)?;
+    recovered.last_seq = recovered.last_seq.max(after);
     // Only once everything replayed: a log that refuses to open is left as
     // it was found.
     segment::remove_all(dir, &covered)?;
     Ok(recovered)
 }
 
+/// Replays `segments`, which must continue right after `last_seq`, into
+/// `apply` — all but the batches up to `skip_through`, which are checked
+/// and passed over.
 fn replay_segments(
     dir: &Dir,
     segments: Vec<(SeqNo, PathBuf)>,
     mut last_seq: SeqNo,
+    skip_through: SeqNo,
     apply: &mut impl FnMut(RecoveredBatch) -> Result<()>,
 ) -> Result<Recovered> {
     let count = segments.len();
@@ -165,14 +177,16 @@ fn replay_segments(
         while offset < data.len() {
             match record::decode(&data[offset..]) {
                 Some(record) if record.seq == last_seq.next() => {
-                    apply(RecoveredBatch {
-                        seq: record.seq,
-                        ops: record.ops,
-                        position: Position {
-                            segment: id,
-                            offset: offset as u64,
-                        },
-                    })?;
+                    if record.seq > skip_through {
+                        apply(RecoveredBatch {
+                            seq: record.seq,
+                            ops: record.ops,
+                            position: Position {
+                                segment: id,
+                                offset: offset as u64,
+                            },
+                        })?;
+                    }
                     last_seq = record.seq;
                     offset += record.len;
                 }

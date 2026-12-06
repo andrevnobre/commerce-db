@@ -7,6 +7,74 @@ do not compare; numbers from the same machine and command do.
 
 ## Storage
 
+### M3: v0 against the LSM, 2026-12-06 (#71)
+
+Machine: Apple M3 Pro, 36 GB, internal SSD, macOS 26.7.3. Both storages,
+one after the other, same seed. Write latencies are the medians of three
+runs each, because a sync on this machine jumps between two modes, about
+1.8 and 2.9 ms at the median, from run to run, for both storages alike
+([design](design.md#the-comparison-with-v0)).
+
+```sh
+cargo run --release -p bench -- --storage lsm [--products 100000]
+cargo run --release -p bench -- --storage log [--products 100000]
+cargo run --release -p bench --example write_latency
+```
+
+**10,000 products** (223,034 live keys, 7.9 MiB live, 378.6 MiB asked to
+be written):
+
+| | LSM | LogStorage |
+|---|---|---|
+| write p50, three runs | 2.93 / 1.84 / 2.88 ms | 2.85 / 1.73 / 1.78 ms |
+| write p99, three runs | 4.15 / 4.05 / 4.11 ms | 5.14 / 4.01 / 4.00 ms |
+| load | 4.96 s | 4.69 s |
+| point read p50 / p99 | 1.7 / 13.0 µs | **1.3 / 2.5 µs** |
+| missing key p50 | 417 ns | **166 ns** |
+| scan of 50, p50 | 49.7 µs | **31.0 µs** |
+| heap held | **2.0 MiB** | 86.3 MiB |
+| reopen | **33 ms** | 534 ms |
+| disk after the writes | **17.9 MiB** | 382.9 MiB |
+| disk after compaction | **8.6 MiB** | 11.0 MiB |
+| import | 1,958 products/s | **2,272 products/s** |
+| unchanged re-sync | 2,448 products/s | **2,608 products/s** |
+| write amplification | 1.17, counted | at least 1.04 |
+
+**100,000 products** (2,189,212 live keys, 74.7 MiB live, 6.05 GiB asked
+to be written), one run each:
+
+| | LSM | LogStorage |
+|---|---|---|
+| write p50 / p99 | 2.97 / 5.70 ms | 3.00 / 4.05 ms |
+| load | 57.8 s | 52.8 s |
+| point read p50 / p99 | 4.9 / 139.3 µs | **3.0 / 61.7 µs** |
+| missing key p50 | 459 ns | **167 ns** |
+| scan of 50, p50 | 158.7 µs | **33.0 µs** |
+| heap held | **24.1 MiB** | 851.8 MiB |
+| reopen | **83 ms** | 8.32 s |
+| disk after the writes | **94.1 MiB** | 6.09 GiB |
+| disk after compaction | **95.4 MiB** | 113.0 MiB |
+| import | 1,557 products/s | **2,138 products/s** |
+| unchanged re-sync | 2,405 products/s | **2,956 products/s** |
+| write amplification | 1.27, counted | at least 1.02 |
+
+What it says:
+
+- **The LSM does what M3 was for.** Memory held 35 times smaller, reopen
+  100 times faster, and the disk never holds dead data waiting for a
+  rewrite by hand: 94 MiB where `LogStorage` held 6 GiB until compacted.
+- **It reads slower.** `LogStorage` keeps every key in memory and goes
+  to disk once; the LSM asks memtables, level 0 and a table per level.
+  Point reads stay in microseconds; scans are about 5 times slower on the
+  larger catalog.
+- **It imports slower**, 14 to 27%: each chunk's batch also feeds flushes
+  and compaction.
+- **Writes are a sync on both.** After #71, the two are level within the
+  run-to-run spread of the sync itself.
+- **The hazards M3 named have their own runs**, below: tombstones under
+  rank changes (#68), a write burst (#69) and an import beside the
+  write-to-visible probe (#70).
+
 ### `LogStorage` (v0), 2026-12-05 — the M3 baseline
 
 Machine: Apple M3 Pro, 36 GB, internal SSD, macOS 26.7.3.
