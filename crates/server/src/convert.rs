@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use catalog::{
-    Ack, AttributeKind, AttributeValue, Attributes, CategoryInput, Link, OpResult, Price,
+    Ack, AttributeKind, AttributeValue, Attributes, CategoryInput, History, Link, OpResult, Price,
     ProductInput, Status, Unlink, VariantInput, Version, WriteOp,
 };
 use shapes::{CategoryPage, CategoryRef, ProductCard, ProductView, VariantView};
@@ -15,18 +15,20 @@ use crate::proto;
 
 // ---- Out: answers -----------------------------------------------------------
 
-pub(crate) fn version(version: Version) -> Vec<u8> {
-    version.to_bytes()
+pub(crate) fn version(version: Version, history: History) -> Vec<u8> {
+    version.to_bytes(history)
 }
 
-/// A version from a request: empty for none.
-pub(crate) fn at_least(bytes: &[u8]) -> Result<Option<Version>, Failure> {
+/// A version from a request: empty for none. One from another tenant or
+/// another database, or from before versions were per tenant, is invalid:
+/// waiting for it would never end.
+pub(crate) fn at_least(bytes: &[u8], history: History) -> Result<Option<Version>, Failure> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    Version::from_bytes(bytes)
+    Version::from_bytes(bytes, history)
         .map(Some)
-        .map_err(|_| Failure::invalid_argument("not a version this server issued"))
+        .map_err(|error| Failure::invalid_argument(format!("at_least: {error}")))
 }
 
 fn price(price: &Price) -> proto::Price {
@@ -112,7 +114,7 @@ pub(crate) fn category_page(page: &CategoryPage) -> proto::CategoryPage {
     }
 }
 
-pub(crate) fn ack(ack: &Ack) -> proto::Ack {
+pub(crate) fn ack(ack: &Ack, history: History) -> proto::Ack {
     use proto::op_result::Result as Outcome;
     let results = ack
         .results
@@ -132,7 +134,7 @@ pub(crate) fn ack(ack: &Ack) -> proto::Ack {
         .collect();
     proto::Ack {
         results,
-        version: version(ack.version),
+        version: version(ack.version, history),
         replayed: ack.replayed,
     }
 }
@@ -490,7 +492,7 @@ pub(crate) fn tag(tag: &catalog::Tag) -> proto::Tag {
     proto::Tag { kind: Some(kind) }
 }
 
-pub(crate) fn closure(closure: &shapes::Closure) -> proto::Closure {
+pub(crate) fn closure(closure: &shapes::Closure, history: History) -> proto::Closure {
     let at = closure
         .at
         .duration_since(std::time::UNIX_EPOCH)
@@ -498,7 +500,7 @@ pub(crate) fn closure(closure: &shapes::Closure) -> proto::Closure {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         });
     proto::Closure {
-        version: version(closure.version),
+        version: version(closure.version, history),
         changed: closure.changed.iter().map(tag).collect(),
         dropped: closure.dropped,
         took_ns: u64::try_from(closure.took.as_nanos()).unwrap_or(u64::MAX),
@@ -603,7 +605,11 @@ mod tests {
 
     #[test]
     fn an_empty_version_is_none_and_garbage_is_refused() {
-        assert_eq!(at_least(&[]).unwrap(), None);
-        assert!(at_least(&[0xFF]).is_err());
+        let catalog = catalog::Catalog::new(storage::MemoryStorage::new());
+        let t = catalog.create_tenant("acme").unwrap();
+        let history = catalog.history(t).unwrap();
+        assert_eq!(at_least(&[], history).unwrap(), None);
+        let garbage = at_least(&[0xFF], history).unwrap_err();
+        assert_eq!(garbage.code(), tonic::Code::InvalidArgument);
     }
 }

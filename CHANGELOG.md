@@ -18,6 +18,13 @@ SDKs without notice: nothing here is for production yet.
   `FAILED_PRECONDITION` and a `TenantSuspended` detail; its data is kept.
   Every change takes the node's next config version, reported by Admin
   and `GetStats`. Both SDKs have the calls and the error (#82).
+- Versions per tenant: a version counts only its tenant's writes, so it
+  no longer tells a tenant how busy its neighbours are. A version names
+  its tenant and database, and `at_least` from another tenant, another
+  database or an older server fails with `INVALID_ARGUMENT` instead of
+  `UNAVAILABLE` forever; the demo store reads without a stale cookie's
+  version on that code. Versions from earlier servers are refused: read
+  without one, or write again (#85).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

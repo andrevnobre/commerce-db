@@ -347,9 +347,96 @@ fn versions_grow_and_round_trip_as_bytes() {
         .apply(t, &request("b", vec![stock("p1-P", 1, false)]))
         .unwrap()
         .version;
-    assert!(b.0 > a.0);
-    assert_eq!(Version::from_bytes(&b.to_bytes()).unwrap(), b);
-    assert!(Version::from_bytes(&[0xFF]).is_err());
+    assert_eq!(b.0, a.0 + 1);
+    let history = catalog.history(t).unwrap();
+    assert_eq!(
+        Version::from_bytes(&b.to_bytes(history), history).unwrap(),
+        b
+    );
+    assert!(Version::from_bytes(&[0xFF], history).is_err());
+    // A token from before #85: field 1 alone.
+    assert!(matches!(
+        Version::from_bytes(&[0x08, 0x05], history),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_tenants_versions_count_only_its_own_writes() {
+    let (catalog, acme) = fixture();
+    let globex = catalog.create_tenant("globex").unwrap();
+    schema(&catalog, globex);
+    catalog.put_product(acme, &tshirt("p1", &["P"])).unwrap();
+    catalog.put_product(globex, &tshirt("g1", &["P"])).unwrap();
+    let write = |t, key: &str| {
+        catalog
+            .apply(
+                t,
+                &request(
+                    key,
+                    vec![stock(
+                        &format!("{}-P", if t == acme { "p1" } else { "g1" }),
+                        1,
+                        false,
+                    )],
+                ),
+            )
+            .unwrap()
+            .version
+    };
+    let first = write(acme, "a1");
+    assert_eq!(catalog.read(acme).unwrap().version().unwrap(), first);
+    // A hundred writes elsewhere move neither acme's next version nor what
+    // a read of acme reports.
+    for i in 0..100 {
+        write(globex, &format!("g{i}"));
+    }
+    assert_eq!(catalog.read(acme).unwrap().version().unwrap(), first);
+    assert_eq!(write(acme, "a2").0, first.0 + 1);
+
+    // A write that changes nothing takes no version: a replay, or the same
+    // price again.
+    let again = catalog
+        .apply(acme, &request("a2", vec![stock("p1-P", 1, false)]))
+        .unwrap();
+    assert!(again.replayed);
+    assert_eq!(again.version.0, first.0 + 1);
+    let price = catalog.product(acme, "p1").unwrap().unwrap().variants[0]
+        .price
+        .clone()
+        .unwrap();
+    let before = catalog.read(acme).unwrap().version().unwrap();
+    catalog.set_price(acme, "p1-P", &price).unwrap();
+    assert_eq!(catalog.read(acme).unwrap().version().unwrap(), before);
+}
+
+#[test]
+fn a_version_names_its_tenant_and_database() {
+    let (catalog, acme) = fixture();
+    let globex = catalog.create_tenant("globex").unwrap();
+    let mine = catalog.history(acme).unwrap();
+    let theirs = catalog.history(globex).unwrap();
+    assert_ne!(mine, theirs);
+    assert_eq!(catalog.history(acme).unwrap(), mine);
+    let token = Version(3).to_bytes(mine);
+    assert!(Version::from_bytes(&token, theirs).is_err());
+
+    // Another database names the same tenant id differently.
+    let (other, other_acme) = fixture();
+    assert_eq!(other_acme, acme);
+    assert!(Version::from_bytes(&token, other.history(other_acme).unwrap()).is_err());
+}
+
+#[test]
+fn the_history_survives_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, history) = {
+        let catalog = Catalog::new(storage::LsmStorage::open(dir.path()).unwrap());
+        let t = catalog.create_tenant("acme").unwrap();
+        (t, catalog.history(t).unwrap())
+    };
+    let catalog = Catalog::new(storage::LsmStorage::open(dir.path()).unwrap());
+    assert_eq!(catalog.history(t).unwrap(), history);
 }
 
 #[test]

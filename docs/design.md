@@ -2054,13 +2054,13 @@ shape it:
    index without bound, about 15 GB a day at a thousand busy tenants, and
    keeping the last N per tenant makes the window shrink as the tenant gets
    busier. The clock is injectable so tests can expire keys.
-5. **The version is an opaque token.** It carries the storage sequence
-   number today, and is handed to clients as Protocol Buffers bytes, so it
-   can later carry a shard or become per tenant without breaking them.
-   Versions are only promised to compare within a tenant. A retry's version
-   is the current one, not the original's: the original batch's sequence
-   number is not known while the batch that records it is being built, and
-   any later version shows the change too.
+5. **The version is an opaque token.** It carried the storage sequence
+   number until #85 made it per tenant (see *Versions per tenant*), and is
+   handed to clients as Protocol Buffers bytes, so what it holds can change
+   without breaking them. Versions are only promised to compare within a
+   tenant. A retry's version is the current one, not the original's: the
+   original's is not known while the batch that records it is being
+   built, and any later version shows the change too.
 6. **Every change to a tenant's data is an operation.** Products, price,
    stock, availability, categories, the attribute schema, and `Link` and
    `Unlink` over an edge enum. Leaving category or schema changes outside
@@ -2916,6 +2916,43 @@ With one node it only counts; with several, it is how a rollout is seen.
 Deleting a tenant stays out of M4: it needs a range delete the LSM does
 not have (see the open questions).
 
+### Versions per tenant
+
+Until #85 a version was the storage's sequence number, one counter for
+the node: between two of its own writes, a tenant could read how many
+writes every other tenant made — a side channel on its neighbours'
+business. Three decisions:
+
+1. **Each tenant counts its own writes.** `(t, IdCounter, WriteVersion)`
+   is taken by every write of the tenant that changes something, in the
+   write's own batch; a write that changes nothing — a replay, the same
+   price again — answers with the current count. A read's version is the
+   count its snapshot holds, so no table maps tenant versions to sequence
+   numbers: the counter travels with the data it counts. The engine's
+   comparisons — a kept answer against a write, `at_least` against a
+   snapshot — were all within one tenant already, and only the numbers
+   changed. The cost is one small key per write. Hiding the global number
+   instead, by encrypting it into the token, was the smaller change, but
+   the SDKs keep the newest of a store's versions by comparing them, which
+   ciphertext does not allow, and it needs a key to keep and rotate. A
+   directory written before #85 needs no migration: a tenant without the
+   counter is at version 0.
+2. **Versions stay opaque in the contract; the SDKs still compare them.**
+   The token keeps the count as field 1, a varint, which the SDKs read
+   within one store, as before. Whether other clients may compare stays
+   an open question.
+3. **The token names its history.** Field 2 is a SipHash-2-4 of the
+   tenant's id keyed with 128 random bits made once per database and kept
+   at `(system, Database)`. `at_least` from another tenant, another
+   database — an in-memory server restarted, a directory seeded again —
+   or from before #85 now fails with `INVALID_ARGUMENT` instead of
+   `UNAVAILABLE` forever. Not the tenant's id: ids count up, and would
+   tell a tenant how many were created before it; a keyed hash reveals
+   nothing without the secret. Not the database id alone: it would not
+   tell two tenants apart. A restored backup keeps the secret, being a
+   copy of the files; whatever restores one must make a new secret, so
+   versions from after the backup are refused rather than waited for.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3343,13 +3380,3 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))
-- Whether a version should carry the identity of the database that issued
-  it. Today a version from another database — a restored backup, a
-  recreated instance — is never visible here, so a client that holds one
-  and asks to read at least it fails with UNAVAILABLE forever; the demo
-  store found this through a stale cookie and falls back to reading
-  without it. A database id in the token would let the server answer
-  INVALID_ARGUMENT instead ([§14](#the-write-path))
-- Whether a version should hide the global sequence number it carries,
-  which tells a client how fast the whole node is written
-  ([§14](#the-write-path))

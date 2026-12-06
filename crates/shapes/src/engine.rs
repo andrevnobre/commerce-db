@@ -305,13 +305,11 @@ impl<S: Storage> Engine<S> {
         bump(&self.shared.stats.misses, 1);
 
         let reader = self.catalog.read(tenant)?;
-        if let Some(at_least) = at_least
-            && !reader.sees(at_least)
-        {
+        let version = reader.version()?;
+        if at_least.is_some_and(|at_least| at_least > version) {
             return Err(Error::NotYetVisible);
         }
         let (output, tags) = evaluate::<Sh, _>(&reader, params)?;
-        let version = reader.version();
         drop(reader);
 
         let output = Arc::new(output);
@@ -346,7 +344,7 @@ impl<S: Storage> Engine<S> {
         let (_, tags) = evaluate::<Sh, _>(&reader, params)?;
         Ok(Explanation {
             kept: false,
-            version: reader.version(),
+            version: reader.version()?,
             tags: tags.into_iter().collect(),
         })
     }

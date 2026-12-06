@@ -215,6 +215,14 @@ impl<S: Storage> Inner<S> {
         })
     }
 
+    /// The history `tenant`'s version tokens name.
+    fn history(&self, tenant: TenantId) -> Result<catalog::History, Status> {
+        self.engine
+            .catalog()
+            .history(tenant)
+            .map_err(failure::from_catalog)
+    }
+
     fn config_version(&self) -> Result<u64, Status> {
         self.engine
             .catalog()
@@ -243,16 +251,17 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         call: Call<proto::GetProductRequest>,
     ) -> Result<Response<proto::GetProductResponse>, Status> {
         let request = call.into_inner();
-        let at_least = convert::at_least(&request.at_least)?;
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
+            let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
                 .engine
                 .answer::<GetProduct>(tenant, &request.product, at_least)
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::GetProductResponse {
                 product: answer.output.as_ref().as_ref().map(convert::product_view),
-                version: convert::version(answer.version),
+                version: convert::version(answer.version, history),
             }))
         })
         .await
@@ -263,7 +272,6 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         call: Call<proto::ListCategoryPageRequest>,
     ) -> Result<Response<proto::ListCategoryPageResponse>, Status> {
         let request = call.into_inner();
-        let at_least = convert::at_least(&request.at_least)?;
         let params = PageParams {
             category: request.category,
             page: request.page,
@@ -271,13 +279,15 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         };
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
+            let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
                 .engine
                 .answer::<ListCategoryPage>(tenant, &params, at_least)
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::ListCategoryPageResponse {
                 page: answer.output.as_ref().as_ref().map(convert::category_page),
-                version: convert::version(answer.version),
+                version: convert::version(answer.version, history),
             }))
         })
         .await
@@ -288,7 +298,6 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         call: Call<proto::FacetCountsRequest>,
     ) -> Result<Response<proto::FacetCountsResponse>, Status> {
         let request = call.into_inner();
-        let at_least = convert::at_least(&request.at_least)?;
         let query = FacetQuery {
             category: request.category,
             filters: convert::filters(request.filters)?,
@@ -297,13 +306,15 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         };
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
+            let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
                 .engine
                 .answer::<FacetCountsShape>(tenant, &query, at_least)
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::FacetCountsResponse {
                 result: answer.output.as_ref().as_ref().map(convert::facet_counts),
-                version: convert::version(answer.version),
+                version: convert::version(answer.version, history),
             }))
         })
         .await
@@ -314,7 +325,6 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         call: Call<proto::SearchProductsRequest>,
     ) -> Result<Response<proto::SearchProductsResponse>, Status> {
         let request = call.into_inner();
-        let at_least = convert::at_least(&request.at_least)?;
         let query = SearchQuery {
             text: request.text,
             category: request.category,
@@ -327,13 +337,15 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         };
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
+            let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
                 .engine
                 .answer::<SearchProducts>(tenant, &query, at_least)
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::SearchProductsResponse {
                 page: answer.output.as_ref().as_ref().map(convert::search_page),
-                version: convert::version(answer.version),
+                version: convert::version(answer.version, history),
             }))
         })
         .await
@@ -344,13 +356,14 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         call: Call<proto::RelatedBlockRequest>,
     ) -> Result<Response<proto::RelatedBlockResponse>, Status> {
         let request = call.into_inner();
-        let at_least = convert::at_least(&request.at_least)?;
         let params = RelatedParams {
             product: request.product,
             limit: request.limit,
         };
         self.blocking(move |service| {
             let tenant = service.tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
+            let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
                 .engine
                 .answer::<RelatedBlock>(tenant, &params, at_least)
@@ -363,7 +376,7 @@ impl<S: Storage + 'static> Storefront for Service<S> {
                     .map(|cards| proto::RelatedProducts {
                         products: cards.iter().map(convert::card).collect(),
                     }),
-                version: convert::version(answer.version),
+                version: convert::version(answer.version, history),
             }))
         })
         .await
@@ -408,14 +421,15 @@ impl<S: Storage + 'static> Service<S> {
             Err(_) => return Err(Status::invalid_argument("unknown import mode")),
         };
         let name = start.tenant.clone();
-        let mut import = self
+        let (mut import, history) = self
             .blocking(move |service| {
                 let tenant = service.tenant(&start.tenant)?;
-                service
+                let import = service
                     .engine
                     .catalog()
                     .begin_import(tenant, &start.import_id, mode)
-                    .map_err(failure::from_catalog)
+                    .map_err(failure::from_catalog)?;
+                Ok((import, service.history(tenant)?))
             })
             .await?;
         while let Some(message) = inbound.message().await? {
@@ -435,7 +449,7 @@ impl<S: Storage + 'static> Service<S> {
                     let applied = applied.map_err(failure::from_catalog)?;
                     Out::Chunk(proto::ChunkAck {
                         chunk: import.chunks(),
-                        ack: Some(convert::ack(&applied.ack)),
+                        ack: Some(convert::ack(&applied.ack, history)),
                     })
                 }
                 Some(In::Finish(finish)) => {
@@ -452,7 +466,7 @@ impl<S: Storage + 'static> Service<S> {
                         chunks: summary.chunks,
                         products: summary.products,
                         deleted: summary.deleted,
-                        version: convert::version(summary.version),
+                        version: convert::version(summary.version, history),
                     });
                     let _ = out
                         .send(Ok(proto::ImportResponse {
@@ -517,7 +531,7 @@ impl<S: Storage + 'static> Writes for Service<S> {
                     },
                 )
                 .map_err(failure::from_shapes)?;
-            Ok(Response::new(convert::ack(&ack)))
+            Ok(Response::new(convert::ack(&ack, service.history(tenant)?)))
         })
         .await
     }
@@ -763,7 +777,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             .map_err(failure::from_shapes)?;
             Ok(Response::new(proto::Explanation {
                 kept: explanation.kept,
-                version: convert::version(explanation.version),
+                version: convert::version(explanation.version, service.history(tenant)?),
                 tags: explanation.tags.iter().map(convert::tag).collect(),
             }))
         })
@@ -782,6 +796,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         );
         self.blocking(move |service| {
             let tenant = service.any_tenant(&request.tenant)?;
+            let history = service.history(tenant)?;
             let limit = match request.limit {
                 0 => shapes::RECENT_CLOSURES,
                 limit => limit as usize,
@@ -791,7 +806,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
                     .engine
                     .recent_closures(tenant, limit)
                     .iter()
-                    .map(convert::closure)
+                    .map(|closure| convert::closure(closure, history))
                     .collect(),
             }))
         })

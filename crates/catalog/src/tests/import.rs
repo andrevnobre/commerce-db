@@ -71,7 +71,10 @@ fn catalog_ops(products: usize) -> Vec<WriteOp> {
 
 /// Every pair of the tenant but its idempotency records, whose keys name
 /// the requests and so differ between an import and single writes.
+/// Every key, but the records of requests and the count of writes, which
+/// differ between the same data written in one request or in many.
 fn keyspace<S: Storage>(catalog: &Catalog<S>, t: TenantId) -> Vec<(Bytes, Bytes)> {
+    let version = layout::id_counter(t, RecordType::WriteVersion);
     let idempotency = [
         layout::all_of(t, RecordType::Idempotency),
         layout::all_of(t, RecordType::IdempotencyByTime),
@@ -83,6 +86,7 @@ fn keyspace<S: Storage>(catalog: &Catalog<S>, t: TenantId) -> Vec<(Bytes, Bytes)
         .scan(&KeyRange::all(), Direction::Forward)
         .map(Result::unwrap)
         .filter(|(key, _)| !idempotency.iter().any(|range| range.contains(key)))
+        .filter(|(key, _)| key[..] != version[..])
         .collect()
 }
 
@@ -142,7 +146,7 @@ fn a_chunk_is_one_bulk_batch_and_its_ack_reads_back() {
     // Each ack's version shows its chunk.
     let last = applied.last().unwrap();
     let reader = catalog.read(t).unwrap();
-    assert!(reader.sees(last.ack.version));
+    assert!(reader.sees(last.ack.version).unwrap());
     assert!(catalog.product(t, "p039").unwrap().is_some());
 }
 
@@ -158,8 +162,9 @@ fn a_resync_of_an_unchanged_catalog_writes_only_its_idempotency_records() {
     let written = catalog.storage().ops.load(Ordering::Relaxed);
     let applied = import(&catalog, t, "tuesday", ImportMode::Merge, &ops, 25);
     let resync = catalog.storage().ops.load(Ordering::Relaxed) - written;
-    // Per chunk: its outcome and its entry in the time index.
-    assert_eq!(resync, 2 * applied.len() as u64);
+    // Per chunk: its outcome, its entry in the time index, and the
+    // tenant's count of writes.
+    assert_eq!(resync, 3 * applied.len() as u64);
     assert!(applied.iter().all(|a| a.changed.is_empty()));
     assert_eq!(keyspace(&catalog, t), before);
 

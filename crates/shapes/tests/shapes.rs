@@ -341,7 +341,7 @@ fn an_answer_reads_one_snapshot_and_reports_its_version() {
     let before =
         answer_from::<ListCategoryPage, _>(&reader, &page("camisetas", 0, 10), None).unwrap();
     assert_eq!(ids(&before.output.unwrap().products), ["p1"]);
-    assert!(!reader.sees(ack.version));
+    assert!(!reader.sees(ack.version).unwrap());
     assert!(matches!(
         answer_from::<GetProduct, _>(&reader, &"p1".into(), Some(ack.version)),
         Err(Error::NotYetVisible)
@@ -350,6 +350,6 @@ fn an_answer_reads_one_snapshot_and_reports_its_version() {
     // A fresh answer sees it, and its version is at least the ack's.
     let after = answer::<GetProduct, _>(&catalog, t, &"p1".into(), Some(ack.version)).unwrap();
     assert_eq!(after.output, None);
-    assert!(catalog.read(t).unwrap().sees(after.version));
+    assert!(catalog.read(t).unwrap().sees(after.version).unwrap());
     assert_ne!(before.version, after.version);
 }

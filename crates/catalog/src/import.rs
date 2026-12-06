@@ -158,7 +158,7 @@ impl<S: Storage> Catalog<S> {
             chunks: import.chunks,
             products: import.seen_count,
             deleted: 0,
-            version: self.read(import.tenant)?.version(),
+            version: self.read(import.tenant)?.version()?,
         };
         if import.mode == ImportMode::Merge {
             return Ok(summary);

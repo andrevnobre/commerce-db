@@ -1104,3 +1104,125 @@ async fn tenant_settings_survive_a_restart() {
         .unwrap_err();
     assert_eq!(refused.code(), Code::FailedPrecondition);
 }
+
+// ---- Versions per tenant ------------------------------------------------------
+
+fn price_of(tenant: &str, key: &str, sku: &str, amount: u64) -> proto::ApplyRequest {
+    proto::ApplyRequest {
+        tenant: tenant.into(),
+        idempotency_key: key.into(),
+        ops: vec![op(Op::SetPrice(proto::SetPrice {
+            sku: sku.into(),
+            price: Some(brl(amount)),
+        }))],
+    }
+}
+
+fn seq(token: &[u8]) -> u64 {
+    // Field 1, a varint: what the SDKs read to keep the newest version.
+    assert_eq!(token[0], 0x08);
+    let mut value = 0;
+    for (i, byte) in token[1..].iter().enumerate() {
+        value |= u64::from(byte & 0x7f) << (7 * i);
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    value
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenants_versions_move_only_with_its_own_writes() {
+    let (mut clients, _) = storefront().await;
+    clients
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "globex".into(),
+        })
+        .await
+        .unwrap();
+    let mut setup = apply(
+        "g-setup",
+        vec![
+            Op::DefineAttribute(proto::DefineAttribute {
+                name: "size".into(),
+                kind: proto::AttributeKind::Enum as i32,
+                scale: 0,
+            }),
+            Op::AddEnumValue(proto::AddEnumValue {
+                attribute: "size".into(),
+                value: "M".into(),
+            }),
+            product("g1", 100),
+        ],
+    );
+    setup.tenant = "globex".into();
+    clients.writes.apply(setup).await.unwrap();
+
+    let first = clients
+        .writes
+        .apply(price_of("acme", "a1", "p1-M", 1000))
+        .await
+        .unwrap()
+        .into_inner()
+        .version;
+    for i in 0..50 {
+        clients
+            .writes
+            .apply(price_of("globex", &format!("g{i}"), "g1-M", 100 + i))
+            .await
+            .unwrap();
+    }
+    let second = clients
+        .writes
+        .apply(price_of("acme", "a2", "p1-M", 1100))
+        .await
+        .unwrap()
+        .into_inner()
+        .version;
+    assert_eq!(seq(&second), seq(&first) + 1);
+    // A read of acme reports acme's count, whatever globex did.
+    let page = clients
+        .storefront
+        .get_product(get("p2", Vec::new()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(page.version, second);
+
+    // acme's version shown to globex is not a version there.
+    let mut foreign = get("g1", second.clone());
+    foreign.tenant = "globex".into();
+    let refused = clients.storefront.get_product(foreign).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+    // A version not yet reached is still worth waiting for.
+    let mut ahead = second.clone();
+    ahead[1] += 5;
+    let later = clients
+        .storefront
+        .get_product(get("p1", ahead))
+        .await
+        .unwrap_err();
+    assert_eq!(later.code(), Code::Unavailable);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_from_another_database_is_refused() {
+    let (mut old, _) = storefront().await;
+    let version = old
+        .writes
+        .apply(price_of("acme", "a1", "p1-M", 1000))
+        .await
+        .unwrap()
+        .into_inner()
+        .version;
+    // The same tenant, set up the same way, on a new in-memory server: the
+    // demo store seeded again with a tab still open.
+    let (mut new, _) = storefront().await;
+    let refused = new
+        .storefront
+        .get_product(get("p1", version))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+}

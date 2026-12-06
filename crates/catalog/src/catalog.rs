@@ -4,12 +4,12 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use keys::{Space, TenantId};
 use prost::Message;
-use storage::{Bytes, Direction, KeyRange, Priority, SeqNo, Snapshot, Storage, WriteBatch};
+use storage::{Bytes, Direction, KeyRange, Priority, Snapshot, Storage, WriteBatch};
 
 use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
@@ -35,6 +35,8 @@ pub struct Catalog<S> {
     system: Mutex<Counters>,
     /// Each tenant's write lock and counters, created on first write.
     tenants: Mutex<HashMap<TenantId, Arc<TenantLock>>>,
+    /// The key of the history hashes, once read or made.
+    pub(crate) secret: OnceLock<stored::DatabaseSecret>,
 }
 
 /// A tenant's write lock, typed writes first. Bulk writes — import chunks —
@@ -118,6 +120,7 @@ impl<S: Storage> Catalog<S> {
             observer: None,
             system: Mutex::new(Counters::default()),
             tenants: Mutex::new(HashMap::new()),
+            secret: OnceLock::new(),
         }
     }
 
@@ -227,12 +230,9 @@ impl<S: Storage> Catalog<S> {
             Space::Tenant(_) => tags::changed(&tx.view)?,
             Space::System => BTreeSet::new(),
         };
-        let Tx {
-            view, allocated, ..
-        } = tx;
         let mut batch = WriteBatch::new();
-        for (key, value) in view.pending {
-            if view.snapshot.get(&key)? == value {
+        for (key, value) in std::mem::take(&mut tx.view.pending) {
+            if tx.view.snapshot.get(&key)? == value {
                 continue;
             }
             match value {
@@ -240,22 +240,33 @@ impl<S: Storage> Catalog<S> {
                 None => batch.delete(key)?,
             };
         }
+        // A tenant's write that changes something takes the tenant's next
+        // version, in its batch; one that changes nothing is answered with
+        // the current one, which shows everything it asked for.
+        let version = match space {
+            Space::Tenant(_) if !batch.is_empty() => {
+                Version(tx.allocate(RecordType::WriteVersion)?)
+            }
+            Space::Tenant(_) => Version(tx.allocated_so_far(RecordType::WriteVersion)?),
+            Space::System => Version(0),
+        };
+        let Tx { allocated, .. } = tx;
         for (&record, &next) in &allocated {
             batch.put(
                 layout::id_counter(space, record),
                 stored::Counter { next }.encode_to_vec(),
             )?;
         }
-        let seq = self.storage.write_with(batch, priority)?;
+        self.storage.write_with(batch, priority)?;
         // The counters first: an observer that panics must not leave them
         // behind the ids the batch used.
         counters.0.extend(allocated);
         if let (Space::Tenant(tenant), Some(observer)) = (space, &self.observer) {
-            observer.written(tenant, &changed, Version(seq));
+            observer.written(tenant, &changed, version);
         }
         Ok(Written {
             result,
-            seq,
+            version,
             changed,
         })
     }
@@ -264,7 +275,8 @@ impl<S: Storage> Catalog<S> {
 /// A write's result, where it is visible, and what it changed.
 pub(crate) struct Written<T> {
     pub(crate) result: T,
-    pub(crate) seq: SeqNo,
+    /// For a tenant, the version the write is visible at.
+    pub(crate) version: Version,
     pub(crate) changed: BTreeSet<Tag>,
 }
 
@@ -289,15 +301,20 @@ impl<Sn: Snapshot> Reader<Sn> {
     }
 
     /// The version it reads at: it sees every write acknowledged with this
-    /// version or an earlier one.
-    pub fn version(&self) -> Version {
-        Version(self.view.snapshot.seq())
+    /// version or an earlier one. The tenant's count of writes as its
+    /// snapshot holds it, written in each write's own batch.
+    pub fn version(&self) -> Result<Version> {
+        let counter = self.view.get::<stored::Counter>(&layout::id_counter(
+            self.view.tenant(),
+            RecordType::WriteVersion,
+        ))?;
+        Ok(Version(counter.map_or(0, |c| c.next.saturating_sub(1))))
     }
 
-    /// Whether it sees the writes acknowledged with `version`. Meaningful
-    /// only for a version of the same tenant.
-    pub fn sees(&self, version: Version) -> bool {
-        version.0 <= self.view.snapshot.seq()
+    /// Whether it sees the writes acknowledged with `version`, of the same
+    /// tenant.
+    pub fn sees(&self, version: Version) -> Result<bool> {
+        Ok(version <= self.version()?)
     }
 }
 
@@ -461,8 +478,25 @@ impl<Sn: Snapshot> Tx<'_, Sn> {
     /// The next id of `record` in this space, from 1. The counter is written
     /// in the same batch as the record, and ids are never reused, even after
     /// the record is deleted.
+    /// The last id of `record` allocated, by this write or before it; 0
+    /// if none.
+    pub(crate) fn allocated_so_far(&self, record: RecordType) -> Result<u64> {
+        Ok(self.next(record)? - 1)
+    }
+
     pub(crate) fn allocate(&mut self, record: RecordType) -> Result<u64> {
-        let next = match self.allocated.get(&record) {
+        let next = self.next(record)?;
+        let after = next
+            .checked_add(1)
+            .ok_or_else(|| Error::Invalid(format!("{record:?} ids exhausted")))?;
+        self.allocated.insert(record, after);
+        Ok(next)
+    }
+
+    /// The next id of `record`: as this write left it, as the space's
+    /// counters remember it, or as stored.
+    fn next(&self, record: RecordType) -> Result<u64> {
+        Ok(match self.allocated.get(&record) {
             Some(&next) => next,
             None => match self.counters.0.get(&record) {
                 Some(&next) => next,
@@ -471,12 +505,7 @@ impl<Sn: Snapshot> Tx<'_, Sn> {
                     .get::<stored::Counter>(&layout::id_counter(self.view.space, record))?
                     .map_or(1, |counter| counter.next),
             },
-        };
-        let after = next
-            .checked_add(1)
-            .ok_or_else(|| Error::Invalid(format!("{record:?} ids exhausted")))?;
-        self.allocated.insert(record, after);
-        Ok(next)
+        })
     }
 }
 
