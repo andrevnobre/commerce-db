@@ -327,21 +327,6 @@ impl Wal {
         ))
     }
 
-    /// Closes the active segment, if it holds any record, and starts a new
-    /// one at the next sequence number. The LSM does this when it freezes a
-    /// memtable, so that every memtable owns whole segments, which can be
-    /// removed once it is flushed.
-    ///
-    /// A failure is [`Error::Io`], safe to retry, and leaves the log as it
-    /// was; or [`Error::Failed`], as for an append.
-    pub(crate) fn roll_now(&mut self) -> Result<()> {
-        self.check()?;
-        if self.active_len > segment::HEADER_LEN as u64 {
-            self.roll(self.last_seq.next())?;
-        }
-        Ok(())
-    }
-
     /// Closes the active segment and starts a new one at `first`. The old
     /// segment is already durable, since every append synced it.
     fn roll(&mut self, first: SeqNo) -> Result<()> {

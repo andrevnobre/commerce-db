@@ -14,14 +14,16 @@ pipeline to operate.
 shows it on the next read; Inspect shows that write's closure — what it
 changed, and the kept answers it dropped before it was acknowledged.*
 
-> **Status: early — not for production.** Built so far (milestones M0 and
-> M1): products, categories and edges on a crash-tested log; three built-in
-> read shapes kept materialized and invalidated before each write is
-> acknowledged; typed, idempotent writes; a gRPC server with Go and
-> TypeScript SDKs; an inspection API; a write-to-visible probe; and the demo
-> store. Not built yet: facets and search (M2), an LSM storage engine
-> (M3), authentication, and the comparison benchmark against a typical
-> stack (M6). See the [roadmap](docs/roadmap.md).
+> **Status: early — not for production.** Built so far (milestones M0 to
+> M3): products, categories and edges; read shapes kept materialized and
+> invalidated before each write is acknowledged, facet counts and search
+> among them; typed, idempotent writes and a streaming bulk import; a gRPC
+> server with Go and TypeScript SDKs; an inspection API; a write-to-visible
+> probe; the demo store; and an LSM storage layer written here,
+> crash-tested on a simulated file system. Not built yet: per-tenant
+> quotas and eviction (M4), registering custom shapes (M5),
+> authentication, and the comparison benchmark against a typical stack
+> (M6). See the [roadmap](docs/roadmap.md).
 
 ## The problem
 

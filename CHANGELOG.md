@@ -4,7 +4,13 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
-## Unreleased
+## v0.3.0 — 2026-12-06
+
+M3: the storage layer becomes an LSM, and nothing above it noticed. On a
+100,000-product catalog it holds 24 MiB of memory where the log held
+852, reopens in 83 ms instead of 8.3 s, and keeps 94 MiB on disk where
+the log kept 6 GiB until rewritten by hand; it reads slower, in
+microseconds still, and every number is in `docs/benchmarks.md`.
 
 ### Storage becomes an LSM (M3)
 - A storage benchmark (`bench` crate): a generated catalog's real batches
@@ -64,6 +70,13 @@ SDKs without notice: nothing here is for production yet.
   lock lets typed writes go before import chunks, and writes are admitted
   by the storage before taking it. The probe runs beside an import
   (`--import N`), and the benchmark reports import speed (#70).
+- The LSM's log no longer starts a segment at every memtable freeze:
+  syncing a freshly started file was slower, and writes were measured
+  1.3 ms slower for it. A segment may now hold batches on both sides of a
+  flush, and recovery applies only those after it. The comparison with
+  `LogStorage`, on 10,000 and 100,000 products, is published in
+  `docs/benchmarks.md`; `bench --example write_latency` shows where a
+  write's time goes (#71).
 
 ## v0.2.0 — 2026-12-05
 

@@ -16,18 +16,20 @@
 //! A write appends its batch to the log and waits for the sync, holding only
 //! the writer lock, then inserts it into the active memtable and publishes
 //! its sequence number. When the active memtable has grown past
-//! [`LsmOptions::memtable_size`], the next write first freezes it: the log
-//! starts a new segment, so each memtable owns whole segments, and a fresh
-//! memtable takes the writes. If [`LsmOptions::max_frozen`] memtables are
-//! already waiting for a flush, the write waits.
+//! [`LsmOptions::memtable_size`], the next write first freezes it, and a
+//! fresh memtable takes the writes. If [`LsmOptions::max_frozen`] memtables
+//! are already waiting for a flush, the write waits.
 //!
 //! # Flushes
 //!
 //! A background thread writes each frozen memtable, oldest first, to a table
 //! in level 0, keeping only the newest version of each key, and syncs it and
 //! the directory. The manifest naming the table is the commit point. Only
-//! then does the table replace the memtable for new readers, and the
-//! memtable's log segments go. A crash before the commit leaves a stray
+//! then does the table replace the memtable for new readers, and the log
+//! segments that hold nothing newer go. A segment is not started at a
+//! freeze: on the reference machine, a sync of a freshly started file took
+//! about 3 ms against 1.6 ms once it had grown (#71), so segments keep
+//! growing to [`LsmOptions::segment_size`] and may straddle a flush. A crash before the commit leaves a stray
 //! table, removed on open, and the log still holds every batch; after it,
 //! the log replays only what follows the flushed point.
 //!
@@ -123,7 +125,7 @@ pub struct LsmOptions {
     /// that freezes a memtable flushes it and runs every compaction due
     /// before returning, which makes crash tests deterministic.
     pub background: bool,
-    /// Size at which the log starts a new segment, besides at every freeze.
+    /// Size at which the log starts a new segment.
     pub segment_size: u64,
     /// When typed writes slow down and stop.
     pub normal: Thresholds,
@@ -895,13 +897,12 @@ impl Shared {
     }
 
     /// Makes the active memtable a frozen one and starts a fresh one, after
-    /// waiting for room if `wait` says so. The log starts a new segment
-    /// first, so if that fails, nothing has changed.
+    /// waiting for room if `wait` says so.
     fn freeze(&self, writer: &mut Writer, wait: bool) -> Result<()> {
         if wait {
             self.wait_for_room()?;
         }
-        writer.wal.roll_now()?;
+        writer.wal.check()?;
         let fresh = Arc::new(Memtable::new());
         {
             let mut state = self.write_state()?;

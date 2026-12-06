@@ -1403,10 +1403,12 @@ tables at its snapshot's sequence number. There is no compaction yet
    catalog is 7.9 MiB live, and a memtable larger than what is measured
    would never flush. A write that finds the memtable full freezes it,
    and waits only if two frozen memtables are already waiting for the
-   flusher — a first, blunt backpressure that #69 refines. At every
-   freeze the log starts a new segment, so each memtable owns whole
-   segments, and once a flush commits, the segments before the flushed
-   point are removed: recovery replays only what no table holds yet. A
+   flusher — a first, blunt backpressure that #69 refines. Once a flush
+   commits, the log segments that hold nothing newer than the flushed
+   point are removed, and recovery replays only what no table holds yet.
+   (At first the log started a new segment at every freeze, so that each
+   memtable owned whole segments; #71 measured that it made writes slower
+   and dropped it, [below](#the-comparison-with-v0).) A
    flush keeps only the newest version of each key, deletions included:
    a snapshot taken before the freeze keeps reading the memtable itself,
    and one taken after reads at a sequence number past every version in
@@ -1681,6 +1683,65 @@ fourth would have passed, writers waking at the stall timeout instead,
 had the test not required the write to go on within two seconds of
 compaction resuming. The gate in front of the writer lock is covered by
 the benchmark, not by a test: what it changes is timing.
+
+### The comparison with v0
+
+#71 ran the benchmark on both storages, published the numbers where the
+LSM loses as well as where it wins, and closed M3
+([benchmarks](benchmarks.md#m3-v0-against-the-lsm-2026-12-06-71)).
+Three decisions:
+
+1. **The log no longer starts a segment at a freeze.** From #66 on, the
+   benchmark put the LSM's writes about 1 ms behind `LogStorage`'s, and
+   the guess was the background threads' syncs. Measured, it was not:
+   into an empty storage, both wrote in 2.98 ms at the median; after
+   30 MiB of writes, `LogStorage` wrote in 1.6 ms and the LSM in 2.9 —
+   and an LSM whose memtable never froze, in 1.6. At each freeze the log
+   started a new file, and on the reference machine a sync of a freshly
+   started file took about 3 ms against 1.6 once the file had grown. Why
+   was not found: a probe of the file system alone showed the two modes
+   with no simple rule. So segments now grow to their 64 MiB whatever the
+   freezes, and one may straddle a flush: recovery reads the batches up to
+   the flushed point in the first segment left, checks them, and applies
+   only the ones after it. More log is kept, up to a segment, and replayed
+   on open: 33 ms on the 10,000-product catalog, against 0.5 s for
+   `LogStorage`. Run three times each after the change, the two storages'
+   write medians were 2.93, 1.84 and 2.88 ms for the LSM and 2.85, 1.73
+   and 1.78 for `LogStorage`, with p99 at 4 to 5 ms for both: the syncs
+   themselves jump between two modes from run to run, and part of the
+   "1 ms slower" had been a lucky run of one set against an unlucky run
+   of the other. Published write numbers are therefore the median of
+   three runs.
+2. **The numbers go in `docs/benchmarks.md`, with the commands that make
+   them, on two catalogs.** The 10,000-product catalog of every M3 issue,
+   and a 100,000-product one — 2.2 million keys, 74.7 MiB live — large
+   enough that the data must reach level 2, level 1 holding 10 MiB. The
+   LSM holds 24 MiB
+   against 852, reopens in 83 ms against 8.3 s, and keeps 94 MiB on disk
+   after the writes against 6.09 GiB: what M3 was for. It reads slower —
+   a point read 4.9 µs against 3.0, a missing key 459 ns against 167, a
+   scan 159 µs against 33 — since `LogStorage` holds every key in memory
+   and the LSM asks memtables, level 0 and one table per level; and it
+   imports slower, 1,557 products/s against 2,138. Both are written down
+   beside the wins. The M3 hazards have their own runs, cited from the
+   same file: tombstones under rank changes (#68), a write burst (#69),
+   an import beside the probe (#70).
+3. **`LogStorage` stays, as the baseline and as a second durable
+   implementation.** The benchmark compares against it, so the published
+   comparison can be run again; its crash and model tests exercise the
+   write-ahead log the LSM shares; and as the simplest durable storage
+   behind the contract it is the one to check the LSM against when a
+   result looks odd. The server and the probe no longer use it. It costs
+   about 1,400 lines, which change only when the log does.
+
+M3's done-when holds. The M0–M2 tests pass with the LSM underneath, their
+assertions unchanged — some now take the storage as a parameter:
+generated histories check it against the in-memory model through power
+cuts on the simulated file system, the server and the probe run on it,
+and the catalog's random request test and its reopen test run on both
+storages (the rest of the catalog's tests run in memory, as before). And
+the key index no longer lives in memory: 24 MiB held for 2.2 million
+keys.
 
 ### Where "from scratch" stops
 

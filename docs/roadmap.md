@@ -82,6 +82,9 @@ Each decision is in [§14](design.md#14-structures-above-the-storage-layer).
 
 ## M3 — Storage becomes an LSM
 
+**Done** on 2026-12-06 ([v0.3.0](../CHANGELOG.md)). The comparison with
+v0 is in [benchmarks](benchmarks.md#m3-v0-against-the-lsm-2026-12-06-71).
+
 The storage layer grows up without the layers above noticing
 ([§13](design.md#written-from-scratch-in-steps)).
 
