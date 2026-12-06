@@ -308,8 +308,22 @@ pub(crate) enum Outcome {
 /// A [`Version`](crate::Version) as the bytes a client holds.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct VersionToken {
+    /// The tenant's count of writes. The SDKs read this field to keep the
+    /// newest of a store's versions: it stays field 1, a varint.
     #[prost(uint64, tag = "1")]
     pub seq: u64,
+    /// Which tenant of which database: [`History`](crate::History).
+    #[prost(fixed64, tag = "2")]
+    pub history: u64,
+}
+
+/// `(system, Database)`: the key of the database's history hashes.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct DatabaseSecret {
+    #[prost(fixed64, tag = "1")]
+    pub k0: u64,
+    #[prost(fixed64, tag = "2")]
+    pub k1: u64,
 }
 
 /// Decodes a stored value, reporting a failure as corruption: what the

@@ -7,6 +7,9 @@
 //
 // Every request names its tenant. A version is opaque bytes: keep the one
 // a write's Ack returns and pass it back as `at_least` to read your write.
+// A version belongs to one tenant of one server's database: it moves only
+// with that tenant's writes, and `at_least` from another tenant or
+// database fails with INVALID_ARGUMENT.
 // The decisions behind this file are in docs/design.md §14, "The wire
 // protocol".
 

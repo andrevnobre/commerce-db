@@ -35,19 +35,17 @@ async function seenByVisitor(tenant: string): Promise<ReadOptions> {
 /**
  * Runs `read` so that it sees this visitor's latest write.
  *
- * On one node an acknowledged write is always visible, so a read that the
- * server says cannot see the visitor's version yet is holding a version
- * from another database — a restored or recreated one, say. Versions do
- * not carry the identity of the database that issued them (an open
- * question in docs/design.md), so the read is made again without the
- * requirement rather than failing forever.
+ * A cookie can hold a version from another database — the store seeded
+ * again, an in-memory server restarted — which the server refuses with
+ * INVALID_ARGUMENT, since no read there will ever see it. The read is
+ * made again without the requirement.
  */
 export async function readAsVisitor<T>(tenant: string, read: (options: ReadOptions) => Promise<T>): Promise<T> {
   const options = await seenByVisitor(tenant);
   try {
     return await read(options);
   } catch (error) {
-    if (options.atLeast && error instanceof CommerceDbError && error.code === Code.Unavailable) {
+    if (options.atLeast && error instanceof CommerceDbError && error.code === Code.InvalidArgument) {
       console.warn(`ignoring a version from another database for ${tenant}: ${error.message}`);
       return read({});
     }

@@ -132,16 +132,12 @@ pub fn answer_from<Sh: Shape, Sn: Snapshot>(
     params: &Sh::Params,
     at_least: Option<Version>,
 ) -> Result<Answer<Sh::Output>> {
-    if let Some(version) = at_least
-        && !reader.sees(version)
-    {
+    let version = reader.version()?;
+    if at_least.is_some_and(|at_least| at_least > version) {
         return Err(Error::NotYetVisible);
     }
     let (output, _) = evaluate::<Sh, _>(reader, params)?;
-    Ok(Answer {
-        output,
-        version: reader.version(),
-    })
+    Ok(Answer { output, version })
 }
 
 /// Computes shape `Sh` and the tags its answer depends on.

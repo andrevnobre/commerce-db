@@ -34,6 +34,10 @@ pub(crate) fn tenant_by_name(name: &str) -> Vec<u8> {
         .finish()
 }
 
+pub(crate) fn database() -> Vec<u8> {
+    key(Space::System, RecordType::Database).finish()
+}
+
 /// The counter that allocates ids of `record` in `space`.
 pub(crate) fn id_counter(space: impl Into<Space>, record: RecordType) -> Vec<u8> {
     key(space, RecordType::IdCounter)

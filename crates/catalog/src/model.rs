@@ -7,8 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use storage::SeqNo;
-
 /// Longest external id, tenant name, attribute name or enum value name, in
 /// bytes.
 pub const MAX_NAME_LEN: usize = 256;
@@ -408,27 +406,58 @@ pub struct Ack {
     pub replayed: bool,
 }
 
-/// An opaque point in a tenant's history. Clients keep it as bytes
-/// ([`Version::to_bytes`]) and hand it back unchanged; what it holds may
-/// change without breaking them.
+/// An opaque point in a tenant's history: how many of its writes changed
+/// something. Clients keep it as bytes ([`Version::to_bytes`]) and hand it
+/// back unchanged; what it holds may change without breaking them.
 ///
 /// Versions are ordered: a later write of the same tenant has a greater
-/// version. The order means nothing across tenants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Version(pub(crate) SeqNo);
+/// version, and other tenants' writes never move it, so a version says
+/// nothing about them. The order means nothing across tenants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Version(pub(crate) u64);
+
+/// Which tenant of which database a version belongs to, as a token carries
+/// it: a keyed hash of the tenant's id that reveals neither the id nor
+/// anything about other tenants. Made by
+/// [`Catalog::history`](crate::Catalog::history).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct History(pub(crate) u64);
 
 impl Version {
-    /// The version as bytes for a client to hold.
-    pub fn to_bytes(self) -> Vec<u8> {
-        use prost::Message;
-        crate::stored::VersionToken { seq: self.0.get() }.encode_to_vec()
+    /// The version after a tenant's `writes`-th write that changed
+    /// something; 0 before the first.
+    pub const fn new(writes: u64) -> Version {
+        Version(writes)
     }
 
-    /// A version from bytes made by [`Version::to_bytes`].
-    pub fn from_bytes(bytes: &[u8]) -> crate::Result<Version> {
+    /// The version as a number, for people: logs, inspection.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The version as bytes for a client to hold, naming `history`.
+    pub fn to_bytes(self, history: History) -> Vec<u8> {
+        use prost::Message;
+        crate::stored::VersionToken {
+            seq: self.0,
+            history: history.0,
+        }
+        .encode_to_vec()
+    }
+
+    /// A version from bytes made by [`Version::to_bytes`] for `history`.
+    /// Bytes that are not a version, or name another history — another
+    /// tenant, another database, or a server before versions were per
+    /// tenant — are invalid: no read here will ever see them.
+    pub fn from_bytes(bytes: &[u8], history: History) -> crate::Result<Version> {
         let token: crate::stored::VersionToken = crate::stored::decode(bytes)
             .map_err(|_| crate::Error::Invalid("not a version".into()))?;
-        Ok(Version(SeqNo::new(token.seq)))
+        if token.history != history.0 {
+            return Err(crate::Error::Invalid(
+                "the version is from another tenant or another database".into(),
+            ));
+        }
+        Ok(Version(token.seq))
     }
 }
 

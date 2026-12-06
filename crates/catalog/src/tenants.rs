@@ -15,12 +15,14 @@
 //! takes no version, so the same desired settings can be sent again and
 //! again. The decisions are in `docs/design.md` §14, *Tenant settings*.
 
+use std::hash::{BuildHasher, Hasher};
+
 use keys::{Space, TenantId};
 use storage::Storage;
 
 use crate::catalog::{Catalog, Tx, check_name};
 use crate::record::RecordType;
-use crate::{Error, Result, layout, stored};
+use crate::{Error, History, Result, layout, stored};
 
 /// The most answers a tenant may be given: a typo guard, well above any
 /// sensible budget.
@@ -148,6 +150,40 @@ impl<S: Storage> Catalog<S> {
         Ok(counter.map_or(0, |counter| counter.next.saturating_sub(1)))
     }
 
+    /// The history `tenant`'s versions carry: a SipHash of its id, keyed
+    /// with a secret made at random once per database. It names the
+    /// tenant without revealing its id — ids count up, and would tell a
+    /// tenant how many were created before it — and tells a version from
+    /// another tenant or another database apart from one not yet visible.
+    pub fn history(&self, tenant: TenantId) -> Result<History> {
+        let secret = self.secret()?;
+        // SipHash-2-4, a fixed algorithm: the std type is deprecated only
+        // in favour of the randomly keyed hasher, which this must not be.
+        #[expect(deprecated, reason = "a stable keyed SipHash")]
+        let mut hasher = std::hash::SipHasher::new_with_keys(secret.k0, secret.k1);
+        hasher.write(&tenant.get().to_le_bytes());
+        Ok(History(hasher.finish()))
+    }
+
+    /// The database's secret, made and stored on first use.
+    fn secret(&self) -> Result<stored::DatabaseSecret> {
+        if let Some(secret) = self.secret.get() {
+            return Ok(secret.clone());
+        }
+        let secret = self.write(Space::System, |tx| {
+            if let Some(secret) = tx.view.get::<stored::DatabaseSecret>(&layout::database())? {
+                return Ok(secret);
+            }
+            let secret = stored::DatabaseSecret {
+                k0: random(),
+                k1: random(),
+            };
+            tx.put(layout::database(), &secret)?;
+            Ok(secret)
+        })?;
+        Ok(self.secret.get_or_init(|| secret).clone())
+    }
+
     /// Applies `change` to the record of the tenant named `name`, under the
     /// system space's write lock, and stores it at the next config version
     /// if it changed.
@@ -208,4 +244,15 @@ fn tenant(id: TenantId, record: stored::TenantRecord) -> Result<Tenant> {
         },
         changed_at: record.changed_at,
     })
+}
+
+/// 64 random bits, from the standard library's randomly seeded hasher —
+/// seeded from the operating system's randomness — and the clock.
+fn random() -> u64 {
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    hasher.write_u128(now);
+    hasher.finish()
 }

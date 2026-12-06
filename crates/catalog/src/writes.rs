@@ -27,7 +27,7 @@ use storage::{Priority, Snapshot, Storage};
 use crate::catalog::{Tx, check_name};
 use crate::model::{
     Ack, AttributeKind, AttributeValue, Attributes, IDEMPOTENCY_WINDOW, Link, OpResult, Request,
-    Status, Tag, Unlink, Version, WriteOp,
+    Status, Tag, Unlink, WriteOp,
 };
 use crate::{Catalog, Error, Result, attributes, categories, layout, products, stored};
 
@@ -128,7 +128,7 @@ impl<S: Storage> Catalog<S> {
         Ok(Applied {
             ack: Ack {
                 results,
-                version: Version(written.seq),
+                version: written.version,
                 replayed,
             },
             changed: written.changed,

@@ -72,6 +72,12 @@ pub(crate) enum RecordType {
     /// ConfigVersion)` counts the changes to tenant records, the node's
     /// config version.
     ConfigVersion = 22,
+    /// Tenant space. No keys of its own: `(t, IdCounter, WriteVersion)`
+    /// counts the tenant's writes that changed something, its version.
+    WriteVersion = 23,
+    /// System space. `(system, Database)` → the secret that names each
+    /// tenant's history in version tokens, made once per database.
+    Database = 24,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -151,7 +157,7 @@ pub(crate) enum TextField {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 22] = [
+    pub(crate) const ALL: [RecordType; 24] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -174,6 +180,8 @@ impl RecordType {
         RecordType::Ranges,
         RecordType::ValueTerms,
         RecordType::ConfigVersion,
+        RecordType::WriteVersion,
+        RecordType::Database,
     ];
 
     pub(crate) const fn number(self) -> u64 {

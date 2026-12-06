@@ -339,11 +339,9 @@ impl Answers {
 mod tests_support {
     use super::*;
 
-    /// Versions without a catalog, through the bytes a client holds: a
-    /// protobuf message with the sequence number in field 1.
+    /// Versions without a catalog.
     pub(super) fn v(seq: u8) -> Version {
-        assert!(seq < 0x80);
-        Version::from_bytes(&[0x08, seq]).unwrap()
+        Version::new(u64::from(seq))
     }
 
     pub(super) fn key(id: &str) -> Key {
