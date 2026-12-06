@@ -38,6 +38,19 @@
 //! way, then removing its inputs. Flushes never wait for it. One compaction
 //! runs at a time.
 //!
+//! # Backpressure
+//!
+//! When flushes and compaction fall behind, writes slow down before reads
+//! do: each level 0 table is one more place every read looks. Before it
+//! takes the writer lock, a write is admitted against [`Thresholds`] for
+//! its [`Priority`] — level 0 tables and the bytes compaction owes. Past
+//! the slowdown thresholds it is delayed a little, more the further in;
+//! past the stop thresholds it waits for background work, up to
+//! [`LsmOptions::stall_timeout`], and then gives up with [`Error::Busy`],
+//! having written nothing. Bulk writes have lower thresholds, so they slow
+//! down first, and since they wait before taking the writer lock, typed
+//! writes never queue behind a stalled import. Reads never wait.
+//!
 //! # Reads
 //!
 //! The storage's current sources — the active memtable, the frozen ones and
@@ -68,6 +81,7 @@ use std::sync::{
     Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
@@ -79,7 +93,7 @@ use crate::fault::{self, Point};
 use crate::table::{BlockCache, CacheStats, Kind, Table, TableInfo, TableOptions, TableWriter};
 use crate::vfs::{Dir, File, Lock};
 use crate::wal::{self, Wal};
-use crate::{Direction, Error, KeyRange, Result, SeqNo, Snapshot, Storage, WriteBatch};
+use crate::{Direction, Error, KeyRange, Priority, Result, SeqNo, Snapshot, Storage, WriteBatch};
 
 /// How an [`LsmStorage`] sizes its memtables, levels, cache and files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +125,51 @@ pub struct LsmOptions {
     pub background: bool,
     /// Size at which the log starts a new segment, besides at every freeze.
     pub segment_size: u64,
+    /// When typed writes slow down and stop.
+    pub normal: Thresholds,
+    /// When bulk writes slow down and stop: lower, so they go first.
+    pub bulk: Thresholds,
+    /// The longest a write is delayed past a slowdown threshold, reached
+    /// just before the stop threshold.
+    pub max_delay: Duration,
+    /// How long a write waits past a stop threshold before it gives up
+    /// with [`Error::Busy`].
+    pub stall_timeout: Duration,
+}
+
+/// When writes of one priority slow down and stop. A write is delayed once
+/// any signal reaches its slowdown value, and waits once any reaches its
+/// stop value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Thresholds {
+    /// Frozen memtables waiting for a flush. A write that has to freeze a
+    /// memtable while [`LsmOptions::max_frozen`] are waiting waits for the
+    /// flusher holding the writer lock, and every write behind it waits
+    /// too; stopping bulk writes earlier, before the lock, keeps typed ones
+    /// from queueing behind such a wait.
+    pub frozen_stop: usize,
+    /// Level 0 tables.
+    pub l0_slowdown: usize,
+    /// Level 0 tables.
+    pub l0_stop: usize,
+    /// Bytes compaction owes: what every level holds past its target, and
+    /// all of level 0 once it reaches its trigger.
+    pub pending_slowdown: u64,
+    /// The same.
+    pub pending_stop: u64,
+}
+
+/// How often writes were held back, since the storage was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StallStats {
+    /// Writes delayed past a slowdown threshold.
+    pub delayed: u64,
+    /// Writes that waited past a stop threshold.
+    pub stopped: u64,
+    /// Writes that gave up with [`Error::Busy`].
+    pub busy: u64,
+    /// Time writes spent held back, delayed or waiting.
+    pub held: Duration,
 }
 
 impl Default for LsmOptions {
@@ -127,6 +186,31 @@ impl Default for LsmOptions {
             table: TableOptions::default(),
             background: true,
             segment_size: wal::SEGMENT_SIZE,
+            normal: Thresholds {
+                frozen_stop: usize::MAX,
+                l0_slowdown: 8,
+                l0_stop: 12,
+                pending_slowdown: 256 * 1024 * 1024,
+                pending_stop: 1024 * 1024 * 1024,
+            },
+            bulk: Thresholds {
+                frozen_stop: 1,
+                l0_slowdown: 5,
+                l0_stop: 8,
+                pending_slowdown: 64 * 1024 * 1024,
+                pending_stop: 256 * 1024 * 1024,
+            },
+            max_delay: Duration::from_millis(20),
+            stall_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+impl LsmOptions {
+    fn thresholds(&self, priority: Priority) -> &Thresholds {
+        match priority {
+            Priority::Normal => &self.normal,
+            Priority::Bulk => &self.bulk,
         }
     }
 }
@@ -148,6 +232,10 @@ pub struct LsmStats {
     pub cache: CacheStats,
     /// Bytes written since the storage was opened, by kind.
     pub written: WrittenBytes,
+    /// Bytes compaction owes, as backpressure counts them.
+    pub pending_bytes: u64,
+    /// Writes held back since the storage was opened.
+    pub stalls: StallStats,
 }
 
 /// Bytes a storage wrote to disk since it was opened.
@@ -210,6 +298,21 @@ struct Shared {
     compacting: Mutex<Vec<Option<Bytes>>>,
     cache: Arc<BlockCache>,
     written: WrittenCounter,
+    /// Level 0 tables and bytes compaction owes, as of the last manifest
+    /// change: what admission reads.
+    l0_tables: AtomicU64,
+    pending_bytes: AtomicU64,
+    /// Delayed, stopped and busy writes, and nanoseconds held back.
+    stalls: [AtomicU64; 4],
+    /// Typed writes waiting for the writer lock: bulk writes let them go
+    /// first.
+    normal_waiting: AtomicU64,
+    /// Held by a bulk write from admission until it has the writer lock,
+    /// so that at most one bulk write competes for it at a time.
+    bulk_gate: Mutex<()>,
+    /// Tests pause the compaction thread to make it fall behind.
+    #[cfg(test)]
+    compaction_paused: std::sync::atomic::AtomicBool,
     /// Live snapshots: how many are open at each sequence number. The
     /// oldest is the horizon below which the memtable prunes.
     snapshots: Registry,
@@ -416,6 +519,8 @@ impl LsmStorage {
         let last_seq = wal.last_seq();
         let version = Version::arrange(&manifest, options.levels, vec![active.clone()], &files);
 
+        let l0_tables = compaction::level(&manifest, 0).len() as u64;
+        let pending_bytes = compaction::pending_bytes(&manifest, &options);
         let shared = Arc::new(Shared {
             dir,
             wal_dir,
@@ -437,6 +542,13 @@ impl LsmStorage {
             cache,
             written: WrittenCounter::default(),
             snapshots: Registry::default(),
+            l0_tables: AtomicU64::new(l0_tables),
+            pending_bytes: AtomicU64::new(pending_bytes),
+            stalls: Default::default(),
+            normal_waiting: AtomicU64::new(0),
+            bulk_gate: Mutex::new(()),
+            #[cfg(test)]
+            compaction_paused: Default::default(),
             signal: Mutex::new(false),
             wake: Condvar::new(),
             failed: Mutex::new(None),
@@ -502,6 +614,13 @@ impl LsmStorage {
             table_memory: version.tables().map(|t| t.table.memory()).sum(),
             cache: self.shared.cache.stats(),
             written: self.shared.written.get(),
+            pending_bytes: self.shared.pending_bytes.load(Ordering::Relaxed),
+            stalls: StallStats {
+                delayed: self.shared.stalls[0].load(Ordering::Relaxed),
+                stopped: self.shared.stalls[1].load(Ordering::Relaxed),
+                busy: self.shared.stalls[2].load(Ordering::Relaxed),
+                held: Duration::from_nanos(self.shared.stalls[3].load(Ordering::Relaxed)),
+            },
         })
     }
 
@@ -653,6 +772,14 @@ impl Shared {
         next.next_file = self.next_file.load(Ordering::Relaxed);
         next.commit(&self.dir)?;
         *manifest = next;
+        self.l0_tables.store(
+            compaction::level(manifest, 0).len() as u64,
+            Ordering::Relaxed,
+        );
+        self.pending_bytes.store(
+            compaction::pending_bytes(manifest, &self.options),
+            Ordering::Relaxed,
+        );
         let mut state = self.write_state()?;
         let mut files: HashMap<u64, Arc<TableFile>> = state
             .version
@@ -674,6 +801,97 @@ impl Shared {
             &files,
         ));
         Ok(())
+    }
+
+    /// The writer lock, typed writes first: bulk writes line up behind a
+    /// gate, one at a time, and the one at the front steps aside while a
+    /// typed write waits. A typed write then waits for at most the bulk
+    /// write already under way, not for every one queued behind it.
+    fn lock_writer(&self, priority: Priority) -> Result<MutexGuard<'_, Writer>> {
+        match priority {
+            Priority::Normal => {
+                self.normal_waiting.fetch_add(1, Ordering::SeqCst);
+                let writer = self.writer.lock().map_err(poisoned);
+                self.normal_waiting.fetch_sub(1, Ordering::SeqCst);
+                writer
+            }
+            Priority::Bulk => {
+                let _gate = self.bulk_gate.lock().map_err(poisoned)?;
+                while self.normal_waiting.load(Ordering::SeqCst) > 0 {
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+                self.writer.lock().map_err(poisoned)
+            }
+        }
+    }
+
+    /// Holds a write of `priority` back while background work is behind:
+    /// delays it past a slowdown threshold, waits past a stop threshold,
+    /// and gives up with [`Error::Busy`] after
+    /// [`stall_timeout`](LsmOptions::stall_timeout). Called before the
+    /// writer lock is taken, so a held write holds up no other.
+    fn admit(&self, priority: Priority) -> Result<()> {
+        let limits = self.options.thresholds(priority);
+        let started = Instant::now();
+        let deadline = started + self.options.stall_timeout;
+        let mut stopped = false;
+        let mut signal = self.signal();
+        let outcome = loop {
+            if let Err(error) = self.check() {
+                break Err(error);
+            }
+            let l0 = self.l0_tables.load(Ordering::Relaxed) as usize;
+            let pending = self.pending_bytes.load(Ordering::Relaxed);
+            let frozen = self.read_state()?.version.frozen().len();
+            if l0 < limits.l0_stop && pending < limits.pending_stop && frozen < limits.frozen_stop {
+                break Ok(());
+            }
+            stopped = true;
+            let now = Instant::now();
+            if now >= deadline {
+                self.stalls[2].fetch_add(1, Ordering::Relaxed);
+                break Err(Error::Busy(format!(
+                    "background work is behind ({frozen} frozen memtables, {l0} level 0 \
+                     tables, {pending} bytes of compaction owed) and a {priority:?} write \
+                     waited {:?}",
+                    self.options.stall_timeout
+                )));
+            }
+            signal = self
+                .wake
+                .wait_timeout(signal, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        };
+        drop(signal);
+        if outcome.is_ok() {
+            if stopped {
+                self.stalls[1].fetch_add(1, Ordering::Relaxed);
+            } else {
+                // Past a slowdown threshold: a delay that grows from nothing
+                // at the threshold to `max_delay` at the stop.
+                let l0 = self.l0_tables.load(Ordering::Relaxed) as f64;
+                let pending = self.pending_bytes.load(Ordering::Relaxed) as f64;
+                let depth = |value: f64, slow: f64, stop: f64| {
+                    ((value - slow + 1.0) / (stop - slow + 1.0)).clamp(0.0, 1.0)
+                };
+                let fraction =
+                    depth(l0, limits.l0_slowdown as f64, limits.l0_stop as f64).max(depth(
+                        pending,
+                        limits.pending_slowdown as f64,
+                        limits.pending_stop as f64,
+                    ));
+                if fraction > 0.0 {
+                    self.stalls[0].fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(self.options.max_delay.mul_f64(fraction));
+                }
+            }
+        }
+        let held = started.elapsed();
+        if held > Duration::from_micros(1) {
+            self.stalls[3].fetch_add(held.as_nanos() as u64, Ordering::Relaxed);
+        }
+        outcome
     }
 
     /// Makes the active memtable a frozen one and starts a fresh one, after
@@ -755,6 +973,10 @@ impl Shared {
     fn run_compactor(&self) {
         self.run_while(
             |shared| {
+                #[cfg(test)]
+                if shared.compaction_paused.load(Ordering::Relaxed) {
+                    return false;
+                }
                 shared.manifest.lock().is_ok_and(|manifest| {
                     compaction::scores(&manifest, &shared.options)
                         .iter()
@@ -936,8 +1158,17 @@ impl Storage for LsmStorage {
     type Snapshot = LsmSnapshot;
 
     fn write(&self, batch: WriteBatch) -> Result<SeqNo> {
+        self.write_with(batch, Priority::Normal)
+    }
+
+    fn write_with(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
         let shared = &self.shared;
-        let mut writer = shared.writer.lock().map_err(poisoned)?;
+        // Without background threads, nothing else would catch up while a
+        // write waited: the write itself runs every compaction due.
+        if shared.options.background && !batch.is_empty() {
+            shared.admit(priority)?;
+        }
+        let mut writer = shared.lock_writer(priority)?;
         // Even an empty batch reports a failed storage: its caller may be
         // asking whether writes are still accepted.
         shared.check()?;

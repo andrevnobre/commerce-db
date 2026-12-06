@@ -45,6 +45,14 @@ SDKs without notice: nothing here is for production yet.
   dead keys. Page 1's p99 under continuous rank changes stays under
   300 µs, where it reached 1.03 ms (`bench --example ranks`). A memtable
   is also frozen once its log reaches four times its size (#68).
+- Backpressure: when flushes and compaction fall behind, writes are
+  delayed past a slowdown threshold and wait past a stop one, counted
+  in level 0 tables, bytes compaction owes and frozen memtables, and give
+  up after 10 s with the new retryable `Error::Busy`. `Storage::write_with`
+  takes a `Priority`: bulk writes slow down first and wait before the
+  writer lock, one at a time, stepping aside for typed writes. During a
+  write burst, level 0 stays at most 14 tables and read p99 under 150 µs
+  (`bench --example burst`) (#69).
 
 ## v0.2.0 — 2026-12-05
 

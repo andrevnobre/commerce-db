@@ -217,6 +217,65 @@ scan) between 53 and 127 µs.
 The catalog benchmark after #68: write amplification 1.17 (was 1.36),
 heap held 2.0 MiB, the other numbers as in the run above.
 
+### A write burst, 2026-12-06 (#69)
+
+Same machine. 400,000 hot keys written and compacted, then for 30 s:
+four writers rewrite random hot keys in batches of 2,048 (520 KiB), a
+reader does three point reads for each scan of 20 hot keys, and a
+storefront writer sends a one-key write every 20 ms at normal priority.
+Every third second shown.
+
+```sh
+cargo run --release -p bench --example burst -- 30 4 400000 normal
+cargo run --release -p bench --example burst -- 30 4 400000 bulk
+```
+
+Before (#68), no backpressure:
+
+```text
+   s     MiB/s    L0 frozen   read p50        p99        max
+   1      73.7    15      2      5.3µs     79.9µs     1.43ms
+   5      68.8    43      1      8.0µs    938.0µs     1.68ms
+  10      70.3   101      2      8.6µs     1.04ms     1.88ms
+  14      72.8   127      2      9.2µs     1.13ms     2.03ms
+  25      67.4   146      2     10.2µs     1.29ms     3.26ms
+  28      65.9   129      1     10.7µs     1.36ms     2.63ms
+```
+
+After, burst at normal priority — the storefront writer waits with it:
+
+```text
+   s     MiB/s    L0 frozen   read p50        p99        max     held   typed p99
+   1      60.1    13      0      5.2µs     73.2µs     1.38ms 952.07ms     46.12ms
+   7      44.4    13      0      5.5µs     89.1µs     1.38ms    3.52s    615.99ms
+  13      26.4    13      0      5.7µs     94.7µs     1.40ms 419.50ms     40.99ms
+  19      20.0     1      0      5.7µs    100.9µs     1.35ms    3.71s    658.08ms
+  28      19.0     3      1      5.6µs     99.8µs     1.32ms    3.58s    665.50ms
+```
+
+After, burst at bulk priority:
+
+```text
+   s     MiB/s    L0 frozen   read p50        p99        max     held   typed p99
+   1      43.9     1      0      4.9µs     50.4µs     1.38ms    2.41s     21.60ms
+   7      27.3     8      0      5.2µs     59.6µs     1.30ms    2.96s     27.61ms
+  13      27.3     7      1      5.3µs     62.2µs     1.30ms    3.09s     23.17ms
+  19      22.0     0      1      5.3µs     62.2µs     1.29ms    3.11s     28.55ms
+  28      26.4     3      1      5.3µs     63.0µs     1.35ms    2.90s     22.45ms
+```
+
+Over every second, not only those shown: at normal priority level 0 at
+most 14, read p99 at most 104 µs, storefront p99 up to 0.75 s; at bulk
+priority level 0 at most 8, read p99 at most 65 µs, storefront p99 at
+most 34 ms.
+
+`held` is the time writers spent delayed or waiting in that second,
+summed over the writers. With a single bulk writer, the storefront
+writer's p99 is 13 to 15 ms: the sync of the one 520 KiB batch it waits
+behind. The reads' max, about 1.3 ms in every run and in the first
+second before level 0 grows, is not level 0; p99 is what the bound
+holds. The catalog benchmark after #69 is unchanged.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

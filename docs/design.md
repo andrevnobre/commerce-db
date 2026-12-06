@@ -1534,6 +1534,79 @@ nothing, was not, because without background threads a frozen memtable
 is flushed at once and is never there when a deletion arrives. A test
 now freezes one by hand and deletes its key.
 
+### Backpressure
+
+When flushes and compaction fall behind, every level 0 table is one more
+place every read looks, so the storage slows writers down before reads
+degrade ([§15](#two-storage-level-hazards-specific-to-peak)). #69
+measured it with `cargo run --release -p bench --example burst`: 400,000
+hot keys, compacted, read the whole time — three point reads for each
+scan of 20 — while four writers rewrite them in 520 KiB batches, as a
+catalog re-sync would, and a storefront writer sends a one-key write
+every 20 ms. With no brake, level 0 reached 146 tables and the reads'
+p99 went from 80 µs to 1.36 ms, while the burst wrote 70 MiB/s. Three
+decisions:
+
+1. **Three signals, each with a slowdown and a stop.** Level 0 tables,
+   bytes compaction owes — what each level holds past its target, and
+   all of level 0 once it reaches its trigger — and frozen memtables.
+   Typed writes slow down at 8 level 0 tables and stop at 12 (RocksDB's
+   20 and 36, scaled to a trigger of 4, since a read here pays for each
+   table), and at 256 MiB and 1 GiB owed. The counts are refreshed at
+   every manifest change and read from atomics, so admitting a write
+   costs a few loads. Frozen memtables already stop a write that has to
+   freeze one (#66); bulk writes stop at one waiting, see 2. Level 0 can
+   pass the stop by the memtables already frozen when it was reached, at
+   most two.
+2. **A priority on the write; bulk slows down first, and never in front
+   of typed writes.** `Storage::write_with` takes a `Priority`; `write`
+   is normal, and the bulk import (#70) will pass `Bulk`. Bulk writes
+   slow down at 5 level 0 tables and stop at 8, at 64 and 256 MiB owed,
+   and while any memtable waits for a flush. The waiting happens before
+   the writer lock, so a stalled import holds no lock a typed write
+   needs. That was not enough, as the benchmark showed: with four bulk
+   writers queued on the lock, a typed write still waited behind all of
+   them, 35 to 44 ms at p99. Bulk writes now go through a gate, one at a
+   time, and the one at the front steps aside while a typed write waits;
+   a typed write mostly waits for the one bulk write under way, 18 to
+   34 ms at p99, where one bulk writer alone leaves 13 to 15 — a 520 KiB
+   batch's sync. Smaller bulk batches, the import's chunk size, lower it further;
+   group commit would too. Stopping bulk writes while a memtable waits
+   for a flush did not change it: the write that waits for the flusher
+   holding the lock was not the cause. It stays, as the cheaper guard.
+   Reads never wait for writers.
+3. **Delay, then block, then give up.** Past a slowdown threshold a
+   write sleeps, from nothing at the threshold up to 20 ms at the stop,
+   so throughput falls gently instead of hitting a wall. Past a stop
+   threshold it waits for background work, woken by every flush and
+   compaction, for up to 10 seconds, and then fails with
+   `Error::Busy`, having written nothing. The server already maps a
+   storage error to `UNAVAILABLE`, which clients retry, and catalog
+   requests carry an idempotency key, so the retry is safe. A retryable
+   error at once would make every caller handle it, and callers that
+   retry in a tight loop add load exactly when there is too much; a block
+   with no end would hold a client and a thread for as long as the
+   storage is behind. Without background threads (crash tests) nothing
+   is held: the write itself runs the compactions due.
+
+The bound: **during a burst, level 0 stays under its stop plus the
+frozen memtables, and reads stay under 150 µs at p99**. Measured over
+every second of 30: with the burst at normal priority, level 0 at most
+14 and read p99 at most 104 µs, the burst writing 19 to 60 MiB/s; at bulk
+priority, level 0 at most 8 and read p99 at most 65 µs, and the
+storefront writer at most 34 ms at p99
+([benchmarks](benchmarks.md#a-write-burst-2026-12-06-69)). The writers
+pay: at normal priority the storefront writer waits with the burst, up
+to 0.75 s at p99 — which is why the import must say it is bulk.
+
+Five bugs were planted: ignoring the priority, admitting under the
+writer lock, not refreshing the level 0 count, not waking stalled
+writers after a compaction, and ignoring the stop. Each was caught. The
+fourth would have passed, writers waking at the stall timeout instead,
+had the test not required the write to go on within two seconds of
+compaction resuming. The gate in front of the writer lock is covered by
+the benchmark, not by a test: what it changes is timing.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:

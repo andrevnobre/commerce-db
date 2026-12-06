@@ -46,7 +46,7 @@ pub use batch::{Op, WriteBatch};
 pub use bytes::Bytes;
 pub use error::{Error, Result};
 pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
-pub use lsm::{LsmOptions, LsmSnapshot, LsmStats, LsmStorage};
+pub use lsm::{LsmOptions, LsmSnapshot, LsmStats, LsmStorage, StallStats, Thresholds};
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;
@@ -81,6 +81,14 @@ pub trait Storage: Send + Sync {
     /// and returns the latest sequence number without allocating a new one.
     fn write(&self, batch: WriteBatch) -> Result<SeqNo>;
 
+    /// [`write`](Storage::write), saying who is writing. When background
+    /// work falls behind, an implementation may slow writes down, and
+    /// [`Priority::Bulk`] ones first. The default ignores the priority.
+    fn write_with(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
+        let _ = priority;
+        self.write(batch)
+    }
+
     /// Takes a snapshot of everything written so far.
     fn snapshot(&self) -> Result<Self::Snapshot>;
 
@@ -102,6 +110,18 @@ pub trait Storage: Send + Sync {
     fn get(&self, key: &[u8]) -> Result<Option<Bytes>> {
         self.snapshot()?.get(key)
     }
+}
+
+/// Who a write is for, so that a storage under pressure knows whom to slow
+/// down first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Priority {
+    /// A typed write: a price, a stock change, a sale. Slowed down last.
+    #[default]
+    Normal,
+    /// A bulk load, large and patient: an import or a re-sync. Slowed down
+    /// first.
+    Bulk,
 }
 
 /// A read-only view of the storage as of one sequence number.

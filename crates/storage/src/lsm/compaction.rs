@@ -113,6 +113,26 @@ pub(super) fn scores(manifest: &Manifest, options: &LsmOptions) -> Vec<f64> {
     scores
 }
 
+/// How much merging the tree owes: for each level past its target, the
+/// bytes over it, and all of level 0 once it reaches its trigger.
+pub(super) fn pending_bytes(manifest: &Manifest, options: &LsmOptions) -> u64 {
+    let mut pending = 0;
+    for level in 0..options.levels - 1 {
+        let tables = self::level(manifest, level);
+        let bytes: u64 = tables.iter().map(|t| t.len).sum();
+        pending += if level == 0 {
+            if tables.len() >= options.l0_trigger {
+                bytes
+            } else {
+                0
+            }
+        } else {
+            bytes.saturating_sub(target_size(options, level))
+        };
+    }
+    pending
+}
+
 fn overlaps(table: &TableMeta, first: &[u8], last: &[u8]) -> bool {
     table.first_key.as_ref() <= last && first <= table.last_key.as_ref()
 }

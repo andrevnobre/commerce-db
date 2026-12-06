@@ -31,4 +31,10 @@ pub enum Error {
     /// failure as fatal is the only safe response.
     #[error("storage has failed and must be recovered: {0}")]
     Failed(String),
+
+    /// The storage is behind on background work — flushes or compaction —
+    /// and held this write as long as it allows. Nothing was written;
+    /// retrying later may succeed.
+    #[error("storage is busy: {0}")]
+    Busy(String),
 }
