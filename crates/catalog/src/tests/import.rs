@@ -295,8 +295,8 @@ fn chunks_and_ids_have_limits() {
 fn only_writes_that_change_nothing_are_left_out() {
     use prost::Message;
 
-    use keys::Space;
     use crate::stored::Counter;
+    use keys::Space;
 
     let catalog = Catalog::new(Counting::default());
     let write = |key: &[u8], value: Option<u64>| {
@@ -312,17 +312,39 @@ fn only_writes_that_change_nothing_are_left_out() {
     for len in 1..=64 {
         let key: Vec<u8> = std::iter::repeat_n(0xA0 + (len % 16) as u8, len).collect();
         write(&key, Some(1));
-        assert_eq!(stored(&key), Some(Counter { next: 1 }.encode_to_vec().into()));
+        assert_eq!(
+            stored(&key),
+            Some(Counter { next: 1 }.encode_to_vec().into())
+        );
         let before = ops();
         write(&key, Some(1));
-        assert_eq!(ops(), before, "an equal put of a {len}-byte key is left out");
+        assert_eq!(
+            ops(),
+            before,
+            "an equal put of a {len}-byte key is left out"
+        );
         write(&key, Some(2));
-        assert_eq!(ops(), before + 1, "a changing put of a {len}-byte key is written");
-        assert_eq!(stored(&key), Some(Counter { next: 2 }.encode_to_vec().into()));
+        assert_eq!(
+            ops(),
+            before + 1,
+            "a changing put of a {len}-byte key is written"
+        );
+        assert_eq!(
+            stored(&key),
+            Some(Counter { next: 2 }.encode_to_vec().into())
+        );
         write(&key, None);
-        assert_eq!(stored(&key), None, "a deletion of a {len}-byte key is written");
+        assert_eq!(
+            stored(&key),
+            None,
+            "a deletion of a {len}-byte key is written"
+        );
         let before = ops();
         write(&key, None);
-        assert_eq!(ops(), before, "deleting a missing {len}-byte key is left out");
+        assert_eq!(
+            ops(),
+            before,
+            "deleting a missing {len}-byte key is left out"
+        );
     }
 }
