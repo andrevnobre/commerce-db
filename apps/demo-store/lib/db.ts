@@ -14,9 +14,15 @@ import { cookies } from "next/headers";
 
 const shared = globalThis as { commerceDb?: Conn };
 
-/** The connection, made once per server process. */
+/**
+ * The connection, made once per server process, with the credential in
+ * COMMERCEDB_TOKEN. The demo reads, writes and inspects through one
+ * credential; a real storefront would hold one with read alone.
+ */
 export function conn(): Conn {
-  shared.commerceDb ??= connect(process.env.COMMERCEDB_ADDR ?? "127.0.0.1:50051");
+  shared.commerceDb ??= connect(process.env.COMMERCEDB_ADDR ?? "127.0.0.1:50051", {
+    token: process.env.COMMERCEDB_TOKEN,
+  });
   return shared.commerceDb;
 }
 

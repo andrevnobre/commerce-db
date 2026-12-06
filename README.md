@@ -21,8 +21,9 @@ changed, and the kept answers it dropped before it was acknowledged.*
 > server with Go and TypeScript SDKs; an inspection API; a write-to-visible
 > probe; the demo store; and an LSM storage layer written here,
 > crash-tested on a simulated file system. In progress: multi-tenancy
-> (M4) — so far a benchmark of small tenants beside a big one; quotas,
-> fair memory and writes, and authentication come next. Not built yet:
+> (M4) — so far a benchmark of small tenants beside a big one, tenant
+> settings, versions per tenant, and credentials scoped to tenants and
+> roles; quotas and fair memory and writes come next. Not built yet:
 > registering custom shapes (M5) and the comparison benchmark against a
 > typical stack (M6). See the [roadmap](docs/roadmap.md).
 
@@ -54,8 +55,9 @@ Requires [rustup](https://rustup.rs) (the toolchain is pinned in
 `rust-toolchain.toml`) and, for the demo store, Node 24.
 
 ```sh
+export COMMERCEDB_TOKEN=$(openssl rand -hex 32) # the first admin credential
 cargo run --release -p server                 # commerce-db on 127.0.0.1:50051, in memory
-cd apps/demo-store && npm install
+cd apps/demo-store && npm install             # (another terminal, same token)
 npm run seed -- loja-demo                     # a store with 24 products
 npm run dev                                   # http://localhost:3000
 ```
@@ -68,20 +70,22 @@ From code, through an SDK — [Go](sdk/go) or [TypeScript](sdk/ts):
 ```ts
 import { brl, connect } from "@commerce-db/sdk";
 
-const store = connect("127.0.0.1:50051").store("loja-demo");
+const store = connect("127.0.0.1:50051", { token }).store("loja-demo");
 await store.setPrice("camiseta-basica-m", brl(2990));
 const page = await store.getProduct("camiseta-basica"); // sees the new price
 ```
 
 ```go
-conn, _ := commercedb.Dial("127.0.0.1:50051")
+conn, _ := commercedb.Dial("127.0.0.1:50051", commercedb.WithToken(token))
 store := conn.Store("loja-demo")
 _ = store.SetPrice(ctx, "camiseta-basica-m", commercedb.BRL(29_90))
 page, _ := store.GetProduct(ctx, "camiseta-basica") // sees the new price
 ```
 
-Writes are idempotent and atomic; a read after a write through the same
-store sees it. The wire contract is
+Every call carries a credential — a token scoped to tenants and roles;
+on a server with none yet, `COMMERCEDB_TOKEN` becomes the first, admin
+over every tenant. Writes are idempotent and atomic; a read after a write
+through the same store sees it. The wire contract is
 [`commerce.proto`](crates/server/proto/commerce/v1/commerce.proto).
 
 To measure write-to-visible latency

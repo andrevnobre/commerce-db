@@ -12,6 +12,8 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# Tokens and secrets: random bytes from the operating system.
+getrandom = "0.4.3"
 keys = { path = "../keys" }
 postings = { path = "../postings" }
 prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }

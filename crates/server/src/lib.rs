@@ -18,7 +18,9 @@
 //! - **Admin**: tenants and their settings — create, read, change,
 //!   suspend — until the control plane exists, and then for it.
 //!
-//! Every request names its tenant. The tenant's id, status and settings
+//! Every call carries a credential, scoped to tenants and roles, checked
+//! before any of its work runs (the `auth` module). Every request names its
+//! tenant. The tenant's id, status and settings
 //! are kept in memory once looked up, and every Admin change updates them
 //! as it writes them, so no call waits on anything but the node's own
 //! storage (`docs/design.md` §12, *Static stability*). A suspended
@@ -27,6 +29,7 @@
 //! never stalls the threads that move bytes. The decisions behind this are
 //! in `docs/design.md` §14, *The wire protocol*.
 
+mod auth;
 mod convert;
 mod failure;
 
@@ -38,7 +41,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use catalog::{Catalog, ImportMode, Request, TenantId, TenantSettings, TenantStatus};
+use catalog::{
+    Catalog, ImportMode, NewCredential, Request, Role, Scope, TenantId, TenantSettings,
+    TenantStatus,
+};
 use catalog::{FacetQuery, SearchQuery};
 use shapes::{
     Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
@@ -79,11 +85,13 @@ struct Inner<S> {
     /// or deleted, and every change to one goes through this node's Admin
     /// service, which updates its entry: an entry never goes stale.
     tenants: Mutex<HashMap<String, Known>>,
+    /// The credentials, by token hash, once loaded: see [`auth`].
+    credentials: auth::Credentials,
 }
 
 /// What a call needs to know of its tenant.
 #[derive(Debug, Clone, Copy)]
-struct Known {
+pub(crate) struct Known {
     id: TenantId,
     suspended: bool,
     /// The config version of the tenant's last change: of two records of
@@ -97,12 +105,29 @@ impl<S: Storage + 'static> Service<S> {
         Service(Arc::new(Inner {
             engine,
             tenants: Mutex::new(HashMap::new()),
+            credentials: auth::Credentials::default(),
         }))
     }
 
     /// A service over a new engine on `storage`.
     pub fn on(storage: S) -> Service<S> {
         Service::new(Engine::new(Catalog::new(storage)))
+    }
+
+    /// Makes the first credential — every role, every tenant — if there is
+    /// none yet: for `token` if given, otherwise for a new token, which it
+    /// returns to be shown once. Does nothing if a credential exists.
+    pub fn bootstrap(&self, token: Option<&str>) -> Result<Bootstrap, catalog::Error> {
+        Ok(match self.0.engine.catalog().bootstrap(token)? {
+            None => Bootstrap::Existing,
+            Some((credential, made)) => {
+                self.0.credential_made(credential);
+                match made {
+                    Some(token) => Bootstrap::Made(token),
+                    None => Bootstrap::Given,
+                }
+            }
+        })
     }
 
     /// The engine behind it.
@@ -122,38 +147,28 @@ impl<S: Storage + 'static> Service<S> {
             .await
     }
 
-    /// Runs `work` on the blocking pool.
+    /// Authenticates `token`, then runs `work` for its caller, on the
+    /// blocking pool. Every call goes through here: no work runs for a
+    /// call without a credential.
     async fn blocking<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Inner<S>) -> Result<T, Status> + Send + 'static,
+        token: Option<String>,
+        work: impl FnOnce(&Inner<S>, &auth::Caller) -> Result<T, Status> + Send + 'static,
     ) -> Result<T, Status> {
         let inner = Arc::clone(&self.0);
-        tokio::task::spawn_blocking(move || work(&inner))
-            .await
-            .map_err(|error| Status::internal(format!("the call did not finish: {error}")))?
+        tokio::task::spawn_blocking(move || {
+            let caller = inner.authenticate(token.as_deref())?;
+            work(&inner, &caller)
+        })
+        .await
+        .map_err(|error| Status::internal(format!("the call did not finish: {error}")))?
     }
 }
 
 impl<S: Storage> Inner<S> {
-    /// The id of the tenant named `name`, for a Storefront or Writes call:
-    /// refused if the tenant is suspended.
-    fn tenant(&self, name: &str) -> Result<TenantId, Status> {
-        let known = self.known(name)?;
-        if known.suspended {
-            return Err(failure::suspended(name));
-        }
-        Ok(known.id)
-    }
-
-    /// The id of the tenant named `name`, whatever its status: for
-    /// Inspection, which must be able to look at a suspended tenant.
-    fn any_tenant(&self, name: &str) -> Result<TenantId, Status> {
-        Ok(self.known(name)?.id)
-    }
-
     /// What is known of the tenant named `name`: from memory, or on the
     /// first call from the node's storage.
-    fn known(&self, name: &str) -> Result<Known, Status> {
+    pub(crate) fn known(&self, name: &str) -> Result<Known, Status> {
         if let Some(&known) = lock(&self.tenants).get(name) {
             return Ok(known);
         }
@@ -215,6 +230,40 @@ impl<S: Storage> Inner<S> {
         })
     }
 
+    /// `credential` as Admin answers it, its tenants by name.
+    fn credential(&self, credential: &catalog::Credential) -> Result<proto::Credential, Status> {
+        let tenants = match &credential.scope {
+            Scope::All => Vec::new(),
+            Scope::Tenants(ids) => {
+                let names: HashMap<TenantId, String> = self
+                    .engine
+                    .catalog()
+                    .tenants()
+                    .map_err(failure::from_catalog)?
+                    .into_iter()
+                    .map(|(name, id)| (id, name))
+                    .collect();
+                ids.iter()
+                    .map(|id| names.get(id).cloned().unwrap_or_else(|| id.to_string()))
+                    .collect()
+            }
+        };
+        Ok(proto::Credential {
+            id: credential.id.to_string(),
+            name: credential.name.clone(),
+            roles: credential
+                .roles
+                .iter()
+                .map(|&role| convert::role(role) as i32)
+                .collect(),
+            tenants,
+            all_tenants: credential.scope == Scope::All,
+            created_at_unix_ms: i64::try_from(credential.created_at)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000),
+        })
+    }
+
     /// The history `tenant`'s version tokens name.
     fn history(&self, tenant: TenantId) -> Result<catalog::History, Status> {
         self.engine
@@ -236,6 +285,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What [`Service::bootstrap`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bootstrap {
+    /// Credentials existed: nothing.
+    Existing,
+    /// The first admin credential is the token given.
+    Given,
+    /// The first admin credential is this new token, to show once.
+    Made(String),
+}
+
 /// Binds `addr` for [`Service::serve`]; also returns the address bound,
 /// which tells the port when `addr` asked for any (port 0).
 pub async fn bind(addr: SocketAddr) -> std::io::Result<(TcpListener, SocketAddr)> {
@@ -250,9 +310,9 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         &self,
         call: Call<proto::GetProductRequest>,
     ) -> Result<Response<proto::GetProductResponse>, Status> {
-        let request = call.into_inner();
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
             let history = service.history(tenant)?;
             let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
@@ -271,14 +331,14 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         &self,
         call: Call<proto::ListCategoryPageRequest>,
     ) -> Result<Response<proto::ListCategoryPageResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let params = PageParams {
             category: request.category,
             page: request.page,
             size: request.size,
         };
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
             let history = service.history(tenant)?;
             let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
@@ -297,15 +357,15 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         &self,
         call: Call<proto::FacetCountsRequest>,
     ) -> Result<Response<proto::FacetCountsResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let query = FacetQuery {
             category: request.category,
             filters: convert::filters(request.filters)?,
             facets: convert::facets(request.facets)?,
             only_purchasable: request.only_purchasable,
         };
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
             let history = service.history(tenant)?;
             let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
@@ -324,7 +384,7 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         &self,
         call: Call<proto::SearchProductsRequest>,
     ) -> Result<Response<proto::SearchProductsResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let query = SearchQuery {
             text: request.text,
             category: request.category,
@@ -335,8 +395,8 @@ impl<S: Storage + 'static> Storefront for Service<S> {
             page: request.page,
             size: request.size,
         };
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
             let history = service.history(tenant)?;
             let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
@@ -355,13 +415,13 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         &self,
         call: Call<proto::RelatedBlockRequest>,
     ) -> Result<Response<proto::RelatedBlockResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let params = RelatedParams {
             product: request.product,
             limit: request.limit,
         };
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
             let history = service.history(tenant)?;
             let at_least = convert::at_least(&request.at_least, history)?;
             let answer = service
@@ -401,6 +461,7 @@ impl<S: Storage + 'static> Service<S> {
     /// nothing.
     async fn run_import(
         &self,
+        token: Option<String>,
         inbound: &mut Streaming<proto::ImportRequest>,
         out: &mpsc::Sender<Result<proto::ImportResponse, Status>>,
     ) -> Result<(), Status> {
@@ -422,8 +483,8 @@ impl<S: Storage + 'static> Service<S> {
         };
         let name = start.tenant.clone();
         let (mut import, history) = self
-            .blocking(move |service| {
-                let tenant = service.tenant(&start.tenant)?;
+            .blocking(token.clone(), move |service, caller| {
+                let tenant = service.tenant(caller, Role::Import, &start.tenant)?;
                 let import = service
                     .engine
                     .catalog()
@@ -438,9 +499,10 @@ impl<S: Storage + 'static> Service<S> {
                     let ops = convert::ops(chunk.ops)?;
                     let name = name.clone();
                     let (back, applied) = self
-                        .blocking(move |service| {
-                            // A tenant suspended halfway takes no more chunks.
-                            service.tenant(&name)?;
+                        .blocking(token.clone(), move |service, caller| {
+                            // A tenant suspended, or a credential revoked,
+                            // halfway takes no more chunks.
+                            service.tenant(caller, Role::Import, &name)?;
                             let applied = service.engine.catalog().import_chunk(&mut import, ops);
                             Ok((import, applied))
                         })
@@ -454,12 +516,16 @@ impl<S: Storage + 'static> Service<S> {
                 }
                 Some(In::Finish(finish)) => {
                     let summary = self
-                        .blocking(move |service| {
-                            service
-                                .engine
-                                .catalog()
-                                .finish_import(import, finish.products)
-                                .map_err(failure::from_catalog)
+                        .blocking(token.clone(), {
+                            let name = name.clone();
+                            move |service, caller| {
+                                service.tenant(caller, Role::Import, &name)?;
+                                service
+                                    .engine
+                                    .catalog()
+                                    .finish_import(import, finish.products)
+                                    .map_err(failure::from_catalog)
+                            }
                         })
                         .await?;
                     let done = Out::Done(proto::ImportDone {
@@ -504,12 +570,12 @@ impl<S: Storage + 'static> Writes for Service<S> {
         &self,
         call: Call<Streaming<proto::ImportRequest>>,
     ) -> Result<Response<Self::ImportStream>, Status> {
-        let mut inbound = call.into_inner();
+        let (token, mut inbound) = auth::split(call);
         // A few acks may wait for a slow reader; past that, applying waits.
         let (out, responses) = mpsc::channel(4);
         let service = self.clone();
         tokio::spawn(async move {
-            if let Err(status) = service.run_import(&mut inbound, &out).await {
+            if let Err(status) = service.run_import(token, &mut inbound, &out).await {
                 let _ = out.send(Err(status)).await;
             }
         });
@@ -517,10 +583,10 @@ impl<S: Storage + 'static> Writes for Service<S> {
     }
 
     async fn apply(&self, call: Call<proto::ApplyRequest>) -> Result<Response<proto::Ack>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let ops = convert::ops(request.ops)?;
-        self.blocking(move |service| {
-            let tenant = service.tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Write, &request.tenant)?;
             let ack = service
                 .engine
                 .apply(
@@ -543,11 +609,16 @@ impl<S: Storage + 'static> Invalidations for Service<S> {
 
     async fn subscribe(
         &self,
-        _call: Call<proto::SubscribeRequest>,
+        call: Call<proto::SubscribeRequest>,
     ) -> Result<Response<Self::SubscribeStream>, Status> {
-        Err(Status::unimplemented(
-            "the invalidation stream is defined but not served yet",
-        ))
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            service.tenant(caller, Role::Read, &request.tenant)?;
+            Err(Status::unimplemented(
+                "the invalidation stream is defined but not served yet",
+            ))
+        })
+        .await
     }
 }
 
@@ -557,11 +628,13 @@ impl<S: Storage + 'static> Admin for Service<S> {
         &self,
         call: Call<proto::CreateTenantRequest>,
     ) -> Result<Response<proto::CreateTenantResponse>, Status> {
-        let name = call.into_inner().name;
-        self.blocking(move |service| {
-            let catalog = service.engine.catalog();
-            catalog
-                .create_tenant(&name)
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            service.over_all(caller, Role::Admin)?;
+            service
+                .engine
+                .catalog()
+                .create_tenant(&request.name)
                 .map_err(failure::from_catalog)?;
             Ok(Response::new(proto::CreateTenantResponse {
                 config_version: service.config_version()?,
@@ -574,8 +647,10 @@ impl<S: Storage + 'static> Admin for Service<S> {
         &self,
         call: Call<proto::GetTenantRequest>,
     ) -> Result<Response<proto::TenantInfo>, Status> {
-        let name = call.into_inner().name;
-        self.blocking(move |service| {
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            service.managed(caller, Role::Admin, &request.name)?;
+            let name = request.name;
             let record = service
                 .engine
                 .catalog()
@@ -592,9 +667,10 @@ impl<S: Storage + 'static> Admin for Service<S> {
         &self,
         call: Call<proto::SetTenantSettingsRequest>,
     ) -> Result<Response<proto::TenantInfo>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let settings = convert::from_tenant_settings(request.settings);
-        self.blocking(move |service| {
+        self.blocking(token, move |service, caller| {
+            service.managed(caller, Role::Admin, &request.name)?;
             let record = service
                 .engine
                 .catalog()
@@ -610,9 +686,10 @@ impl<S: Storage + 'static> Admin for Service<S> {
         &self,
         call: Call<proto::SetTenantStatusRequest>,
     ) -> Result<Response<proto::TenantInfo>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let status = convert::from_tenant_status(request.status)?;
-        self.blocking(move |service| {
+        self.blocking(token, move |service, caller| {
+            service.managed(caller, Role::Admin, &request.name)?;
             let record = service
                 .engine
                 .catalog()
@@ -620,6 +697,85 @@ impl<S: Storage + 'static> Admin for Service<S> {
                 .map_err(failure::from_catalog)?;
             service.learn(&record);
             Ok(Response::new(service.info(&record)?))
+        })
+        .await
+    }
+
+    async fn create_credential(
+        &self,
+        call: Call<proto::CreateCredentialRequest>,
+    ) -> Result<Response<proto::CreateCredentialResponse>, Status> {
+        let (token, request) = auth::split(call);
+        let roles = convert::roles(&request.roles)?;
+        self.blocking(token, move |service, caller| {
+            service.over_all(caller, Role::Admin)?;
+            let catalog = service.engine.catalog();
+            let scope = if request.all_tenants {
+                Scope::All
+            } else {
+                let mut tenants = std::collections::BTreeSet::new();
+                for name in &request.tenants {
+                    tenants.insert(service.known(name)?.id);
+                }
+                Scope::Tenants(tenants)
+            };
+            let (credential, token) = catalog
+                .create_credential(&NewCredential {
+                    name: request.name,
+                    roles,
+                    scope,
+                })
+                .map_err(failure::from_catalog)?;
+            let wire = service.credential(&credential)?;
+            service.credential_made(credential);
+            Ok(Response::new(proto::CreateCredentialResponse {
+                credential: Some(wire),
+                token,
+            }))
+        })
+        .await
+    }
+
+    async fn list_credentials(
+        &self,
+        call: Call<proto::ListCredentialsRequest>,
+    ) -> Result<Response<proto::ListCredentialsResponse>, Status> {
+        let (token, _) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            service.over_all(caller, Role::Admin)?;
+            let credentials = service
+                .engine
+                .catalog()
+                .credentials()
+                .map_err(failure::from_catalog)?;
+            Ok(Response::new(proto::ListCredentialsResponse {
+                credentials: credentials
+                    .iter()
+                    .map(|credential| service.credential(credential))
+                    .collect::<Result<_, _>>()?,
+            }))
+        })
+        .await
+    }
+
+    async fn revoke_credential(
+        &self,
+        call: Call<proto::RevokeCredentialRequest>,
+    ) -> Result<Response<proto::Credential>, Status> {
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            service.over_all(caller, Role::Admin)?;
+            let id = request
+                .id
+                .parse()
+                .map_err(|_| Status::not_found(format!("credential {:?}", request.id)))?;
+            let revoked = service
+                .engine
+                .catalog()
+                .revoke_credential(id)
+                .map_err(failure::from_catalog)?;
+            service.credential_revoked(&revoked);
+            Ok(Response::new(service.credential(&revoked)?))
         })
         .await
     }
@@ -635,17 +791,28 @@ fn audit(call: &str, tenant: &str, what: impl std::fmt::Display) {
 impl<S: Storage + 'static> Inspection for Service<S> {
     async fn list_tenants(
         &self,
-        _call: Call<proto::ListTenantsRequest>,
+        call: Call<proto::ListTenantsRequest>,
     ) -> Result<Response<proto::ListTenantsResponse>, Status> {
+        let (token, _) = auth::split(call);
         audit("list_tenants", "", "");
-        self.blocking(|service| {
+        self.blocking(token, |service, caller| {
+            if !caller.credential().has(Role::Inspect) {
+                return Err(Status::permission_denied(format!(
+                    "credential {:?} may not inspect",
+                    caller.credential().name
+                )));
+            }
             let tenants = service
                 .engine
                 .catalog()
                 .tenants()
                 .map_err(failure::from_catalog)?;
             Ok(Response::new(proto::ListTenantsResponse {
-                names: tenants.into_iter().map(|(name, _)| name).collect(),
+                names: tenants
+                    .into_iter()
+                    .filter(|&(_, id)| Inner::<S>::covers(caller, id))
+                    .map(|(name, _)| name)
+                    .collect(),
             }))
         })
         .await
@@ -655,7 +822,7 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         &self,
         call: Call<proto::ListRecordsRequest>,
     ) -> Result<Response<proto::ListRecordsResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let kind = convert::record_kind(request.kind)?;
         let limit = request.limit.clamp(1, catalog::MAX_RECORDS_PAGE as u32) as usize;
         audit(
@@ -663,8 +830,8 @@ impl<S: Storage + 'static> Inspection for Service<S> {
             &request.tenant,
             format_args!("kind={kind:?} after={:?}", request.after),
         );
-        self.blocking(move |service| {
-            let tenant = service.any_tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
             let after = (!request.after.is_empty()).then_some(request.after.as_str());
             let records = service
                 .engine
@@ -696,15 +863,15 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         &self,
         call: Call<proto::GetRecordRequest>,
     ) -> Result<Response<proto::GetRecordResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let kind = convert::record_kind(request.kind)?;
         audit(
             "get_record",
             &request.tenant,
             format_args!("kind={kind:?} id={:?}", request.id),
         );
-        self.blocking(move |service| {
-            let tenant = service.any_tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
             let reader = service
                 .engine
                 .catalog()
@@ -748,13 +915,13 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         call: Call<proto::ExplainAnswerRequest>,
     ) -> Result<Response<proto::Explanation>, Status> {
         use proto::explain_answer_request::Shape as Asked;
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         let shape = request
             .shape
             .ok_or_else(|| Status::invalid_argument("no shape to explain"))?;
         audit("explain_answer", &request.tenant, format_args!("{shape:?}"));
-        self.blocking(move |service| {
-            let tenant = service.any_tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
             let engine = &service.engine;
             let explanation = match shape {
                 Asked::GetProduct(r) => engine.explain::<GetProduct>(tenant, &r.product),
@@ -788,14 +955,14 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         &self,
         call: Call<proto::RecentClosuresRequest>,
     ) -> Result<Response<proto::RecentClosuresResponse>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         audit(
             "recent_closures",
             &request.tenant,
             format_args!("limit={}", request.limit),
         );
-        self.blocking(move |service| {
-            let tenant = service.any_tenant(&request.tenant)?;
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
             let history = service.history(tenant)?;
             let limit = match request.limit {
                 0 => shapes::RECENT_CLOSURES,
@@ -817,13 +984,31 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         &self,
         call: Call<proto::GetStatsRequest>,
     ) -> Result<Response<proto::EngineStats>, Status> {
-        let request = call.into_inner();
+        let (token, request) = auth::split(call);
         audit("get_stats", &request.tenant, "");
-        self.blocking(move |service| {
+        self.blocking(token, move |service, caller| {
+            // The engine's own counters add up every tenant's work: only a
+            // credential over every tenant sees them. A narrower one gets
+            // its tenant's share alone.
+            let everything = service.over_all(caller, Role::Inspect);
             let tenant = match request.tenant.as_str() {
-                "" => None,
-                name => Some(service.engine.tenant_stats(service.any_tenant(name)?)),
+                "" => {
+                    everything.clone()?;
+                    None
+                }
+                name => Some(service.engine.tenant_stats(service.managed(
+                    caller,
+                    Role::Inspect,
+                    name,
+                )?)),
             };
+            if everything.is_err() {
+                return Ok(Response::new(convert::stats(
+                    &shapes::Stats::default(),
+                    tenant,
+                    0,
+                )));
+            }
             Ok(Response::new(convert::stats(
                 &service.engine.stats(),
                 tenant,

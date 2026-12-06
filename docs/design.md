@@ -634,7 +634,7 @@ has to know which of the provider's services is calling and what it may do.
 Each service holds a credential scoped to a set of tenants and to roles: read
 shapes, write, bulk import, validate shapes, register shapes, inspect. A
 storefront backend cannot write; an ERP connector cannot inspect. The
-transport mechanism — mutual TLS or tokens — is open.
+credentials are bearer tokens ([§14](#credentials-and-roles)).
 
 #### Inspection replaces the ad-hoc query
 
@@ -2279,8 +2279,9 @@ decisions:
 2. **Services follow the callers of [§7](#how-applications-connect).**
    `Storefront` reads, `Writes` applies requests, `Invalidations` streams
    changes, `Admin` creates tenants and sets their settings ([Tenant
-   settings](#tenant-settings)). When credentials arrive, a role maps
-   to services: a storefront backend gets `Storefront` and nothing else.
+   settings](#tenant-settings)) and credentials. A role maps to services
+   ([Credentials and roles](#credentials-and-roles)): a storefront
+   backend gets `Storefront` and nothing else.
 3. **Every request names its tenant, by name, in a field.** A field is in
    the contract and in the generated code; a header is easy to forget and
    invisible in the types. The server resolves the name once and caches
@@ -2322,8 +2323,8 @@ decisions:
    stall every connection they serve. Each call moves to the blocking
    pool, at a few microseconds' cost.
 
-What this version leaves out: credentials (the transport is open,
-[§7](#applications-authenticate-as-services)); deadlines, since work on
+What this version left out: credentials, added in M4
+([Credentials and roles](#credentials-and-roles)); deadlines, since work on
 the blocking pool cannot be cancelled halfway; bulk import, a client
 stream of its own ([§7](#bulk-import-is-a-separate-path)); and the
 inspection API.
@@ -2953,6 +2954,68 @@ business. Three decisions:
    copy of the files; whatever restores one must make a new secret, so
    versions from after the backup are refused rather than waited for.
 
+### Credentials and roles
+
+Every call names the provider service making it
+([§7](#applications-authenticate-as-services)), and does only what that
+service may, for only the tenants it may (#83). A credential has a name,
+roles — `read` (Storefront, Invalidations), `write` (Apply), `import`
+(Import), `inspect`, `admin`, and `validate` and `register` for M5, named
+now so credentials need not be made again — and a scope: a set of
+tenants, or every tenant. Four decisions:
+
+1. **Bearer tokens, stored as hashes.** A token is 32 random bytes from
+   the operating system, written `cdb_` and base64url, sent as
+   `authorization: Bearer <token>`. The system space keeps its SHA-256 at
+   `(system, Credential, id)` with the name, roles and scope, and at
+   `(system, CredentialByHash, hash)` to find it; the token is shown once,
+   by the call that made it. A fast hash is right for a 256-bit random
+   token: slow hashes protect secrets people choose, which can be
+   guessed. Mutual TLS — no secret on the wire, but a certificate
+   authority, expiry and renewal for every provider to run — stays open:
+   it would map a certificate to the same records. Rotation needs nothing
+   of its own: make a second credential like the first, move the service,
+   revoke the first. The last credential with `admin` over every tenant
+   cannot be revoked.
+2. **The first credential is made at start, only when there is none:**
+   `COMMERCEDB_TOKEN` if set, at least 32 bytes — what the SDKs, the demo
+   store and CI send too — otherwise a new token printed once. A provider
+   uses it to make narrower credentials, then revokes it. Credentials are
+   managed through `Admin` with `admin` over every tenant, as are new
+   tenants: a credential can grant any tenant.
+3. **`UNAUTHENTICATED` for no credential or an unknown one;
+   `PERMISSION_DENIED` for a known one without the role or the tenant** —
+   also when the tenant does not exist and the credential does not cover
+   every tenant, so the answer does not say which tenants exist. Messages
+   name what the call asked for, never what the credential covers.
+   `ListTenants` lists the tenants the credential covers; `GetStats`
+   gives a narrower credential its tenant's share alone, since the
+   engine's own counters add up every tenant's work.
+4. **TLS belongs to a proxy in front of the server,** which providers
+   already run and which handles certificates better than this project
+   would. The server listens only on a loopback address unless
+   `--allow-plaintext` says plaintext on the network is meant.
+
+**One check, impossible to skip.** An interceptor sees the header but not
+the tenant, which is in the message, so it cannot decide alone. Every
+call runs through one function that authenticates the token before any of
+the call's work, and the work gets a tenant's id only by asking with the
+caller and the role it needs; a method that skipped the check would have
+no tenant to work on. Credentials are held in memory, loaded on the first
+call under the map's write lock, and Admin's changes update the map after
+writing, so a revoked token stops working at once — an import re-checks
+at every chunk. A token costs one SHA-256 and a map lookup per call.
+
+**The test that settles it** reads the contract, checks that a table
+holds a rule for every call, and makes every call with credentials of
+each role, scoped to one tenant and to all, for a tenant inside the
+scope, outside it, and one that does not exist: 756 calls, each allowed
+exactly when its rule says, and every call without a credential, or with
+an unknown one, refused with `UNAUTHENTICATED`. Five planted bugs — a
+wrong role on one call, the scope or the "every tenant" check skipped,
+`NOT_FOUND` for a tenant outside the scope, a call that forgot the check
+— each fail it.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3317,9 +3380,9 @@ minute, and the import ran at 250 products a second against 1,958 alone
   clients
 - Whether a full catalog re-sync is applied as a diff or as a staged snapshot
   swapped in atomically ([§7](#bulk-import-is-a-separate-path))
-- How application credentials are carried — mutual TLS or tokens — and how
-  they are issued and rotated per provider service
-  ([§7](#applications-authenticate-as-services))
+- Whether credentials should also be carried by mutual TLS, mapped to
+  the same credential records, for providers that already run a
+  certificate authority ([§14](#credentials-and-roles))
 - What the control plane's reconciliation loop actually observes to drive edge
   placement (read origin telemetry? explicit provider declaration?)
 - The exact built-in shape catalog, and how shape definitions are versioned and

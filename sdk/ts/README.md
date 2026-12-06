@@ -5,7 +5,8 @@ For Node 24 or later.
 ```ts
 import { brl, connect, op, CommerceDbError } from "@commerce-db/sdk";
 
-const conn = connect("127.0.0.1:50051");
+// Every call carries a credential: a token the server's Admin service made.
+const conn = connect("127.0.0.1:50051", { token: process.env.COMMERCEDB_TOKEN });
 const store = conn.store("loja-demo");
 
 // One write: idempotent, retried safely on UNAVAILABLE.

@@ -4,7 +4,7 @@
  * ```ts
  * import { brl, connect } from "@commerce-db/sdk";
  *
- * const conn = connect("127.0.0.1:50051");
+ * const conn = connect("127.0.0.1:50051", { token: process.env.COMMERCEDB_TOKEN });
  * const store = conn.store("loja-demo");
  * await store.setPrice("CB-M", brl(4990));
  * const page = await store.getProduct("camiseta-basica"); // sees the new price

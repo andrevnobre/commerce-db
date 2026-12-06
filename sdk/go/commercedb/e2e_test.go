@@ -24,7 +24,7 @@ func TestAgainstTheServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	conn, err := commercedb.Dial(addr)
+	conn, err := commercedb.Dial(addr, commercedb.WithToken(os.Getenv("COMMERCEDB_TOKEN")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +173,16 @@ func TestAgainstTheServer(t *testing.T) {
 		t.Fatalf("tenant %+v, %v", got, err)
 	}
 
+	// Without a credential, nothing goes through.
+	anonymous, err := commercedb.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer anonymous.Close()
+	if _, err := anonymous.Store(tenant).GetProduct(ctx, "camiseta-basica"); commercedb.CodeOf(err) != codes.Unauthenticated {
+		t.Fatalf("anonymous: %v", err)
+	}
+
 	// A store that does not exist.
 	_, err = conn.Store("no-such-store").GetProduct(ctx, "x")
 	if commercedb.CodeOf(err) != codes.NotFound {
@@ -189,7 +199,7 @@ func TestSearchAgainstTheServer(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := commercedb.Dial(addr)
+	conn, err := commercedb.Dial(addr, commercedb.WithToken(os.Getenv("COMMERCEDB_TOKEN")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +307,7 @@ func TestImportAgainstTheServer(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := commercedb.Dial(addr)
+	conn, err := commercedb.Dial(addr, commercedb.WithToken(os.Getenv("COMMERCEDB_TOKEN")))
 	if err != nil {
 		t.Fatal(err)
 	}

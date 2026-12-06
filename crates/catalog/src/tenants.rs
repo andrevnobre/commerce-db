@@ -15,7 +15,7 @@
 //! takes no version, so the same desired settings can be sent again and
 //! again. The decisions are in `docs/design.md` §14, *Tenant settings*.
 
-use std::hash::{BuildHasher, Hasher};
+use std::hash::Hasher;
 
 use keys::{Space, TenantId};
 use storage::Storage;
@@ -175,8 +175,8 @@ impl<S: Storage> Catalog<S> {
                 return Ok(secret);
             }
             let secret = stored::DatabaseSecret {
-                k0: random(),
-                k1: random(),
+                k0: random()?,
+                k1: random()?,
             };
             tx.put(layout::database(), &secret)?;
             Ok(secret)
@@ -246,13 +246,10 @@ fn tenant(id: TenantId, record: stored::TenantRecord) -> Result<Tenant> {
     })
 }
 
-/// 64 random bits, from the standard library's randomly seeded hasher —
-/// seeded from the operating system's randomness — and the clock.
-fn random() -> u64 {
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    hasher.write_u128(now);
-    hasher.finish()
+/// 64 random bits from the operating system.
+fn random() -> Result<u64> {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Error::Invalid(format!("no randomness for a secret: {error}")))?;
+    Ok(u64::from_le_bytes(bytes))
 }

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { create } from "@bufbuild/protobuf";
-import { Code, ConnectError, createClient, type Client, type Transport } from "@connectrpc/connect";
+import { Code, ConnectError, createClient, type Client, type Interceptor, type Transport } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
 
 import {
@@ -74,6 +74,12 @@ export interface ConnectOptions {
   backoffMs?: number;
   /** A transport to use instead of one made for the address. */
   transport?: Transport;
+  /**
+   * The credential sent with every call, as `authorization: Bearer
+   * <token>`. Every call needs one: the server answers `Unauthenticated`
+   * without it. Ignored with `transport`, which carries its own.
+   */
+  token?: string;
 }
 
 /**
@@ -86,7 +92,14 @@ export function connect(address: string, options: ConnectOptions = {}): Conn {
   let transport = options.transport;
   if (!transport) {
     sessions = new Http2SessionManager(baseUrl);
-    transport = createGrpcTransport({ baseUrl, sessionManager: sessions });
+    const token = options.token;
+    const interceptors: Interceptor[] = token
+      ? [(next) => (request) => {
+          request.header.set("authorization", `Bearer ${token}`);
+          return next(request);
+        }]
+      : [];
+    transport = createGrpcTransport({ baseUrl, sessionManager: sessions, interceptors });
   }
   return new Conn(transport, sessions, Math.max(options.attempts ?? 3, 1), options.backoffMs ?? 25);
 }

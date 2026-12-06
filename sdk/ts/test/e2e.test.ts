@@ -8,9 +8,10 @@ import { it } from "node:test";
 import { brl, Code, CommerceDbError, connect, op } from "../src/index.ts";
 
 const addr = process.env["COMMERCEDB_ADDR"];
+const token = process.env["COMMERCEDB_TOKEN"];
 
 it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a running commerce-db" }, async () => {
-  const conn = connect(addr!);
+  const conn = connect(addr!, { token });
   try {
     const tenant = `sdk-ts-${Date.now()}-${process.pid}`;
     await conn.createTenant(tenant);
@@ -118,6 +119,18 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     assert.equal(reset.inEffect.maxAnswers, 10_000);
     assert.equal((await conn.getTenant(tenant)).changedAt, reset.changedAt);
 
+    // Without a credential, nothing goes through.
+    const anonymous = connect(addr!);
+    try {
+      await assert.rejects(anonymous.store(tenant).getProduct("camiseta-basica"), (error) => {
+        assert.ok(error instanceof CommerceDbError);
+        assert.equal(error.code, Code.Unauthenticated);
+        return true;
+      });
+    } finally {
+      anonymous.close();
+    }
+
     // A store that does not exist.
     await assert.rejects(conn.store("no-such-store").getProduct("x"), (error) => {
       assert.ok(error instanceof CommerceDbError);
@@ -130,7 +143,7 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
 });
 
 it("searches and counts facets against the server", { skip: !addr && "set COMMERCEDB_ADDR to a running commerce-db" }, async () => {
-  const conn = connect(addr!);
+  const conn = connect(addr!, { token });
   try {
     const tenant = `sdk-ts-search-${Date.now()}-${process.pid}`;
     await conn.createTenant(tenant);
@@ -179,7 +192,7 @@ it("searches and counts facets against the server", { skip: !addr && "set COMMER
 });
 
 it("imports against the server", { skip: !addr && "set COMMERCEDB_ADDR to a running commerce-db" }, async () => {
-  const conn = connect(addr!);
+  const conn = connect(addr!, { token });
   try {
     const tenant = `sdk-ts-import-${Date.now()}-${process.pid}`;
     await conn.createTenant(tenant);

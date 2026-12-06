@@ -1,4 +1,5 @@
 mod behaviour;
+mod credentials;
 mod facets;
 mod import;
 mod index;

@@ -5,6 +5,14 @@
 // incompatible change is a new package, commerce.v2, served beside this
 // one for a while.
 //
+// Every call carries a credential, `authorization: Bearer <token>`, which
+// names the service calling: one with no credential, or an unknown one,
+// fails with UNAUTHENTICATED. A credential has roles and a scope — some
+// tenants, or all — and a call it does not cover fails with
+// PERMISSION_DENIED, also for a tenant that does not exist when the
+// credential does not cover every tenant, so that the answer does not tell
+// which tenants exist. Each service says the role its calls need.
+//
 // Every request names its tenant. A version is opaque bytes: keep the one
 // a write's Ack returns and pass it back as `at_least` to read your write.
 // A version belongs to one tenant of one server's database: it moves only
@@ -46,6 +54,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // The built-in read shapes, one method each.
+// Role: read, for the tenant named.
 type StorefrontClient interface {
 	// A product page. No `product` when the product does not exist or is
 	// not shown (draft or archived).
@@ -128,6 +137,7 @@ func (c *storefrontClient) SearchProducts(ctx context.Context, in *SearchProduct
 // for forward compatibility.
 //
 // The built-in read shapes, one method each.
+// Role: read, for the tenant named.
 type StorefrontServer interface {
 	// A product page. No `product` when the product does not exist or is
 	// not shown (draft or archived).
@@ -323,6 +333,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // Typed writes, applied atomically and at most once per idempotency key.
+// Role: write for Apply, import for Import, for the tenant named.
 type WritesClient interface {
 	// Applies every operation or none. A retry with the same key and
 	// operations returns the original results with `replayed` set; with the
@@ -376,6 +387,7 @@ type Writes_ImportClient = grpc.BidiStreamingClient[ImportRequest, ImportRespons
 // for forward compatibility.
 //
 // Typed writes, applied atomically and at most once per idempotency key.
+// Role: write for Apply, import for Import, for the tenant named.
 type WritesServer interface {
 	// Applies every operation or none. A retry with the same key and
 	// operations returns the original results with `replayed` set; with the
@@ -487,6 +499,7 @@ const (
 // What every write changed, as it happens: what a provider needs to purge
 // its own cache or CDN. Defined now so the protocol does not change shape
 // when it is served; until then Subscribe answers UNIMPLEMENTED.
+// Role: read, for the tenant named.
 type InvalidationsClient interface {
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Invalidation], error)
 }
@@ -525,6 +538,7 @@ type Invalidations_SubscribeClient = grpc.ServerStreamingClient[Invalidation]
 // What every write changed, as it happens: what a provider needs to purge
 // its own cache or CDN. Defined now so the protocol does not change shape
 // when it is served; until then Subscribe answers UNIMPLEMENTED.
+// Role: read, for the tenant named.
 type InvalidationsServer interface {
 	Subscribe(*SubscribeRequest, grpc.ServerStreamingServer[Invalidation]) error
 	mustEmbedUnimplementedInvalidationsServer()
@@ -608,6 +622,9 @@ const (
 // dropped. A closed set of questions, never a query language: no call
 // takes a key range or a predicate. Every call is logged. It will sit
 // behind its own role once credentials exist; storefronts never need it.
+// Role: inspect, for the tenant named. ListTenants lists the tenants the
+// credential covers; GetStats without a tenant, which adds up every
+// tenant's work, needs a credential over every tenant.
 type InspectionClient interface {
 	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
 	// A page of a tenant's records of one kind, by id.
@@ -620,7 +637,9 @@ type InspectionClient interface {
 	ExplainAnswer(ctx context.Context, in *ExplainAnswerRequest, opts ...grpc.CallOption) (*Explanation, error)
 	// The latest writes' closures, newest first.
 	RecentClosures(ctx context.Context, in *RecentClosuresRequest, opts ...grpc.CallOption) (*RecentClosuresResponse, error)
-	// What the engine has done, and one tenant's share of it.
+	// What the engine has done, and one tenant's share of it. The engine's
+	// own counters add up every tenant's work: a credential that does not
+	// cover every tenant gets only the tenant's share, the rest zero.
 	GetStats(ctx context.Context, in *GetStatsRequest, opts ...grpc.CallOption) (*EngineStats, error)
 }
 
@@ -702,6 +721,9 @@ func (c *inspectionClient) GetStats(ctx context.Context, in *GetStatsRequest, op
 // dropped. A closed set of questions, never a query language: no call
 // takes a key range or a predicate. Every call is logged. It will sit
 // behind its own role once credentials exist; storefronts never need it.
+// Role: inspect, for the tenant named. ListTenants lists the tenants the
+// credential covers; GetStats without a tenant, which adds up every
+// tenant's work, needs a credential over every tenant.
 type InspectionServer interface {
 	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
 	// A page of a tenant's records of one kind, by id.
@@ -714,7 +736,9 @@ type InspectionServer interface {
 	ExplainAnswer(context.Context, *ExplainAnswerRequest) (*Explanation, error)
 	// The latest writes' closures, newest first.
 	RecentClosures(context.Context, *RecentClosuresRequest) (*RecentClosuresResponse, error)
-	// What the engine has done, and one tenant's share of it.
+	// What the engine has done, and one tenant's share of it. The engine's
+	// own counters add up every tenant's work: a credential that does not
+	// cover every tenant gets only the tenant's share, the rest zero.
 	GetStats(context.Context, *GetStatsRequest) (*EngineStats, error)
 	mustEmbedUnimplementedInspectionServer()
 }
@@ -914,6 +938,9 @@ const (
 	Admin_GetTenant_FullMethodName         = "/commerce.v1.Admin/GetTenant"
 	Admin_SetTenantSettings_FullMethodName = "/commerce.v1.Admin/SetTenantSettings"
 	Admin_SetTenantStatus_FullMethodName   = "/commerce.v1.Admin/SetTenantStatus"
+	Admin_CreateCredential_FullMethodName  = "/commerce.v1.Admin/CreateCredential"
+	Admin_ListCredentials_FullMethodName   = "/commerce.v1.Admin/ListCredentials"
+	Admin_RevokeCredential_FullMethodName  = "/commerce.v1.Admin/RevokeCredential"
 )
 
 // AdminClient is the client API for Admin service.
@@ -924,7 +951,11 @@ const (
 // (docs/design.md §12) and then for it. Settings live in the node's own
 // storage, so the node serves on with them while the control plane is
 // down. Every change takes the node's next config version, which every
-// answer here reports. Unauthenticated, like everything in this version.
+// answer here reports.
+//
+// Role: admin. For the tenant named, by GetTenant, SetTenantSettings and
+// SetTenantStatus; over every tenant for CreateTenant and the credential
+// calls, since a credential can grant any tenant.
 type AdminClient interface {
 	// ALREADY_EXISTS if the name is taken.
 	CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*CreateTenantResponse, error)
@@ -939,6 +970,16 @@ type AdminClient interface {
 	// TenantSuspended detail; Inspection and Admin still work, and its data
 	// is kept. Its kept answers are dropped.
 	SetTenantStatus(ctx context.Context, in *SetTenantStatusRequest, opts ...grpc.CallOption) (*TenantInfo, error)
+	// Makes a credential. Its token is in the answer, this once: the server
+	// keeps only a hash of it. NOT_FOUND for a tenant that does not exist.
+	CreateCredential(ctx context.Context, in *CreateCredentialRequest, opts ...grpc.CallOption) (*CreateCredentialResponse, error)
+	// Every credential, without tokens.
+	ListCredentials(ctx context.Context, in *ListCredentialsRequest, opts ...grpc.CallOption) (*ListCredentialsResponse, error)
+	// Its token stops working at once. To rotate a token, create a second
+	// credential like the first, move the service to it, then revoke the
+	// first. The last credential with admin over every tenant cannot be
+	// revoked (INVALID_ARGUMENT).
+	RevokeCredential(ctx context.Context, in *RevokeCredentialRequest, opts ...grpc.CallOption) (*Credential, error)
 }
 
 type adminClient struct {
@@ -989,6 +1030,36 @@ func (c *adminClient) SetTenantStatus(ctx context.Context, in *SetTenantStatusRe
 	return out, nil
 }
 
+func (c *adminClient) CreateCredential(ctx context.Context, in *CreateCredentialRequest, opts ...grpc.CallOption) (*CreateCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateCredentialResponse)
+	err := c.cc.Invoke(ctx, Admin_CreateCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminClient) ListCredentials(ctx context.Context, in *ListCredentialsRequest, opts ...grpc.CallOption) (*ListCredentialsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCredentialsResponse)
+	err := c.cc.Invoke(ctx, Admin_ListCredentials_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminClient) RevokeCredential(ctx context.Context, in *RevokeCredentialRequest, opts ...grpc.CallOption) (*Credential, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Credential)
+	err := c.cc.Invoke(ctx, Admin_RevokeCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServer is the server API for Admin service.
 // All implementations must embed UnimplementedAdminServer
 // for forward compatibility.
@@ -997,7 +1068,11 @@ func (c *adminClient) SetTenantStatus(ctx context.Context, in *SetTenantStatusRe
 // (docs/design.md §12) and then for it. Settings live in the node's own
 // storage, so the node serves on with them while the control plane is
 // down. Every change takes the node's next config version, which every
-// answer here reports. Unauthenticated, like everything in this version.
+// answer here reports.
+//
+// Role: admin. For the tenant named, by GetTenant, SetTenantSettings and
+// SetTenantStatus; over every tenant for CreateTenant and the credential
+// calls, since a credential can grant any tenant.
 type AdminServer interface {
 	// ALREADY_EXISTS if the name is taken.
 	CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error)
@@ -1012,6 +1087,16 @@ type AdminServer interface {
 	// TenantSuspended detail; Inspection and Admin still work, and its data
 	// is kept. Its kept answers are dropped.
 	SetTenantStatus(context.Context, *SetTenantStatusRequest) (*TenantInfo, error)
+	// Makes a credential. Its token is in the answer, this once: the server
+	// keeps only a hash of it. NOT_FOUND for a tenant that does not exist.
+	CreateCredential(context.Context, *CreateCredentialRequest) (*CreateCredentialResponse, error)
+	// Every credential, without tokens.
+	ListCredentials(context.Context, *ListCredentialsRequest) (*ListCredentialsResponse, error)
+	// Its token stops working at once. To rotate a token, create a second
+	// credential like the first, move the service to it, then revoke the
+	// first. The last credential with admin over every tenant cannot be
+	// revoked (INVALID_ARGUMENT).
+	RevokeCredential(context.Context, *RevokeCredentialRequest) (*Credential, error)
 	mustEmbedUnimplementedAdminServer()
 }
 
@@ -1033,6 +1118,15 @@ func (UnimplementedAdminServer) SetTenantSettings(context.Context, *SetTenantSet
 }
 func (UnimplementedAdminServer) SetTenantStatus(context.Context, *SetTenantStatusRequest) (*TenantInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetTenantStatus not implemented")
+}
+func (UnimplementedAdminServer) CreateCredential(context.Context, *CreateCredentialRequest) (*CreateCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateCredential not implemented")
+}
+func (UnimplementedAdminServer) ListCredentials(context.Context, *ListCredentialsRequest) (*ListCredentialsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCredentials not implemented")
+}
+func (UnimplementedAdminServer) RevokeCredential(context.Context, *RevokeCredentialRequest) (*Credential, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeCredential not implemented")
 }
 func (UnimplementedAdminServer) mustEmbedUnimplementedAdminServer() {}
 func (UnimplementedAdminServer) testEmbeddedByValue()               {}
@@ -1127,6 +1221,60 @@ func _Admin_SetTenantStatus_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Admin_CreateCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).CreateCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_CreateCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).CreateCredential(ctx, req.(*CreateCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Admin_ListCredentials_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCredentialsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).ListCredentials(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_ListCredentials_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).ListCredentials(ctx, req.(*ListCredentialsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Admin_RevokeCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).RevokeCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_RevokeCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).RevokeCredential(ctx, req.(*RevokeCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Admin_ServiceDesc is the grpc.ServiceDesc for Admin service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1149,6 +1297,18 @@ var Admin_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetTenantStatus",
 			Handler:    _Admin_SetTenantStatus_Handler,
+		},
+		{
+			MethodName: "CreateCredential",
+			Handler:    _Admin_CreateCredential_Handler,
+		},
+		{
+			MethodName: "ListCredentials",
+			Handler:    _Admin_ListCredentials_Handler,
+		},
+		{
+			MethodName: "RevokeCredential",
+			Handler:    _Admin_RevokeCredential_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

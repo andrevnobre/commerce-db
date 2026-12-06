@@ -5,6 +5,14 @@
 // incompatible change is a new package, commerce.v2, served beside this
 // one for a while.
 //
+// Every call carries a credential, `authorization: Bearer <token>`, which
+// names the service calling: one with no credential, or an unknown one,
+// fails with UNAUTHENTICATED. A credential has roles and a scope — some
+// tenants, or all — and a call it does not cover fails with
+// PERMISSION_DENIED, also for a tenant that does not exist when the
+// credential does not cover every tenant, so that the answer does not tell
+// which tenants exist. Each service says the role its calls need.
+//
 // Every request names its tenant. A version is opaque bytes: keep the one
 // a write's Ack returns and pass it back as `at_least` to read your write.
 // A version belongs to one tenant of one server's database: it moves only
@@ -2977,6 +2985,155 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
 export declare const TenantStatsSchema: GenMessage<TenantStats>;
 
 /**
+ * @generated from message commerce.v1.CreateCredentialRequest
+ */
+export declare type CreateCredentialRequest = Message<"commerce.v1.CreateCredentialRequest"> & {
+  /**
+   * The service it is for, such as "erp-sync". Names need not be unique.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * At least one.
+   *
+   * @generated from field: repeated commerce.v1.Role roles = 2;
+   */
+  roles: Role[];
+
+  /**
+   * The tenants it covers, by name; ignored if all_tenants.
+   *
+   * @generated from field: repeated string tenants = 3;
+   */
+  tenants: string[];
+
+  /**
+   * Every tenant, including ones created later.
+   *
+   * @generated from field: bool all_tenants = 4;
+   */
+  allTenants: boolean;
+};
+
+/**
+ * Describes the message commerce.v1.CreateCredentialRequest.
+ * Use `create(CreateCredentialRequestSchema)` to create a new message.
+ */
+export declare const CreateCredentialRequestSchema: GenMessage<CreateCredentialRequest>;
+
+/**
+ * @generated from message commerce.v1.CreateCredentialResponse
+ */
+export declare type CreateCredentialResponse = Message<"commerce.v1.CreateCredentialResponse"> & {
+  /**
+   * @generated from field: commerce.v1.Credential credential = 1;
+   */
+  credential?: Credential | undefined;
+
+  /**
+   * Send as `authorization: Bearer <token>`. Shown only here.
+   *
+   * @generated from field: string token = 2;
+   */
+  token: string;
+};
+
+/**
+ * Describes the message commerce.v1.CreateCredentialResponse.
+ * Use `create(CreateCredentialResponseSchema)` to create a new message.
+ */
+export declare const CreateCredentialResponseSchema: GenMessage<CreateCredentialResponse>;
+
+/**
+ * @generated from message commerce.v1.ListCredentialsRequest
+ */
+export declare type ListCredentialsRequest = Message<"commerce.v1.ListCredentialsRequest"> & {
+};
+
+/**
+ * Describes the message commerce.v1.ListCredentialsRequest.
+ * Use `create(ListCredentialsRequestSchema)` to create a new message.
+ */
+export declare const ListCredentialsRequestSchema: GenMessage<ListCredentialsRequest>;
+
+/**
+ * @generated from message commerce.v1.ListCredentialsResponse
+ */
+export declare type ListCredentialsResponse = Message<"commerce.v1.ListCredentialsResponse"> & {
+  /**
+   * @generated from field: repeated commerce.v1.Credential credentials = 1;
+   */
+  credentials: Credential[];
+};
+
+/**
+ * Describes the message commerce.v1.ListCredentialsResponse.
+ * Use `create(ListCredentialsResponseSchema)` to create a new message.
+ */
+export declare const ListCredentialsResponseSchema: GenMessage<ListCredentialsResponse>;
+
+/**
+ * @generated from message commerce.v1.RevokeCredentialRequest
+ */
+export declare type RevokeCredentialRequest = Message<"commerce.v1.RevokeCredentialRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message commerce.v1.RevokeCredentialRequest.
+ * Use `create(RevokeCredentialRequestSchema)` to create a new message.
+ */
+export declare const RevokeCredentialRequestSchema: GenMessage<RevokeCredentialRequest>;
+
+/**
+ * @generated from message commerce.v1.Credential
+ */
+export declare type Credential = Message<"commerce.v1.Credential"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: repeated commerce.v1.Role roles = 3;
+   */
+  roles: Role[];
+
+  /**
+   * By name; empty if all_tenants.
+   *
+   * @generated from field: repeated string tenants = 4;
+   */
+  tenants: string[];
+
+  /**
+   * @generated from field: bool all_tenants = 5;
+   */
+  allTenants: boolean;
+
+  /**
+   * @generated from field: int64 created_at_unix_ms = 6;
+   */
+  createdAtUnixMs: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.Credential.
+ * Use `create(CredentialSchema)` to create a new message.
+ */
+export declare const CredentialSchema: GenMessage<Credential>;
+
+/**
  * @generated from message commerce.v1.CreateTenantRequest
  */
 export declare type CreateTenantRequest = Message<"commerce.v1.CreateTenantRequest"> & {
@@ -3264,6 +3421,58 @@ export enum RecordKind {
 export declare const RecordKindSchema: GenEnum<RecordKind>;
 
 /**
+ * @generated from enum commerce.v1.Role
+ */
+export enum Role {
+  /**
+   * @generated from enum value: ROLE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ROLE_READ = 1;
+   */
+  READ = 1,
+
+  /**
+   * @generated from enum value: ROLE_WRITE = 2;
+   */
+  WRITE = 2,
+
+  /**
+   * @generated from enum value: ROLE_IMPORT = 3;
+   */
+  IMPORT = 3,
+
+  /**
+   * @generated from enum value: ROLE_INSPECT = 4;
+   */
+  INSPECT = 4,
+
+  /**
+   * @generated from enum value: ROLE_ADMIN = 5;
+   */
+  ADMIN = 5,
+
+  /**
+   * Shape registration, which comes later: no call needs these yet.
+   *
+   * @generated from enum value: ROLE_VALIDATE = 6;
+   */
+  VALIDATE = 6,
+
+  /**
+   * @generated from enum value: ROLE_REGISTER = 7;
+   */
+  REGISTER = 7,
+}
+
+/**
+ * Describes the enum commerce.v1.Role.
+ */
+export declare const RoleSchema: GenEnum<Role>;
+
+/**
  * @generated from enum commerce.v1.TenantStatus
  */
 export enum TenantStatus {
@@ -3290,6 +3499,7 @@ export declare const TenantStatusSchema: GenEnum<TenantStatus>;
 
 /**
  * The built-in read shapes, one method each.
+ * Role: read, for the tenant named.
  *
  * @generated from service commerce.v1.Storefront
  */
@@ -3354,6 +3564,7 @@ export declare const Storefront: GenService<{
 
 /**
  * Typed writes, applied atomically and at most once per idempotency key.
+ * Role: write for Apply, import for Import, for the tenant named.
  *
  * @generated from service commerce.v1.Writes
  */
@@ -3394,6 +3605,7 @@ export declare const Writes: GenService<{
  * What every write changed, as it happens: what a provider needs to purge
  * its own cache or CDN. Defined now so the protocol does not change shape
  * when it is served; until then Subscribe answers UNIMPLEMENTED.
+ * Role: read, for the tenant named.
  *
  * @generated from service commerce.v1.Invalidations
  */
@@ -3415,6 +3627,9 @@ export declare const Invalidations: GenService<{
  * dropped. A closed set of questions, never a query language: no call
  * takes a key range or a predicate. Every call is logged. It will sit
  * behind its own role once credentials exist; storefronts never need it.
+ * Role: inspect, for the tenant named. ListTenants lists the tenants the
+ * credential covers; GetStats without a tenant, which adds up every
+ * tenant's work, needs a credential over every tenant.
  *
  * @generated from service commerce.v1.Inspection
  */
@@ -3470,7 +3685,9 @@ export declare const Inspection: GenService<{
     output: typeof RecentClosuresResponseSchema;
   },
   /**
-   * What the engine has done, and one tenant's share of it.
+   * What the engine has done, and one tenant's share of it. The engine's
+   * own counters add up every tenant's work: a credential that does not
+   * cover every tenant gets only the tenant's share, the rest zero.
    *
    * @generated from rpc commerce.v1.Inspection.GetStats
    */
@@ -3486,7 +3703,11 @@ export declare const Inspection: GenService<{
  * (docs/design.md §12) and then for it. Settings live in the node's own
  * storage, so the node serves on with them while the control plane is
  * down. Every change takes the node's next config version, which every
- * answer here reports. Unauthenticated, like everything in this version.
+ * answer here reports.
+ *
+ * Role: admin. For the tenant named, by GetTenant, SetTenantSettings and
+ * SetTenantStatus; over every tenant for CreateTenant and the credential
+ * calls, since a credential can grant any tenant.
  *
  * @generated from service commerce.v1.Admin
  */
@@ -3535,6 +3756,40 @@ export declare const Admin: GenService<{
     methodKind: "unary";
     input: typeof SetTenantStatusRequestSchema;
     output: typeof TenantInfoSchema;
+  },
+  /**
+   * Makes a credential. Its token is in the answer, this once: the server
+   * keeps only a hash of it. NOT_FOUND for a tenant that does not exist.
+   *
+   * @generated from rpc commerce.v1.Admin.CreateCredential
+   */
+  createCredential: {
+    methodKind: "unary";
+    input: typeof CreateCredentialRequestSchema;
+    output: typeof CreateCredentialResponseSchema;
+  },
+  /**
+   * Every credential, without tokens.
+   *
+   * @generated from rpc commerce.v1.Admin.ListCredentials
+   */
+  listCredentials: {
+    methodKind: "unary";
+    input: typeof ListCredentialsRequestSchema;
+    output: typeof ListCredentialsResponseSchema;
+  },
+  /**
+   * Its token stops working at once. To rotate a token, create a second
+   * credential like the first, move the service to it, then revoke the
+   * first. The last credential with admin over every tenant cannot be
+   * revoked (INVALID_ARGUMENT).
+   *
+   * @generated from rpc commerce.v1.Admin.RevokeCredential
+   */
+  revokeCredential: {
+    methodKind: "unary";
+    input: typeof RevokeCredentialRequestSchema;
+    output: typeof CredentialSchema;
   },
 }>;
 

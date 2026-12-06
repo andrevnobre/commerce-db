@@ -19,7 +19,7 @@
 //
 // A minimal session:
 //
-//	conn, err := commercedb.Dial("127.0.0.1:50051")
+//	conn, err := commercedb.Dial("127.0.0.1:50051", commercedb.WithToken(token))
 //	store := conn.Store("loja-demo")
 //	err = store.SetPrice(ctx, "CB-M", commercedb.BRL(49_90))
 //	page, err := store.GetProduct(ctx, "camiseta-basica") // sees the new price
@@ -64,6 +64,28 @@ type settings struct {
 func WithDialOptions(options ...grpc.DialOption) Option {
 	return func(s *settings) { s.dial = append(s.dial, options...) }
 }
+
+// WithToken sends token as the call's credential, `authorization: Bearer
+// <token>`, on every call. Every call needs one: the server answers
+// Unauthenticated without it. Ignored with WithConn, whose connection
+// carries its own.
+func WithToken(token string) Option {
+	return func(s *settings) {
+		s.dial = append(s.dial, grpc.WithPerRPCCredentials(bearer(token)))
+	}
+}
+
+// bearer is a token as gRPC per-call credentials.
+type bearer string
+
+func (b bearer) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer " + string(b)}, nil
+}
+
+// RequireTransportSecurity is false: the server speaks plaintext, with
+// TLS left to a proxy in front of it, which the caller reaches through
+// WithDialOptions.
+func (bearer) RequireTransportSecurity() bool { return false }
 
 // WithConn uses an existing gRPC connection instead of dialing; Close then
 // leaves it open.
