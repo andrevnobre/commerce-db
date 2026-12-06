@@ -33,6 +33,8 @@ export {
   type ImportOptions,
   type ImportResult,
   type ReadOptions,
+  type Tenant,
+  type TenantSettings,
 } from "./client.ts";
 export { Code, CommerceDbError, type InsufficientStock } from "./errors.ts";
 export {

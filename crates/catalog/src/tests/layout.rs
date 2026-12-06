@@ -41,6 +41,7 @@ fn record_type_numbers_never_change() {
         (RecordType::Documents, 19),
         (RecordType::Ranges, 20),
         (RecordType::ValueTerms, 21),
+        (RecordType::ConfigVersion, 22),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {

@@ -55,6 +55,23 @@ pub(crate) fn from_catalog(error: catalog::Error) -> Status {
     }
 }
 
+/// A call to a suspended tenant: refused, with a detail that says why.
+pub(crate) fn suspended(tenant: &str) -> Status {
+    let detail = proto::ErrorDetail {
+        op_index: None,
+        reason: Some(proto::error_detail::Reason::TenantSuspended(
+            proto::TenantSuspended {
+                tenant: tenant.to_owned(),
+            },
+        )),
+    };
+    with_detail(
+        Code::FailedPrecondition,
+        format!("tenant {tenant:?} is suspended"),
+        &detail,
+    )
+}
+
 /// The type URL of an [`ErrorDetail`](proto::ErrorDetail) in an `Any`.
 pub(crate) const ERROR_DETAIL_TYPE: &str = "type.googleapis.com/commerce.v1.ErrorDetail";
 

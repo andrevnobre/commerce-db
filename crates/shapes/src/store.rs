@@ -192,6 +192,19 @@ impl Answers {
         self.budget
     }
 
+    /// Changes the budget to `budget`, pushing out the least recently used
+    /// answers until they fit. Returns how many it pushed out.
+    pub(crate) fn set_budget(&mut self, budget: usize) -> usize {
+        self.budget = budget;
+        let mut evicted = 0;
+        while self.entries.len() > self.budget {
+            let (_, oldest) = self.by_use.pop_first().expect("an entry per use");
+            self.remove(&oldest);
+            evicted += 1;
+        }
+        evicted
+    }
+
     /// Keeps an answer computed at `version` that depends on `tags`, unless
     /// it is already stale.
     pub(crate) fn insert(
@@ -234,12 +247,7 @@ impl Answers {
                 used: self.clock,
             },
         );
-        let mut evicted = 0;
-        while self.entries.len() > self.budget {
-            let (_, oldest) = self.by_use.pop_first().expect("an entry per use");
-            self.remove(&oldest);
-            evicted += 1;
-        }
+        let evicted = self.set_budget(self.budget);
         Inserted::Stored { evicted }
     }
 

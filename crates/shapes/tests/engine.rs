@@ -219,6 +219,42 @@ fn each_tenant_has_its_own_budget_and_loses_its_least_recently_read() {
 }
 
 #[test]
+fn a_tenants_budget_changes_while_it_runs() {
+    let (engine, acme, zeta) = engine(Budget::default());
+    get(&engine, zeta, "p1");
+    get(&engine, acme, "p1");
+    get(&engine, acme, "p2");
+    get(&engine, acme, "p1"); // p2 is now the least recently read
+    list(&engine, acme);
+    assert_eq!(engine.materialized(acme), 3);
+
+    // Down to 2: the least recently read goes, at once.
+    engine.set_answer_budget(acme, 2);
+    assert_eq!(engine.materialized(acme), 2);
+    assert_eq!(engine.tenant_stats(acme).budget, 2);
+    assert_eq!(engine.stats().evicted, 1);
+    let before = engine.stats();
+    get(&engine, acme, "p1");
+    assert_eq!(engine.stats().hits - before.hits, 1);
+
+    // 0 drops them all and keeps none; the other tenant keeps its own.
+    engine.set_answer_budget(acme, 0);
+    assert_eq!(engine.materialized(acme), 0);
+    get(&engine, acme, "p1");
+    assert_eq!(engine.materialized(acme), 0);
+    assert_eq!(engine.materialized(zeta), 1);
+    assert_eq!(
+        engine.tenant_stats(zeta).budget,
+        engine.budget().answers_per_tenant
+    );
+
+    // Back up: answers are kept again.
+    engine.set_answer_budget(acme, 10);
+    get(&engine, acme, "p1");
+    assert_eq!(engine.materialized(acme), 1);
+}
+
+#[test]
 fn a_read_of_ones_own_write_takes_a_kept_answer_the_write_did_not_change() {
     let (engine, t, _) = engine(Budget::default());
     let kept = engine.answer::<GetProduct>(t, &"p2".into(), None).unwrap();

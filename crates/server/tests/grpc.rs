@@ -825,3 +825,282 @@ async fn an_import_must_start_with_its_start() {
     assert!(answers.is_empty());
     assert_eq!(error.unwrap().code(), Code::InvalidArgument);
 }
+
+// ---- Tenant settings ----------------------------------------------------------
+
+fn settings(max_answers: Option<u64>) -> proto::SetTenantSettingsRequest {
+    proto::SetTenantSettingsRequest {
+        name: "acme".into(),
+        settings: Some(proto::TenantSettings { max_answers }),
+    }
+}
+
+fn status(status: proto::TenantStatus) -> proto::SetTenantStatusRequest {
+    proto::SetTenantStatusRequest {
+        name: "acme".into(),
+        status: status as i32,
+    }
+}
+
+async fn tenant_stats(clients: &mut Clients) -> proto::TenantStats {
+    clients
+        .inspection
+        .get_stats(proto::GetStatsRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .tenant
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tenant_settings_apply_at_once_and_take_config_versions() {
+    let (mut clients, _) = storefront().await;
+    let created = clients
+        .admin
+        .get_tenant(proto::GetTenantRequest {
+            name: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(created.status(), proto::TenantStatus::Active);
+    assert_eq!(created.settings.unwrap().max_answers, None);
+    assert_eq!(created.in_effect.unwrap().max_answers, Some(10_000));
+    assert_eq!((created.changed_at, created.config_version), (1, 1));
+
+    // Two answers kept, then a budget of one: the older goes at once.
+    for product in ["p1", "p2"] {
+        clients
+            .storefront
+            .get_product(get(product, Vec::new()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(tenant_stats(&mut clients).await.kept, 2);
+    let changed = clients
+        .admin
+        .set_tenant_settings(settings(Some(1)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(changed.settings.unwrap().max_answers, Some(1));
+    assert_eq!((changed.changed_at, changed.config_version), (2, 2));
+    let stats = tenant_stats(&mut clients).await;
+    assert_eq!((stats.kept, stats.budget), (1, 1));
+
+    // The same settings again: nothing changes, no new version.
+    let again = clients
+        .admin
+        .set_tenant_settings(settings(Some(1)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(again, changed);
+
+    // Unset goes back to the default.
+    let reset = clients
+        .admin
+        .set_tenant_settings(settings(None))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(reset.in_effect.unwrap().max_answers, Some(10_000));
+    assert_eq!(tenant_stats(&mut clients).await.budget, 10_000);
+    let engine = clients
+        .inspection
+        .get_stats(proto::GetStatsRequest::default())
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(engine.config_version, 3);
+
+    let too_many = clients
+        .admin
+        .set_tenant_settings(settings(Some(1_000_001)))
+        .await
+        .unwrap_err();
+    assert_eq!(too_many.code(), Code::InvalidArgument);
+    let unknown = clients
+        .admin
+        .get_tenant(proto::GetTenantRequest {
+            name: "nobody".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Code::NotFound);
+    let no_status = clients
+        .admin
+        .set_tenant_status(status(proto::TenantStatus::Unspecified))
+        .await
+        .unwrap_err();
+    assert_eq!(no_status.code(), Code::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_tenant_is_refused_and_keeps_its_data() {
+    let (mut clients, _) = storefront().await;
+    clients
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap();
+    let suspended = clients
+        .admin
+        .set_tenant_status(status(proto::TenantStatus::Suspended))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(suspended.status(), proto::TenantStatus::Suspended);
+
+    let refused = |status: tonic::Status| {
+        assert_eq!(status.code(), Code::FailedPrecondition, "{status:?}");
+        let detail = server::error_detail(&status).unwrap();
+        assert_eq!(
+            detail.reason,
+            Some(proto::error_detail::Reason::TenantSuspended(
+                proto::TenantSuspended {
+                    tenant: "acme".into()
+                }
+            ))
+        );
+    };
+    refused(
+        clients
+            .storefront
+            .get_product(get("p1", Vec::new()))
+            .await
+            .unwrap_err(),
+    );
+    refused(
+        clients
+            .writes
+            .apply(apply("while-suspended", vec![product("p3", 100)]))
+            .await
+            .unwrap_err(),
+    );
+    let (answers, error) = run_import(
+        &mut clients,
+        import_messages(
+            proto::ImportMode::Merge,
+            vec![vec![product("p3", 100)]],
+            None,
+        ),
+    )
+    .await;
+    assert!(answers.is_empty());
+    refused(error.unwrap());
+
+    // Inspection still sees it, and its kept answers are gone.
+    let stats = tenant_stats(&mut clients).await;
+    assert_eq!((stats.kept, stats.budget), (0, 0));
+    let record = clients
+        .inspection
+        .get_record(proto::GetRecordRequest {
+            tenant: "acme".into(),
+            kind: proto::RecordKind::Product as i32,
+            id: "p1".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(record.record.is_some());
+
+    // Active again: served, with its data and its budget back.
+    clients
+        .admin
+        .set_tenant_status(status(proto::TenantStatus::Active))
+        .await
+        .unwrap();
+    let page = clients
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(page.product.unwrap().id, "p1");
+    assert_eq!(tenant_stats(&mut clients).await.budget, 10_000);
+    clients
+        .writes
+        .apply(apply("after", vec![product("p3", 100)]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_stops_when_its_tenant_is_suspended() {
+    use proto::import_request::Message;
+    let (mut clients, _) = storefront().await;
+    let (to_server, from_test) = tokio::sync::mpsc::channel(4);
+    let stream = tonic::codegen::tokio_stream::wrappers::ReceiverStream::new(from_test);
+    let mut messages = import_messages(
+        proto::ImportMode::Merge,
+        vec![vec![product("p3", 100)], vec![product("p4", 100)]],
+        None,
+    )
+    .into_iter();
+    let mut writes = clients.writes.clone();
+    let call = tokio::spawn(async move { writes.import(stream).await });
+    to_server.send(messages.next().unwrap()).await.unwrap(); // start
+    to_server.send(messages.next().unwrap()).await.unwrap(); // chunk 1
+    let mut responses = call.await.unwrap().unwrap().into_inner();
+    let first = responses.message().await.unwrap().unwrap().message.unwrap();
+    assert!(matches!(first, proto::import_response::Message::Chunk(_)));
+
+    clients
+        .admin
+        .set_tenant_status(status(proto::TenantStatus::Suspended))
+        .await
+        .unwrap();
+    let chunk = messages.next().unwrap();
+    assert!(matches!(chunk.message, Some(Message::Chunk(_))));
+    to_server.send(chunk).await.unwrap();
+    let error = responses.message().await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tenant_settings_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let serve = |dir: &std::path::Path| {
+        let storage = storage::LsmStorage::open(dir).unwrap();
+        Service::on(storage)
+    };
+    use server::proto::admin_server::Admin;
+    use server::proto::storefront_server::Storefront;
+    {
+        let service = serve(dir.path());
+        service
+            .create_tenant(tonic::Request::new(proto::CreateTenantRequest {
+                name: "acme".into(),
+            }))
+            .await
+            .unwrap();
+        service
+            .set_tenant_settings(tonic::Request::new(settings(Some(5))))
+            .await
+            .unwrap();
+        service
+            .set_tenant_status(tonic::Request::new(status(proto::TenantStatus::Suspended)))
+            .await
+            .unwrap();
+    }
+    let service = serve(dir.path());
+    let info = service
+        .get_tenant(tonic::Request::new(proto::GetTenantRequest {
+            name: "acme".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(info.status(), proto::TenantStatus::Suspended);
+    assert_eq!(info.settings.unwrap().max_answers, Some(5));
+    assert_eq!(info.config_version, 3);
+    let refused = service
+        .get_product(tonic::Request::new(get("p1", Vec::new())))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+}

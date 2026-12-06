@@ -216,6 +216,21 @@ impl<S: Storage> Engine<S> {
         Engine { catalog, shared }
     }
 
+    /// The budget it was made with: what a tenant keeps unless given its
+    /// own with [`Engine::set_answer_budget`].
+    pub fn budget(&self) -> Budget {
+        self.shared.budget
+    }
+
+    /// Lets `tenant` keep at most `answers` from now on, pushing out its
+    /// least recently used answers until they fit; 0 drops them all and
+    /// keeps none. Until it is called, a tenant keeps the engine's budget.
+    pub fn set_answer_budget(&self, tenant: TenantId, answers: usize) {
+        let tenant = self.shared.tenant(tenant);
+        let evicted = lock(&tenant.state).answers.set_budget(answers);
+        bump(&self.shared.stats.evicted, evicted as u64);
+    }
+
     /// The catalog underneath. Writes through any of its methods drop the
     /// answers they change.
     pub fn catalog(&self) -> &Catalog<S> {

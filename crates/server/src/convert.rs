@@ -509,8 +509,10 @@ pub(crate) fn closure(closure: &shapes::Closure) -> proto::Closure {
 pub(crate) fn stats(
     stats: &shapes::Stats,
     tenant: Option<shapes::TenantStats>,
+    config_version: u64,
 ) -> proto::EngineStats {
     proto::EngineStats {
+        config_version,
         hits: stats.hits,
         misses: stats.misses,
         coalesced: stats.coalesced,
@@ -528,6 +530,38 @@ pub(crate) fn stats(
             budget: t.budget as u64,
             remembered: t.remembered as u64,
         }),
+    }
+}
+
+pub(crate) fn tenant_status(status: catalog::TenantStatus) -> proto::TenantStatus {
+    match status {
+        catalog::TenantStatus::Active => proto::TenantStatus::Active,
+        catalog::TenantStatus::Suspended => proto::TenantStatus::Suspended,
+    }
+}
+
+pub(crate) fn from_tenant_status(status: i32) -> Result<catalog::TenantStatus, Failure> {
+    match proto::TenantStatus::try_from(status) {
+        Ok(proto::TenantStatus::Active) => Ok(catalog::TenantStatus::Active),
+        Ok(proto::TenantStatus::Suspended) => Ok(catalog::TenantStatus::Suspended),
+        _ => Err(Failure::invalid_argument(
+            "status must be active or suspended",
+        )),
+    }
+}
+
+pub(crate) fn tenant_settings(settings: catalog::TenantSettings) -> proto::TenantSettings {
+    proto::TenantSettings {
+        max_answers: settings.max_answers,
+    }
+}
+
+pub(crate) fn from_tenant_settings(
+    settings: Option<proto::TenantSettings>,
+) -> catalog::TenantSettings {
+    let settings = settings.unwrap_or_default();
+    catalog::TenantSettings {
+        max_answers: settings.max_answers,
     }
 }
 

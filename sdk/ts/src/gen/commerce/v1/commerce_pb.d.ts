@@ -2057,6 +2057,12 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
      */
     value: InsufficientStock;
     case: "insufficientStock";
+  } | {
+    /**
+     * @generated from field: commerce.v1.TenantSuspended tenant_suspended = 3;
+     */
+    value: TenantSuspended;
+    case: "tenantSuspended";
   } | { case: undefined; value?: undefined };
 };
 
@@ -2065,6 +2071,25 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
  * Use `create(ErrorDetailSchema)` to create a new message.
  */
 export declare const ErrorDetailSchema: GenMessage<ErrorDetail>;
+
+/**
+ * The tenant is suspended: its Storefront and Writes calls fail with
+ * FAILED_PRECONDITION until it is active again. Its data is kept.
+ *
+ * @generated from message commerce.v1.TenantSuspended
+ */
+export declare type TenantSuspended = Message<"commerce.v1.TenantSuspended"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message commerce.v1.TenantSuspended.
+ * Use `create(TenantSuspendedSchema)` to create a new message.
+ */
+export declare const TenantSuspendedSchema: GenMessage<TenantSuspended>;
 
 /**
  * @generated from message commerce.v1.InsufficientStock
@@ -2901,6 +2926,13 @@ export declare type EngineStats = Message<"commerce.v1.EngineStats"> & {
    * @generated from field: uint64 computed = 13;
    */
   computed: bigint;
+
+  /**
+   * The node's config version: how many changes to tenants it has made.
+   *
+   * @generated from field: uint64 config_version = 14;
+   */
+  configVersion: bigint;
 };
 
 /**
@@ -2961,6 +2993,12 @@ export declare const CreateTenantRequestSchema: GenMessage<CreateTenantRequest>;
  * @generated from message commerce.v1.CreateTenantResponse
  */
 export declare type CreateTenantResponse = Message<"commerce.v1.CreateTenantResponse"> & {
+  /**
+   * The node's config version after the tenant was created.
+   *
+   * @generated from field: uint64 config_version = 1;
+   */
+  configVersion: bigint;
 };
 
 /**
@@ -2968,6 +3006,133 @@ export declare type CreateTenantResponse = Message<"commerce.v1.CreateTenantResp
  * Use `create(CreateTenantResponseSchema)` to create a new message.
  */
 export declare const CreateTenantResponseSchema: GenMessage<CreateTenantResponse>;
+
+/**
+ * @generated from message commerce.v1.GetTenantRequest
+ */
+export declare type GetTenantRequest = Message<"commerce.v1.GetTenantRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message commerce.v1.GetTenantRequest.
+ * Use `create(GetTenantRequestSchema)` to create a new message.
+ */
+export declare const GetTenantRequestSchema: GenMessage<GetTenantRequest>;
+
+/**
+ * @generated from message commerce.v1.SetTenantSettingsRequest
+ */
+export declare type SetTenantSettingsRequest = Message<"commerce.v1.SetTenantSettingsRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.TenantSettings settings = 2;
+   */
+  settings?: TenantSettings | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.SetTenantSettingsRequest.
+ * Use `create(SetTenantSettingsRequestSchema)` to create a new message.
+ */
+export declare const SetTenantSettingsRequestSchema: GenMessage<SetTenantSettingsRequest>;
+
+/**
+ * @generated from message commerce.v1.SetTenantStatusRequest
+ */
+export declare type SetTenantStatusRequest = Message<"commerce.v1.SetTenantStatusRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.TenantStatus status = 2;
+   */
+  status: TenantStatus;
+};
+
+/**
+ * Describes the message commerce.v1.SetTenantStatusRequest.
+ * Use `create(SetTenantStatusRequestSchema)` to create a new message.
+ */
+export declare const SetTenantStatusRequestSchema: GenMessage<SetTenantStatusRequest>;
+
+/**
+ * @generated from message commerce.v1.TenantSettings
+ */
+export declare type TenantSettings = Message<"commerce.v1.TenantSettings"> & {
+  /**
+   * Most answers it may keep, up to 1,000,000; the node's default (10,000)
+   * when not set.
+   *
+   * @generated from field: optional uint64 max_answers = 1;
+   */
+  maxAnswers?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.TenantSettings.
+ * Use `create(TenantSettingsSchema)` to create a new message.
+ */
+export declare const TenantSettingsSchema: GenMessage<TenantSettings>;
+
+/**
+ * @generated from message commerce.v1.TenantInfo
+ */
+export declare type TenantInfo = Message<"commerce.v1.TenantInfo"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.TenantStatus status = 2;
+   */
+  status: TenantStatus;
+
+  /**
+   * As given: a setting not set takes the node's default.
+   *
+   * @generated from field: commerce.v1.TenantSettings settings = 3;
+   */
+  settings?: TenantSettings | undefined;
+
+  /**
+   * What applies: the settings with the defaults filled in.
+   *
+   * @generated from field: commerce.v1.TenantSettings in_effect = 4;
+   */
+  inEffect?: TenantSettings | undefined;
+
+  /**
+   * The config version of its last change; 0 if it has not changed since
+   * before config versions existed.
+   *
+   * @generated from field: uint64 changed_at = 5;
+   */
+  changedAt: bigint;
+
+  /**
+   * The node's config version when it answered.
+   *
+   * @generated from field: uint64 config_version = 6;
+   */
+  configVersion: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.TenantInfo.
+ * Use `create(TenantInfoSchema)` to create a new message.
+ */
+export declare const TenantInfoSchema: GenMessage<TenantInfo>;
 
 /**
  * @generated from enum commerce.v1.ImportMode
@@ -3094,6 +3259,31 @@ export enum RecordKind {
  * Describes the enum commerce.v1.RecordKind.
  */
 export declare const RecordKindSchema: GenEnum<RecordKind>;
+
+/**
+ * @generated from enum commerce.v1.TenantStatus
+ */
+export enum TenantStatus {
+  /**
+   * @generated from enum value: TENANT_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: TENANT_STATUS_ACTIVE = 1;
+   */
+  ACTIVE = 1,
+
+  /**
+   * @generated from enum value: TENANT_STATUS_SUSPENDED = 2;
+   */
+  SUSPENDED = 2,
+}
+
+/**
+ * Describes the enum commerce.v1.TenantStatus.
+ */
+export declare const TenantStatusSchema: GenEnum<TenantStatus>;
 
 /**
  * The built-in read shapes, one method each.
@@ -3289,8 +3479,11 @@ export declare const Inspection: GenService<{
 }>;
 
 /**
- * Until the control plane exists (docs/design.md §12), tenants are
- * created here. Unauthenticated, like everything in this version.
+ * Tenants and their settings, until the control plane exists
+ * (docs/design.md §12) and then for it. Settings live in the node's own
+ * storage, so the node serves on with them while the control plane is
+ * down. Every change takes the node's next config version, which every
+ * answer here reports. Unauthenticated, like everything in this version.
  *
  * @generated from service commerce.v1.Admin
  */
@@ -3304,6 +3497,41 @@ export declare const Admin: GenService<{
     methodKind: "unary";
     input: typeof CreateTenantRequestSchema;
     output: typeof CreateTenantResponseSchema;
+  },
+  /**
+   * NOT_FOUND if there is no such tenant.
+   *
+   * @generated from rpc commerce.v1.Admin.GetTenant
+   */
+  getTenant: {
+    methodKind: "unary";
+    input: typeof GetTenantRequestSchema;
+    output: typeof TenantInfoSchema;
+  },
+  /**
+   * Replaces every setting: one not set goes back to the node's default.
+   * Applies at once. The settings it already has change nothing and take
+   * no config version, so sending the same settings again is safe.
+   *
+   * @generated from rpc commerce.v1.Admin.SetTenantSettings
+   */
+  setTenantSettings: {
+    methodKind: "unary";
+    input: typeof SetTenantSettingsRequestSchema;
+    output: typeof TenantInfoSchema;
+  },
+  /**
+   * Suspends a tenant or makes it active again. A suspended tenant's
+   * Storefront and Writes calls fail with FAILED_PRECONDITION and a
+   * TenantSuspended detail; Inspection and Admin still work, and its data
+   * is kept. Its kept answers are dropped.
+   *
+   * @generated from rpc commerce.v1.Admin.SetTenantStatus
+   */
+  setTenantStatus: {
+    methodKind: "unary";
+    input: typeof SetTenantStatusRequestSchema;
+    output: typeof TenantInfoSchema;
   },
 }>;
 

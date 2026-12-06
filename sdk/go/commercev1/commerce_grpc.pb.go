@@ -907,18 +907,35 @@ var Inspection_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Admin_CreateTenant_FullMethodName = "/commerce.v1.Admin/CreateTenant"
+	Admin_CreateTenant_FullMethodName      = "/commerce.v1.Admin/CreateTenant"
+	Admin_GetTenant_FullMethodName         = "/commerce.v1.Admin/GetTenant"
+	Admin_SetTenantSettings_FullMethodName = "/commerce.v1.Admin/SetTenantSettings"
+	Admin_SetTenantStatus_FullMethodName   = "/commerce.v1.Admin/SetTenantStatus"
 )
 
 // AdminClient is the client API for Admin service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Until the control plane exists (docs/design.md §12), tenants are
-// created here. Unauthenticated, like everything in this version.
+// Tenants and their settings, until the control plane exists
+// (docs/design.md §12) and then for it. Settings live in the node's own
+// storage, so the node serves on with them while the control plane is
+// down. Every change takes the node's next config version, which every
+// answer here reports. Unauthenticated, like everything in this version.
 type AdminClient interface {
 	// ALREADY_EXISTS if the name is taken.
 	CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*CreateTenantResponse, error)
+	// NOT_FOUND if there is no such tenant.
+	GetTenant(ctx context.Context, in *GetTenantRequest, opts ...grpc.CallOption) (*TenantInfo, error)
+	// Replaces every setting: one not set goes back to the node's default.
+	// Applies at once. The settings it already has change nothing and take
+	// no config version, so sending the same settings again is safe.
+	SetTenantSettings(ctx context.Context, in *SetTenantSettingsRequest, opts ...grpc.CallOption) (*TenantInfo, error)
+	// Suspends a tenant or makes it active again. A suspended tenant's
+	// Storefront and Writes calls fail with FAILED_PRECONDITION and a
+	// TenantSuspended detail; Inspection and Admin still work, and its data
+	// is kept. Its kept answers are dropped.
+	SetTenantStatus(ctx context.Context, in *SetTenantStatusRequest, opts ...grpc.CallOption) (*TenantInfo, error)
 }
 
 type adminClient struct {
@@ -939,15 +956,59 @@ func (c *adminClient) CreateTenant(ctx context.Context, in *CreateTenantRequest,
 	return out, nil
 }
 
+func (c *adminClient) GetTenant(ctx context.Context, in *GetTenantRequest, opts ...grpc.CallOption) (*TenantInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TenantInfo)
+	err := c.cc.Invoke(ctx, Admin_GetTenant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminClient) SetTenantSettings(ctx context.Context, in *SetTenantSettingsRequest, opts ...grpc.CallOption) (*TenantInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TenantInfo)
+	err := c.cc.Invoke(ctx, Admin_SetTenantSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminClient) SetTenantStatus(ctx context.Context, in *SetTenantStatusRequest, opts ...grpc.CallOption) (*TenantInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TenantInfo)
+	err := c.cc.Invoke(ctx, Admin_SetTenantStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServer is the server API for Admin service.
 // All implementations must embed UnimplementedAdminServer
 // for forward compatibility.
 //
-// Until the control plane exists (docs/design.md §12), tenants are
-// created here. Unauthenticated, like everything in this version.
+// Tenants and their settings, until the control plane exists
+// (docs/design.md §12) and then for it. Settings live in the node's own
+// storage, so the node serves on with them while the control plane is
+// down. Every change takes the node's next config version, which every
+// answer here reports. Unauthenticated, like everything in this version.
 type AdminServer interface {
 	// ALREADY_EXISTS if the name is taken.
 	CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error)
+	// NOT_FOUND if there is no such tenant.
+	GetTenant(context.Context, *GetTenantRequest) (*TenantInfo, error)
+	// Replaces every setting: one not set goes back to the node's default.
+	// Applies at once. The settings it already has change nothing and take
+	// no config version, so sending the same settings again is safe.
+	SetTenantSettings(context.Context, *SetTenantSettingsRequest) (*TenantInfo, error)
+	// Suspends a tenant or makes it active again. A suspended tenant's
+	// Storefront and Writes calls fail with FAILED_PRECONDITION and a
+	// TenantSuspended detail; Inspection and Admin still work, and its data
+	// is kept. Its kept answers are dropped.
+	SetTenantStatus(context.Context, *SetTenantStatusRequest) (*TenantInfo, error)
 	mustEmbedUnimplementedAdminServer()
 }
 
@@ -960,6 +1021,15 @@ type UnimplementedAdminServer struct{}
 
 func (UnimplementedAdminServer) CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateTenant not implemented")
+}
+func (UnimplementedAdminServer) GetTenant(context.Context, *GetTenantRequest) (*TenantInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTenant not implemented")
+}
+func (UnimplementedAdminServer) SetTenantSettings(context.Context, *SetTenantSettingsRequest) (*TenantInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetTenantSettings not implemented")
+}
+func (UnimplementedAdminServer) SetTenantStatus(context.Context, *SetTenantStatusRequest) (*TenantInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetTenantStatus not implemented")
 }
 func (UnimplementedAdminServer) mustEmbedUnimplementedAdminServer() {}
 func (UnimplementedAdminServer) testEmbeddedByValue()               {}
@@ -1000,6 +1070,60 @@ func _Admin_CreateTenant_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Admin_GetTenant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTenantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).GetTenant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_GetTenant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).GetTenant(ctx, req.(*GetTenantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Admin_SetTenantSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetTenantSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).SetTenantSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_SetTenantSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).SetTenantSettings(ctx, req.(*SetTenantSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Admin_SetTenantStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetTenantStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServer).SetTenantStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Admin_SetTenantStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServer).SetTenantStatus(ctx, req.(*SetTenantStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Admin_ServiceDesc is the grpc.ServiceDesc for Admin service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1010,6 +1134,18 @@ var Admin_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateTenant",
 			Handler:    _Admin_CreateTenant_Handler,
+		},
+		{
+			MethodName: "GetTenant",
+			Handler:    _Admin_GetTenant_Handler,
+		},
+		{
+			MethodName: "SetTenantSettings",
+			Handler:    _Admin_SetTenantSettings_Handler,
+		},
+		{
+			MethodName: "SetTenantStatus",
+			Handler:    _Admin_SetTenantStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

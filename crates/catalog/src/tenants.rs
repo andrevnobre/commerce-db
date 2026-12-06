@@ -1,0 +1,211 @@
+//! Tenants: their names, status and settings, and the node's config
+//! version.
+//!
+//! A tenant's record lives in the system space, `(system, Tenant, id)`,
+//! with its name, its status and the settings it was given. A setting not
+//! given takes the node's default, which lives in the code that applies
+//! it, never in the record: raising a default raises it for every tenant
+//! that did not choose its own.
+//!
+//! Every change to a tenant record — creating it, changing its settings or
+//! its status — takes the next **config version**, a counter in the system
+//! space written in the same batch, and records it in the record. The node
+//! reports the counter (`docs/design.md` §12, *Configuration propagation
+//! must be versioned*). A change that changes nothing writes nothing and
+//! takes no version, so the same desired settings can be sent again and
+//! again. The decisions are in `docs/design.md` §14, *Tenant settings*.
+
+use keys::{Space, TenantId};
+use storage::Storage;
+
+use crate::catalog::{Catalog, Tx, check_name};
+use crate::record::RecordType;
+use crate::{Error, Result, layout, stored};
+
+/// The most answers a tenant may be given: a typo guard, well above any
+/// sensible budget.
+pub const MAX_ANSWERS_SETTING: u64 = 1_000_000;
+
+/// A tenant as the system space holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tenant {
+    /// Its internal id.
+    pub id: TenantId,
+    /// The name requests use.
+    pub name: String,
+    /// Whether its calls are served.
+    pub status: TenantStatus,
+    /// The settings it was given; an unset one takes the node's default.
+    pub settings: TenantSettings,
+    /// The config version of its last change; 0 for a tenant not changed
+    /// since before config versions existed.
+    pub changed_at: u64,
+}
+
+/// Whether a tenant's calls are served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TenantStatus {
+    /// Served.
+    #[default]
+    Active,
+    /// Refused, with its data kept, until it is active again.
+    Suspended,
+}
+
+/// A tenant's settings. `None` takes the node's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TenantSettings {
+    /// Most answers it may keep, up to [`MAX_ANSWERS_SETTING`].
+    pub max_answers: Option<u64>,
+}
+
+impl<S: Storage> Catalog<S> {
+    /// Creates a tenant and returns its id. Ids are never reused.
+    pub fn create_tenant(&self, name: &str) -> Result<TenantId> {
+        check_name("tenant name", name)?;
+        self.write(Space::System, |tx| {
+            if tx.view.exists(&layout::tenant_by_name(name))? {
+                return Err(Error::AlreadyExists(format!("tenant {name:?}")));
+            }
+            let id =
+                TenantId::new(tx.allocate(RecordType::Tenant)?).expect("ids are allocated from 1");
+            let record = stored::TenantRecord {
+                name: name.to_owned(),
+                status: stored::TenantStatus::Active.into(),
+                max_answers: None,
+                changed_at: tx.allocate(RecordType::ConfigVersion)?,
+            };
+            tx.put(layout::tenant(id), &record)?;
+            tx.put(
+                layout::tenant_by_name(name),
+                &stored::IdRef { id: id.get() },
+            )?;
+            Ok(id)
+        })
+    }
+
+    /// The id of the tenant named `name`.
+    pub fn tenant(&self, name: &str) -> Result<Option<TenantId>> {
+        let view = self.view(Space::System)?;
+        let Some(found) = view.get::<stored::IdRef>(&layout::tenant_by_name(name))? else {
+            return Ok(None);
+        };
+        TenantId::new(found.id)
+            .map(Some)
+            .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))
+    }
+
+    /// The tenant named `name`: its status and settings.
+    pub fn tenant_record(&self, name: &str) -> Result<Option<Tenant>> {
+        let view = self.view(Space::System)?;
+        let Some(found) = view.get::<stored::IdRef>(&layout::tenant_by_name(name))? else {
+            return Ok(None);
+        };
+        let id = TenantId::new(found.id)
+            .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))?;
+        let record = view
+            .get::<stored::TenantRecord>(&layout::tenant(id))?
+            .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has no record")))?;
+        tenant(id, record).map(Some)
+    }
+
+    /// Replaces every setting of the tenant named `name` with `settings`:
+    /// one left unset goes back to the node's default. Settings equal to
+    /// the current ones change nothing and take no config version.
+    pub fn set_tenant_settings(&self, name: &str, settings: TenantSettings) -> Result<Tenant> {
+        if let Some(max) = settings.max_answers
+            && max > MAX_ANSWERS_SETTING
+        {
+            return Err(Error::Invalid(format!(
+                "max_answers must be at most {MAX_ANSWERS_SETTING}, got {max}"
+            )));
+        }
+        self.change_tenant(name, |record| {
+            record.max_answers = settings.max_answers;
+        })
+    }
+
+    /// Sets the status of the tenant named `name`. The status it already
+    /// has changes nothing and takes no config version.
+    pub fn set_tenant_status(&self, name: &str, status: TenantStatus) -> Result<Tenant> {
+        self.change_tenant(name, |record| {
+            record.status = match status {
+                TenantStatus::Active => stored::TenantStatus::Active,
+                TenantStatus::Suspended => stored::TenantStatus::Suspended,
+            }
+            .into();
+        })
+    }
+
+    /// The node's config version: how many changes to tenant records it
+    /// has made. 0 before the first.
+    pub fn config_version(&self) -> Result<u64> {
+        let view = self.view(Space::System)?;
+        let counter = view.get::<stored::Counter>(&layout::id_counter(
+            Space::System,
+            RecordType::ConfigVersion,
+        ))?;
+        Ok(counter.map_or(0, |counter| counter.next.saturating_sub(1)))
+    }
+
+    /// Applies `change` to the record of the tenant named `name`, under the
+    /// system space's write lock, and stores it at the next config version
+    /// if it changed.
+    fn change_tenant(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut stored::TenantRecord),
+    ) -> Result<Tenant> {
+        self.write(Space::System, |tx| {
+            let (id, before) = record_of(tx, name)?;
+            let mut after = before.clone();
+            change(&mut after);
+            if after == before {
+                return tenant(id, before);
+            }
+            after.changed_at = tx.allocate(RecordType::ConfigVersion)?;
+            tx.put(layout::tenant(id), &after)?;
+            tenant(id, after)
+        })
+    }
+}
+
+/// The id and record of the tenant named `name`, as `tx` sees them.
+fn record_of<Sn: storage::Snapshot>(
+    tx: &Tx<'_, Sn>,
+    name: &str,
+) -> Result<(TenantId, stored::TenantRecord)> {
+    let found = tx
+        .view
+        .get::<stored::IdRef>(&layout::tenant_by_name(name))?
+        .ok_or_else(|| Error::NotFound(format!("tenant {name:?}")))?;
+    let id = TenantId::new(found.id)
+        .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))?;
+    let record = tx
+        .view
+        .get::<stored::TenantRecord>(&layout::tenant(id))?
+        .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has no record")))?;
+    Ok((id, record))
+}
+
+fn tenant(id: TenantId, record: stored::TenantRecord) -> Result<Tenant> {
+    let status = match stored::TenantStatus::try_from(record.status) {
+        Ok(stored::TenantStatus::Active) => TenantStatus::Active,
+        Ok(stored::TenantStatus::Suspended) => TenantStatus::Suspended,
+        Err(_) => {
+            return Err(Error::Corruption(format!(
+                "tenant {:?} has status {}",
+                record.name, record.status
+            )));
+        }
+    };
+    Ok(Tenant {
+        id,
+        name: record.name,
+        status,
+        settings: TenantSettings {
+            max_answers: record.max_answers,
+        },
+        changed_at: record.changed_at,
+    })
+}

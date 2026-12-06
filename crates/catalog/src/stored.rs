@@ -40,11 +40,36 @@ pub(crate) struct VariantRef {
     pub variant: u64,
 }
 
-/// A name. Value of `Tenant` and of an attribute's enum values.
+/// A name. Value of an attribute's enum values.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct Name {
     #[prost(string, tag = "1")]
     pub name: String,
+}
+
+/// `(system, Tenant, id)`: a tenant's name, status and settings. Until
+/// #82 the value was a [`Name`], whose one field is tag 1 here too, so an
+/// old value reads as an active tenant with every setting unset.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct TenantRecord {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(enumeration = "TenantStatus", tag = "2")]
+    pub status: i32,
+    /// Unset: the node's default.
+    #[prost(uint64, optional, tag = "3")]
+    pub max_answers: Option<u64>,
+    /// The config version of the last change; 0 before #82.
+    #[prost(uint64, tag = "4")]
+    pub changed_at: u64,
+}
+
+/// A tenant's status. Active is 0, so that a record without one is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub(crate) enum TenantStatus {
+    Active = 0,
+    Suspended = 1,
 }
 
 /// `(t, Product, p)`
