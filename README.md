@@ -20,10 +20,11 @@ changed, and the kept answers it dropped before it was acknowledged.*
 > among them; typed, idempotent writes and a streaming bulk import; a gRPC
 > server with Go and TypeScript SDKs; an inspection API; a write-to-visible
 > probe; the demo store; and an LSM storage layer written here,
-> crash-tested on a simulated file system. Not built yet: per-tenant
-> quotas and eviction (M4), registering custom shapes (M5),
-> authentication, and the comparison benchmark against a typical stack
-> (M6). See the [roadmap](docs/roadmap.md).
+> crash-tested on a simulated file system. In progress: multi-tenancy
+> (M4) — so far a benchmark of small tenants beside a big one; quotas,
+> fair memory and writes, and authentication come next. Not built yet:
+> registering custom shapes (M5) and the comparison benchmark against a
+> typical stack (M6). See the [roadmap](docs/roadmap.md).
 
 ## The problem
 
@@ -98,6 +99,14 @@ To measure the storage layer itself
 cargo run --release -p bench -- --products 10000 [--json]
 ```
 
+To measure small tenants alone and beside a big one that imports
+([§17](docs/design.md#the-neighbours-benchmark), results in
+[benchmarks.md](docs/benchmarks.md#tenants)):
+
+```sh
+cargo run --release -p probe -- neighbours
+```
+
 ## What is here
 
 | Path | What |
@@ -109,7 +118,7 @@ cargo run --release -p bench -- --products 10000 [--json]
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute and term indexes, inspection |
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract |
-| [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search |
+| [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search; and the neighbours benchmark |
 | [`crates/bench`](crates/bench) | the storage benchmark: a catalog's real batches replayed into each storage implementation |
 | [`crates/measure`](crates/measure) | latency histogram and seeded randomness shared by the probe and the benchmark |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
