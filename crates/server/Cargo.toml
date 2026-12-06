@@ -22,7 +22,7 @@ prost-types = "0.14.6"
 shapes = { path = "../shapes" }
 storage = { path = "../storage" }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync"] }
 tonic = "0.14.9"
 tonic-prost = "0.14.9"
 tonic-types = "0.14.9"

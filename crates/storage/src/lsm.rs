@@ -1161,6 +1161,13 @@ impl Storage for LsmStorage {
         self.write_with(batch, Priority::Normal)
     }
 
+    fn admit(&self, priority: Priority) -> Result<()> {
+        if self.shared.options.background {
+            self.shared.admit(priority)?;
+        }
+        Ok(())
+    }
+
     fn write_with(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
         let shared = &self.shared;
         // Without background threads, nothing else would catch up while a

@@ -6,7 +6,9 @@
 //!
 //! - **Storefront**: one method per built-in shape, typed.
 //! - **Writes**: `Apply`, a request of typed operations, atomic and
-//!   idempotent; its Ack comes after the closure.
+//!   idempotent; its Ack comes after the closure. `Import`, a store's
+//!   catalog as a stream of chunks, each one such a request at bulk
+//!   priority, acknowledged in turn.
 //! - **Invalidations**: the stream of what every write changed. Defined so
 //!   the protocol does not change shape when it is served; until then it
 //!   answers `UNIMPLEMENTED`.
@@ -27,9 +29,11 @@ pub use failure::error_detail;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 
-use catalog::{Catalog, Request, TenantId};
+use catalog::{Catalog, ImportMode, Request, TenantId};
 use catalog::{FacetQuery, SearchQuery};
 use shapes::{
     Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
@@ -37,9 +41,10 @@ use shapes::{
 };
 use storage::Storage;
 use tokio::net::TcpListener;
+use tokio::sync::mpsc;
 use tonic::codegen::tokio_stream;
 use tonic::transport::server::TcpIncoming;
-use tonic::{Request as Call, Response, Status};
+use tonic::{Request as Call, Response, Status, Streaming};
 
 /// The generated wire types, services and clients.
 #[allow(missing_docs, clippy::all, clippy::pedantic)]
@@ -280,8 +285,134 @@ impl<S: Storage + 'static> Storefront for Service<S> {
     }
 }
 
+/// The responses of a streaming call, as a task sends them.
+pub struct Responses<T>(mpsc::Receiver<Result<T, Status>>);
+
+impl<T> tokio_stream::Stream for Responses<T> {
+    type Item = Result<T, Status>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+impl<S: Storage + 'static> Service<S> {
+    /// Runs one import stream to its end, sending an answer for each chunk
+    /// and for the finish. A stream that ends without an ImportFinish is
+    /// abandoned: what its chunks applied stays, and a replace deletes
+    /// nothing.
+    async fn run_import(
+        &self,
+        inbound: &mut Streaming<proto::ImportRequest>,
+        out: &mpsc::Sender<Result<proto::ImportResponse, Status>>,
+    ) -> Result<(), Status> {
+        use proto::import_request::Message as In;
+        use proto::import_response::Message as Out;
+
+        let start = match inbound.message().await?.and_then(|first| first.message) {
+            Some(In::Start(start)) => start,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "an import starts with ImportStart",
+                ));
+            }
+        };
+        let mode = match proto::ImportMode::try_from(start.mode) {
+            Ok(proto::ImportMode::Merge) => ImportMode::Merge,
+            Ok(proto::ImportMode::Replace) => ImportMode::Replace,
+            Err(_) => return Err(Status::invalid_argument("unknown import mode")),
+        };
+        let mut import = self
+            .blocking(move |service| {
+                let tenant = service.tenant(&start.tenant)?;
+                service
+                    .engine
+                    .catalog()
+                    .begin_import(tenant, &start.import_id, mode)
+                    .map_err(failure::from_catalog)
+            })
+            .await?;
+        while let Some(message) = inbound.message().await? {
+            let answer = match message.message {
+                Some(In::Chunk(chunk)) => {
+                    let ops = convert::ops(chunk.ops)?;
+                    let (back, applied) = self
+                        .blocking(move |service| {
+                            let applied = service.engine.catalog().import_chunk(&mut import, ops);
+                            Ok((import, applied))
+                        })
+                        .await?;
+                    import = back;
+                    let applied = applied.map_err(failure::from_catalog)?;
+                    Out::Chunk(proto::ChunkAck {
+                        chunk: import.chunks(),
+                        ack: Some(convert::ack(&applied.ack)),
+                    })
+                }
+                Some(In::Finish(finish)) => {
+                    let summary = self
+                        .blocking(move |service| {
+                            service
+                                .engine
+                                .catalog()
+                                .finish_import(import, finish.products)
+                                .map_err(failure::from_catalog)
+                        })
+                        .await?;
+                    let done = Out::Done(proto::ImportDone {
+                        chunks: summary.chunks,
+                        products: summary.products,
+                        deleted: summary.deleted,
+                        version: convert::version(summary.version),
+                    });
+                    let _ = out
+                        .send(Ok(proto::ImportResponse {
+                            message: Some(done),
+                        }))
+                        .await;
+                    return Ok(());
+                }
+                Some(In::Start(_)) | None => {
+                    return Err(Status::invalid_argument(
+                        "an import sends ImportStart once, then chunks and a finish",
+                    ));
+                }
+            };
+            if out
+                .send(Ok(proto::ImportResponse {
+                    message: Some(answer),
+                }))
+                .await
+                .is_err()
+            {
+                // The client went away: nothing more to answer.
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[tonic::async_trait]
 impl<S: Storage + 'static> Writes for Service<S> {
+    type ImportStream = Responses<proto::ImportResponse>;
+
+    async fn import(
+        &self,
+        call: Call<Streaming<proto::ImportRequest>>,
+    ) -> Result<Response<Self::ImportStream>, Status> {
+        let mut inbound = call.into_inner();
+        // A few acks may wait for a slow reader; past that, applying waits.
+        let (out, responses) = mpsc::channel(4);
+        let service = self.clone();
+        tokio::spawn(async move {
+            if let Err(status) = service.run_import(&mut inbound, &out).await {
+                let _ = out.send(Err(status)).await;
+            }
+        });
+        Ok(Response::new(Responses(responses)))
+    }
+
     async fn apply(&self, call: Call<proto::ApplyRequest>) -> Result<Response<proto::Ack>, Status> {
         let request = call.into_inner();
         let ops = convert::ops(request.ops)?;

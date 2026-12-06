@@ -23,7 +23,17 @@
  * @module
  */
 
-export { connect, Conn, Store, type Ack, type ConnectOptions, type ReadOptions } from "./client.ts";
+export {
+  connect,
+  Conn,
+  DEFAULT_CHUNK_SIZE,
+  Store,
+  type Ack,
+  type ConnectOptions,
+  type ImportOptions,
+  type ImportResult,
+  type ReadOptions,
+} from "./client.ts";
 export { Code, CommerceDbError, type InsufficientStock } from "./errors.ts";
 export {
   Inspector,

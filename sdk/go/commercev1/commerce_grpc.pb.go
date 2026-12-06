@@ -311,7 +311,8 @@ var Storefront_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Writes_Apply_FullMethodName = "/commerce.v1.Writes/Apply"
+	Writes_Apply_FullMethodName  = "/commerce.v1.Writes/Apply"
+	Writes_Import_FullMethodName = "/commerce.v1.Writes/Import"
 )
 
 // WritesClient is the client API for Writes service.
@@ -325,6 +326,15 @@ type WritesClient interface {
 	// same key and other operations, ALREADY_EXISTS. The Ack is sent after
 	// every answer the request changed has been dropped.
 	Apply(ctx context.Context, in *ApplyRequest, opts ...grpc.CallOption) (*Ack, error)
+	// Loads a store's catalog as a stream of chunks: first an ImportStart,
+	// then ImportChunks, then an ImportFinish. Each chunk is applied as one
+	// request at bulk priority — slowed down before typed writes when the
+	// storage falls behind — and acknowledged with a ChunkAck once it is
+	// durable and every answer it changed has been dropped. A chunk's
+	// idempotency key is the import id and its number, so an import sent
+	// again from the start after a broken stream replays the chunks already
+	// applied. A first message other than ImportStart is INVALID_ARGUMENT.
+	Import(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ImportRequest, ImportResponse], error)
 }
 
 type writesClient struct {
@@ -345,6 +355,19 @@ func (c *writesClient) Apply(ctx context.Context, in *ApplyRequest, opts ...grpc
 	return out, nil
 }
 
+func (c *writesClient) Import(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ImportRequest, ImportResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Writes_ServiceDesc.Streams[0], Writes_Import_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ImportRequest, ImportResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Writes_ImportClient = grpc.BidiStreamingClient[ImportRequest, ImportResponse]
+
 // WritesServer is the server API for Writes service.
 // All implementations must embed UnimplementedWritesServer
 // for forward compatibility.
@@ -356,6 +379,15 @@ type WritesServer interface {
 	// same key and other operations, ALREADY_EXISTS. The Ack is sent after
 	// every answer the request changed has been dropped.
 	Apply(context.Context, *ApplyRequest) (*Ack, error)
+	// Loads a store's catalog as a stream of chunks: first an ImportStart,
+	// then ImportChunks, then an ImportFinish. Each chunk is applied as one
+	// request at bulk priority — slowed down before typed writes when the
+	// storage falls behind — and acknowledged with a ChunkAck once it is
+	// durable and every answer it changed has been dropped. A chunk's
+	// idempotency key is the import id and its number, so an import sent
+	// again from the start after a broken stream replays the chunks already
+	// applied. A first message other than ImportStart is INVALID_ARGUMENT.
+	Import(grpc.BidiStreamingServer[ImportRequest, ImportResponse]) error
 	mustEmbedUnimplementedWritesServer()
 }
 
@@ -368,6 +400,9 @@ type UnimplementedWritesServer struct{}
 
 func (UnimplementedWritesServer) Apply(context.Context, *ApplyRequest) (*Ack, error) {
 	return nil, status.Error(codes.Unimplemented, "method Apply not implemented")
+}
+func (UnimplementedWritesServer) Import(grpc.BidiStreamingServer[ImportRequest, ImportResponse]) error {
+	return status.Error(codes.Unimplemented, "method Import not implemented")
 }
 func (UnimplementedWritesServer) mustEmbedUnimplementedWritesServer() {}
 func (UnimplementedWritesServer) testEmbeddedByValue()                {}
@@ -408,6 +443,13 @@ func _Writes_Apply_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Writes_Import_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WritesServer).Import(&grpc.GenericServerStream[ImportRequest, ImportResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Writes_ImportServer = grpc.BidiStreamingServer[ImportRequest, ImportResponse]
+
 // Writes_ServiceDesc is the grpc.ServiceDesc for Writes service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -420,7 +462,14 @@ var Writes_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Writes_Apply_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Import",
+			Handler:       _Writes_Import_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "commerce/v1/commerce.proto",
 }
 

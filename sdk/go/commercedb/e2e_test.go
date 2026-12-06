@@ -259,3 +259,73 @@ func cardIDs(cards []*commercedb.ProductCard) []string {
 	}
 	return ids
 }
+
+// TestImportAgainstTheServer loads a catalog as an import, re-syncs it with
+// one product changed and one gone, and replaces it.
+func TestImportAgainstTheServer(t *testing.T) {
+	addr := os.Getenv("COMMERCEDB_ADDR")
+	if addr == "" {
+		t.Skip("set COMMERCEDB_ADDR to a running commerce-db")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := commercedb.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	tenant := fmt.Sprintf("sdk-import-%d", time.Now().UnixNano())
+	if err := conn.CreateTenant(ctx, tenant); err != nil {
+		t.Fatal(err)
+	}
+	store := conn.Store(tenant)
+
+	catalog := func(products int, price uint64) []commercedb.Op {
+		ops := []commercedb.Op{commercedb.PutCategory(commercedb.Category{ID: "c", Name: "C", Slug: "c"})}
+		for i := range products {
+			p := commercedb.BRL(price)
+			id := fmt.Sprintf("p%03d", i)
+			ops = append(ops,
+				commercedb.UpsertProduct(commercedb.Product{
+					ID: id, Status: commercedb.Active, Title: "Product " + id,
+					Variants: []commercedb.Variant{{SKU: id + "-M", Price: &p}},
+				}),
+				commercedb.LinkCategory(id, "c", uint64(i)),
+			)
+		}
+		return ops
+	}
+
+	result, err := store.Import(ctx, "monday", catalog(50, 19_90), commercedb.ImportOptions{ChunkSize: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Chunks != 7 {
+		t.Fatalf("101 operations in chunks of 15: %d chunks", result.Chunks)
+	}
+	page, err := store.GetProduct(ctx, "p049")
+	if err != nil || page == nil || page.GetPriceFrom().GetAmountMinor() != 19_90 {
+		t.Fatalf("after the import: %v, %v", page, err)
+	}
+
+	// Tuesday's dump: new prices, and p040 to p049 gone. A replace deletes them.
+	result, err = store.Import(ctx, "tuesday", catalog(40, 17_90), commercedb.ImportOptions{Mode: commercedb.Replace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Products != 40 || result.Deleted != 10 {
+		t.Fatalf("replace: %+v", result)
+	}
+	if gone, err := store.GetProduct(ctx, "p045"); err != nil || gone != nil {
+		t.Fatalf("p045 after the replace: %v, %v", gone, err)
+	}
+	if page, err := store.GetProduct(ctx, "p001"); err != nil || page.GetPriceFrom().GetAmountMinor() != 17_90 {
+		t.Fatalf("p001 after the replace: %v, %v", page, err)
+	}
+
+	// The same import again replays every chunk and deletes nothing more.
+	again, err := store.Import(ctx, "tuesday", catalog(40, 17_90), commercedb.ImportOptions{Mode: commercedb.Replace})
+	if err != nil || again.Deleted != 0 {
+		t.Fatalf("again: %+v, %v", again, err)
+	}
+}

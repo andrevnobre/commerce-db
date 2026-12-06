@@ -198,7 +198,15 @@ pub struct Report {
     pub disk_compacted: u64,
     /// Opening the directory after compaction.
     pub reopen_compacted: Duration,
+    /// The same catalog imported through the catalog in chunks of
+    /// [`IMPORT_CHUNK`] operations into a new storage: the import, an
+    /// unchanged re-sync after it, and the chunks each took.
+    pub import: (Duration, Duration, u64),
 }
+
+/// Operations per chunk when the benchmark measures an import: the SDKs'
+/// default.
+pub const IMPORT_CHUNK: usize = 100;
 
 impl Report {
     /// Bytes written to disk per byte asked to be written, compaction
@@ -314,6 +322,12 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
     let storage = S::open(dir)?;
     let reopen_compacted = start.elapsed();
     Reads::verify_all(&storage, recording)?;
+    drop(storage);
+
+    // An import of the same catalog, through the catalog, beside the rest.
+    let import_dir = dir.join("import");
+    let import = dataset::import(recording, S::open(&import_dir)?, IMPORT_CHUNK)?;
+    fs::remove_dir_all(&import_dir)?;
 
     Ok(Report {
         config: config.clone(),
@@ -338,6 +352,7 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
         compact_written,
         disk_compacted,
         reopen_compacted,
+        import,
     })
 }
 

@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 
 use keys::TenantId;
 use sha2::{Digest, Sha256};
-use storage::{Snapshot, Storage};
+use storage::{Priority, Snapshot, Storage};
 
 use crate::catalog::{Tx, check_name};
 use crate::model::{
@@ -55,6 +55,18 @@ impl<S: Storage> Catalog<S> {
     /// changed: what a materialized answer must be dropped for. A replay
     /// changes nothing.
     pub fn apply_tracked(&self, tenant: TenantId, request: &Request) -> Result<Applied> {
+        self.apply_tracked_with(tenant, request, Priority::Normal)
+    }
+
+    /// [`Catalog::apply_tracked`], at `priority`. A bulk load passes
+    /// [`Priority::Bulk`], so that when the storage falls behind it is
+    /// slowed down before typed writes are.
+    pub fn apply_tracked_with(
+        &self,
+        tenant: TenantId,
+        request: &Request,
+        priority: Priority,
+    ) -> Result<Applied> {
         check_name("idempotency key", &request.idempotency_key)?;
         if request.ops.is_empty() {
             return Err(Error::Invalid(
@@ -66,7 +78,7 @@ impl<S: Storage> Catalog<S> {
         let window = IDEMPOTENCY_WINDOW.as_secs();
         let id = request.idempotency_key.as_str();
 
-        let written = self.write_versioned(tenant, |tx| {
+        let written = self.write_versioned_with(tenant, priority, |tx| {
             let tenant = tx.view.tenant();
             let key = layout::idempotency(tenant, id);
             if let Some(record) = tx.view.get::<stored::IdempotencyRecord>(&key)? {

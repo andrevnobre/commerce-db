@@ -16,7 +16,15 @@ import {
   viewOut,
 } from "./convert.ts";
 import { convert } from "./errors.ts";
-import { Admin, ApplyRequestSchema, Inspection, Storefront, Writes } from "./gen/commerce/v1/commerce_pb.js";
+import {
+  Admin,
+  ApplyRequestSchema,
+  ImportMode as WireImportMode,
+  ImportRequestSchema,
+  Inspection,
+  Storefront,
+  Writes,
+} from "./gen/commerce/v1/commerce_pb.js";
 import { Inspector } from "./inspector.ts";
 import type { Op } from "./ops.ts";
 import type {
@@ -130,6 +138,38 @@ export class Conn {
       delay *= 2;
     }
   }
+}
+
+/** How many operations an import sends per chunk unless told otherwise. */
+export const DEFAULT_CHUNK_SIZE = 100;
+
+/** Options for an import. */
+export interface ImportOptions {
+  /**
+   * What the import does with the products it does not mention: `"merge"`
+   * (default) keeps them; `"replace"` deletes them when it finishes. The SDK
+   * sends how many distinct products it upserted, and the server deletes
+   * nothing unless it saw exactly that many, so an import cut short deletes
+   * nothing.
+   */
+  mode?: "merge" | "replace";
+  /**
+   * Operations per chunk, 1 to 1000. Each chunk is one batch on the server:
+   * bigger chunks import faster, and a storefront write may wait behind
+   * one chunk's sync. Default `DEFAULT_CHUNK_SIZE`.
+   */
+  chunkSize?: number;
+}
+
+/** What a finished import did. */
+export interface ImportResult {
+  chunks: number;
+  /** Distinct products upserted; counted for a replace only. */
+  products: number;
+  /** Products a replace deleted. */
+  deleted: number;
+  /** Reads at this version or later see everything the import did. */
+  version: Version;
 }
 
 /** Options for one read. */
@@ -292,6 +332,61 @@ export class Store {
     });
     const ack = await this.#conn.retry(() => this.#conn.writes.apply(request));
     return { version: this.#observe(ack.version), replayed: ack.replayed, results: resultsOut(ack) };
+  }
+
+  /**
+   * Loads `ops` as one import named `id`: a stream of chunks, each applied
+   * atomically at bulk priority, so that the server slows the import down
+   * before storefront writes when it falls behind. Every chunk is
+   * acknowledged once it is durable and the answers it changed are dropped.
+   *
+   * If the stream breaks, the import is sent again from the start: each
+   * chunk's idempotency key is the import's id and its number, so the
+   * chunks already applied are replayed for free. Use a new id for a new
+   * import — tomorrow's re-sync — and the same id to retry this one.
+   */
+  async import(id: string, ops: Op[], options: ImportOptions = {}): Promise<ImportResult> {
+    const size = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
+    if (!Number.isInteger(size) || size < 1 || size > 1000) {
+      throw new RangeError(`chunk size must be 1 to 1000, got ${size}`);
+    }
+    const replace = options.mode === "replace";
+    let products: bigint | undefined;
+    if (replace) {
+      const distinct = new Set<string>();
+      for (const o of ops) {
+        if (o.wire.op?.case === "upsertProduct") distinct.add(o.wire.op.value.externalId ?? "");
+      }
+      products = BigInt(distinct.size);
+    }
+    const tenant = this.tenant;
+    const requests = async function* () {
+      yield create(ImportRequestSchema, {
+        message: {
+          case: "start",
+          value: { tenant, importId: id, mode: replace ? WireImportMode.REPLACE : WireImportMode.MERGE },
+        },
+      });
+      for (let begin = 0; begin < ops.length; begin += size) {
+        const chunk = ops.slice(begin, begin + size).map((o) => o.wire);
+        yield create(ImportRequestSchema, { message: { case: "chunk", value: { ops: chunk } } });
+      }
+      yield create(ImportRequestSchema, {
+        message: { case: "finish", value: products === undefined ? {} : { products } },
+      });
+    };
+    const done = await this.#conn.retry(async () => {
+      for await (const response of this.#conn.writes.import(requests())) {
+        if (response.message.case === "done") return response.message.value;
+      }
+      throw new ConnectError("the import ended without its result", Code.Unavailable);
+    });
+    return {
+      chunks: Number(done.chunks),
+      products: Number(done.products),
+      deleted: Number(done.deleted),
+      version: this.#observe(done.version),
+    };
   }
 
   /** Sets a variant's price. */

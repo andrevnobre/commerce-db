@@ -3,6 +3,7 @@
 //! ```text
 //! probe [--products N] [--per-category N] [--writes N] [--rate N]
 //!       [--readers N] [--skew X] [--seed N] [--budget N]
+//!       [--import N] [--import-chunk N]
 //!       [--dir PATH] [--json]
 //! ```
 //!
@@ -17,7 +18,8 @@ use probe::{Config, run};
 use storage::{LsmStorage, MemoryStorage};
 
 const USAGE: &str = "usage: probe [--products N] [--per-category N] [--writes N] [--rate N] \
-                     [--readers N] [--skew X] [--seed N] [--budget N] [--dir PATH] [--json]";
+                     [--readers N] [--skew X] [--seed N] [--budget N] [--import N] \
+                     [--import-chunk N] [--dir PATH] [--json]";
 
 fn main() -> ExitCode {
     match main_with(std::env::args().skip(1).collect()) {
@@ -48,6 +50,8 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             "--skew" => config.skew = parse(&flag, &value()?)?,
             "--seed" => config.seed = parse(&flag, &value()?)?,
             "--budget" => config.budget.answers_per_tenant = parse(&flag, &value()?)?,
+            "--import" => config.import = parse(&flag, &value()?)?,
+            "--import-chunk" => config.import_chunk = parse(&flag, &value()?)?,
             "--dir" => dir = Some(value()?),
             "--json" => json = true,
             "--help" | "-h" => {

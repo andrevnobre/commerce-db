@@ -3,12 +3,13 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use keys::{Space, TenantId};
 use prost::Message;
-use storage::{Bytes, Direction, KeyRange, SeqNo, Snapshot, Storage, WriteBatch};
+use storage::{Bytes, Direction, KeyRange, Priority, SeqNo, Snapshot, Storage, WriteBatch};
 
 use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
@@ -33,7 +34,39 @@ pub struct Catalog<S> {
     /// The system space's write lock and counters.
     system: Mutex<Counters>,
     /// Each tenant's write lock and counters, created on first write.
-    tenants: Mutex<HashMap<TenantId, Arc<Mutex<Counters>>>>,
+    tenants: Mutex<HashMap<TenantId, Arc<TenantLock>>>,
+}
+
+/// A tenant's write lock, typed writes first. Bulk writes — import chunks —
+/// line up behind a gate, one at a time, and the one at the front steps
+/// aside while a typed write waits: a chunk holds the lock for tens of
+/// milliseconds, and a storefront write must wait for at most the one
+/// under way, not for every chunk queued behind it.
+#[derive(Default)]
+struct TenantLock {
+    counters: Mutex<Counters>,
+    normal_waiting: AtomicU64,
+    bulk_gate: Mutex<()>,
+}
+
+impl TenantLock {
+    fn lock(&self, priority: Priority) -> MutexGuard<'_, Counters> {
+        match priority {
+            Priority::Normal => {
+                self.normal_waiting.fetch_add(1, AtomicOrdering::SeqCst);
+                let counters = lock(&self.counters);
+                self.normal_waiting.fetch_sub(1, AtomicOrdering::SeqCst);
+                counters
+            }
+            Priority::Bulk => {
+                let _gate = lock(&self.bulk_gate);
+                while self.normal_waiting.load(AtomicOrdering::SeqCst) > 0 {
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+                lock(&self.counters)
+            }
+        }
+    }
 }
 
 /// Hears of every write to a tenant's data, to keep what is derived from it
@@ -180,7 +213,27 @@ impl<S: Storage> Catalog<S> {
         space: impl Into<Space>,
         op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
     ) -> Result<Written<T>> {
+        self.write_versioned_with(space, Priority::Normal, op)
+    }
+
+    /// [`Catalog::write_versioned`], at `priority`: the storage slows bulk
+    /// writes down first when it falls behind.
+    ///
+    /// A pending write whose value is already stored — a put of the same
+    /// bytes, a deletion of a missing key — is left out of the batch: it
+    /// changes nothing, so neither the closure nor the storage needs it.
+    /// A re-sync that sends a mostly unchanged catalog writes only what
+    /// changed.
+    pub(crate) fn write_versioned_with<T>(
+        &self,
+        space: impl Into<Space>,
+        priority: Priority,
+        op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
+    ) -> Result<Written<T>> {
         let space = space.into();
+        // Held back here, before the tenant's lock, when the storage is
+        // behind: a held write then holds up no other write to the tenant.
+        self.storage.admit(priority)?;
         let lock = match space {
             Space::System => None,
             Space::Tenant(tenant) => {
@@ -188,7 +241,7 @@ impl<S: Storage> Catalog<S> {
             }
         };
         let mut counters = match &lock {
-            Some(lock) => self::lock(lock),
+            Some(lock) => lock.lock(priority),
             None => self::lock(&self.system),
         };
         let mut tx = Tx {
@@ -213,6 +266,9 @@ impl<S: Storage> Catalog<S> {
         } = tx;
         let mut batch = WriteBatch::new();
         for (key, value) in view.pending {
+            if view.snapshot.get(&key)? == value {
+                continue;
+            }
             match value {
                 Some(value) => batch.put(key, value)?,
                 None => batch.delete(key)?,
@@ -224,7 +280,7 @@ impl<S: Storage> Catalog<S> {
                 stored::Counter { next }.encode_to_vec(),
             )?;
         }
-        let seq = self.storage.write(batch)?;
+        let seq = self.storage.write_with(batch, priority)?;
         // The counters first: an observer that panics must not leave them
         // behind the ids the batch used.
         counters.0.extend(allocated);

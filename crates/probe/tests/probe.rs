@@ -18,6 +18,8 @@ fn small() -> Config {
         seed: 7,
         budget: Budget::default(),
         settle: Duration::from_secs(10),
+        import: 0,
+        import_chunk: 100,
     }
 }
 
@@ -65,6 +67,23 @@ fn no_read_after_an_ack_is_stale_on_disk() {
     };
     let report = run(LsmStorage::open(dir.path()).unwrap(), &config).unwrap();
     assert_clean(&report);
+}
+
+#[test]
+fn no_read_after_an_ack_is_stale_during_an_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        writes: 100,
+        rate: 100.0,
+        import: 2_000,
+        ..small()
+    };
+    let report = run(LsmStorage::open(dir.path()).unwrap(), &config).unwrap();
+    assert_clean(&report);
+    let (products, chunks, _) = report.import.expect("an import ran");
+    assert_eq!(products, 2_000);
+    assert!(chunks >= 20);
+    assert!(report.to_string().contains("an import of 2000 products"));
 }
 
 #[test]

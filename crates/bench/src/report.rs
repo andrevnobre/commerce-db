@@ -33,6 +33,7 @@ impl Report {
              \"load_ns\":{},\"reopen_ns\":{},\"open_heap_bytes\":{},\
              \"disk_written_bytes\":{},\"written_bytes\":{},\"compact_ns\":{},\"compact_written_bytes\":{},\
              \"disk_compacted_bytes\":{},\"reopen_compacted_ns\":{},\
+             \"import_ns\":{},\"resync_ns\":{},\"import_chunks\":{},\
              \"write_amplification\":{:.3},\"space_amplification\":{:.3},\
              \"space_amplification_compacted\":{:.3},\"latency\":{{",
             self.subject,
@@ -59,6 +60,9 @@ impl Report {
             self.compact_written,
             self.disk_compacted,
             self.reopen_compacted.as_nanos(),
+            self.import.0.as_nanos(),
+            self.import.1.as_nanos(),
+            self.import.2,
             self.write_amplification(),
             self.space_amplification(),
             self.space_amplification_compacted(),
@@ -143,6 +147,19 @@ impl fmt::Display for Report {
             bytes(self.disk_compacted),
             self.space_amplification_compacted(),
             short(self.reopen_compacted)
+        )?;
+        let (first, resync, chunks) = self.import;
+        let products = self.config.products as f64;
+        writeln!(
+            f,
+            "import: {} products in {chunks} chunks of {} operations, {} ({:.0} products/s); \
+             an unchanged re-sync {} ({:.0} products/s)",
+            self.config.products,
+            crate::IMPORT_CHUNK,
+            short(first),
+            products / first.as_secs_f64(),
+            short(resync),
+            products / resync.as_secs_f64(),
         )?;
         match self.written {
             Some(written) => write!(

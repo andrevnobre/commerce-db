@@ -134,6 +134,14 @@ impl fmt::Display for Report {
             "reads {}, stale reads after an ack {}, writes never seen {}",
             self.reads, self.violations, unseen
         )?;
+        if let Some((products, chunks, took)) = self.import {
+            writeln!(
+                f,
+                "beside it, an import of {products} products in {chunks} chunks took {} ({:.0} products/s)",
+                short(took),
+                products as f64 / took.as_secs_f64()
+            )?;
+        }
         let e = &self.engine;
         let hit_rate = if e.hits + e.misses == 0 {
             0.0
