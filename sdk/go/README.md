@@ -30,6 +30,10 @@ results, err := store.Search(ctx, commercedb.SearchQuery{
 	Size:    24,
 })
 
+// A whole catalog, as one import: chunks at bulk priority, resumed by
+// sending it again. Replace deletes the products it does not mention.
+result, err := store.Import(ctx, "erp-2026-12-06", ops, commercedb.ImportOptions{Mode: commercedb.Replace})
+
 // Errors say what to do next, and what failed.
 var e *commercedb.Error
 if errors.As(err, &e) && e.InsufficientStock != nil {

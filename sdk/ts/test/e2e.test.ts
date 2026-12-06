@@ -158,3 +158,38 @@ it("searches and counts facets against the server", { skip: !addr && "set COMMER
     conn.close();
   }
 });
+
+it("imports against the server", { skip: !addr && "set COMMERCEDB_ADDR to a running commerce-db" }, async () => {
+  const conn = connect(addr!);
+  try {
+    const tenant = `sdk-ts-import-${Date.now()}-${process.pid}`;
+    await conn.createTenant(tenant);
+    const store = conn.store(tenant);
+    const catalog = (products: number, price: number) => [
+      op.putCategory({ id: "c", name: "C", slug: "c" }),
+      ...Array.from({ length: products }, (_, i) => {
+        const id = `p${String(i).padStart(3, "0")}`;
+        return [
+          op.upsertProduct({ id, status: "active", title: `Product ${id}`, variants: [{ sku: `${id}-M`, price: brl(price) }] }),
+          op.linkCategory(id, "c", i),
+        ];
+      }).flat(),
+    ];
+
+    const monday = await store.import("monday", catalog(50, 1990), { chunkSize: 15 });
+    assert.equal(monday.chunks, 7);
+    assert.equal((await store.getProduct("p049"))?.priceFrom?.amountMinor, 1990);
+
+    // Tuesday's dump: new prices, and p040 to p049 gone. A replace deletes them.
+    const tuesday = await store.import("tuesday", catalog(40, 1790), { mode: "replace" });
+    assert.deepEqual([tuesday.products, tuesday.deleted], [40, 10]);
+    assert.equal(await store.getProduct("p045"), undefined);
+    assert.equal((await store.getProduct("p001"))?.priceFrom?.amountMinor, 1790);
+
+    // The same import again replays every chunk and deletes nothing more.
+    const again = await store.import("tuesday", catalog(40, 1790), { mode: "replace" });
+    assert.equal(again.deleted, 0);
+  } finally {
+    conn.close();
+  }
+});

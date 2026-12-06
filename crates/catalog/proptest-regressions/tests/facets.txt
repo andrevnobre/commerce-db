@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4e6200957bcc3f72aa09f81d40ef47c2ff8692398b892a23480728cc67d3fe5f # shrinks to products = [ProductSpec { active: false, vegan: None, categories: [], variants: [VariantSpec { price: Some((false, 0)), stock: 1, available: true, polyester: false, weight: None }, VariantSpec { price: Some((false, 0)), stock: 1, available: true, polyester: false, weight: None }] }], queries = [FacetQuery { category: "roupas", filters: [], facets: [Values { attribute: "size" }, Values { attribute: "material" }, Values { attribute: "vegan" }, Integer { attribute: "weight", boundaries: [0, 100, 151] }, Price { currency: "BRL", boundaries: [2000, 5000] }], only_purchasable: false }]

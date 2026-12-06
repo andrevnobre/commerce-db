@@ -53,6 +53,17 @@ SDKs without notice: nothing here is for production yet.
   writer lock, one at a time, stepping aside for typed writes. During a
   write burst, level 0 stays at most 14 tables and read p99 under 150 µs
   (`bench --example burst`) (#69).
+- Bulk import: `Writes.Import`, a bidirectional stream of chunks, each
+  applied as one request at bulk priority and acknowledged after its
+  closure; resumed by sending it again, chunks already applied replay.
+  `Store.Import` (Go) and `store.import` (TypeScript), 100 operations per
+  chunk by default. Merge keeps products a dump omits; replace deletes
+  them, only when the count the client sends matches what the server saw.
+  The write path leaves out writes that change nothing, so a re-sync of an
+  unchanged catalog writes only its idempotency records. A tenant's write
+  lock lets typed writes go before import chunks, and writes are admitted
+  by the storage before taking it. The probe runs beside an import
+  (`--import N`), and the benchmark reports import speed (#70).
 
 ## v0.2.0 — 2026-12-05
 

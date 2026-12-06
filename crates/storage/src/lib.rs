@@ -89,6 +89,17 @@ pub trait Storage: Send + Sync {
         self.write(batch)
     }
 
+    /// Holds the caller back, as a write of `priority` would be held, until
+    /// the storage would take one — or fails with [`Error::Busy`] after its
+    /// limit. A caller that must hold a lock of its own while it writes
+    /// calls this first, so that it does not wait holding that lock. A
+    /// write after it may still be held, if the storage fell behind in
+    /// between. The default holds nothing.
+    fn admit(&self, priority: Priority) -> Result<()> {
+        let _ = priority;
+        Ok(())
+    }
+
     /// Takes a snapshot of everything written so far.
     fn snapshot(&self) -> Result<Self::Snapshot>;
 

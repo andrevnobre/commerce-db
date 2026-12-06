@@ -46,7 +46,8 @@ use std::time::{Duration, Instant};
 
 use catalog::{
     AttributeKind, AttributeValue, Catalog, CategoryInput, Facet, FacetQuery, FacetValue, Filter,
-    Link, Price, ProductInput, Request, SearchQuery, Sort, Status, TenantId, VariantInput, WriteOp,
+    ImportMode, Link, Price, ProductInput, Request, SearchQuery, Sort, Status, TenantId,
+    VariantInput, WriteOp,
 };
 use shapes::{
     Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
@@ -86,6 +87,13 @@ pub struct Config {
     pub budget: Budget,
     /// How long to wait after the last write for the probes to see it.
     pub settle: Duration,
+    /// Products to bulk-import while the probe runs, in categories and
+    /// with words of their own, so they change nothing the probes read but
+    /// compete with their writes for the tenant, the storage and the
+    /// closure. 0 for none.
+    pub import: usize,
+    /// Operations per chunk of that import.
+    pub import_chunk: usize,
 }
 
 impl Default for Config {
@@ -100,6 +108,8 @@ impl Default for Config {
             seed: 1,
             budget: Budget::default(),
             settle: Duration::from_secs(10),
+            import: 0,
+            import_chunk: 100,
         }
     }
 }
@@ -170,7 +180,13 @@ pub struct Report {
     pub violations: u64,
     /// What the engine did.
     pub engine: Stats,
+    /// The import that ran beside the probe. `None` without one.
+    pub import: Option<Imported>,
 }
+
+/// An import that ran beside the probe: products, chunks, and how long it
+/// took.
+pub type Imported = (usize, u64, Duration);
 
 /// What can stop a run.
 #[derive(Debug, thiserror::Error)]
@@ -211,7 +227,7 @@ pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
         state: &state,
     };
 
-    let finished = thread::scope(|scope| -> Result<Instant> {
+    let finished = thread::scope(|scope| -> Result<(Instant, Option<Imported>)> {
         let probes: Vec<_> = Surface::ALL
             .into_iter()
             .map(|surface| scope.spawn(move || world.probe(surface)))
@@ -222,6 +238,7 @@ pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
                 scope.spawn(move || world.read(Rng::new(seed)))
             })
             .collect();
+        let importer = (config.import > 0).then(|| scope.spawn(move || world.import()));
         let written = world.write(rng);
         let finished = match &written {
             Ok(()) => world.settle(),
@@ -236,8 +253,13 @@ pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
                 outcome = joined.map(|()| finished);
             }
         }
-        outcome
+        let imported = match importer {
+            Some(handle) => Some(handle.join().expect("the importer does not panic")?),
+            None => None,
+        };
+        outcome.map(|finished| (finished, imported))
     })?;
+    let (finished, imported) = finished;
 
     let unseen = Surface::ALL.map(|surface| {
         lock(&state.pending[surface.index()])
@@ -254,6 +276,7 @@ pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
         reads: state.reads.load(Ordering::SeqCst),
         violations: state.violations.load(Ordering::SeqCst),
         engine: engine.stats(),
+        import: imported,
     })
 }
 
@@ -273,6 +296,9 @@ fn check(config: &Config) -> Result<()> {
     }
     if !(config.skew.is_finite() && config.skew >= 0.0) {
         return fail("skew must be 0 or more");
+    }
+    if !(1..=catalog::MAX_CHUNK_OPS).contains(&config.import_chunk) {
+        return fail("import chunks must be 1 to 1000 operations");
     }
     Ok(())
 }
@@ -429,6 +455,51 @@ impl<S> Clone for World<'_, S> {
 impl<S> Copy for World<'_, S> {}
 
 impl<S: Storage> World<'_, S> {
+    /// Bulk-imports `config.import` products of their own, in chunks of
+    /// `config.import_chunk` operations, as the probe runs; returns the
+    /// products, the chunks and how long it took.
+    fn import(&self) -> Result<Imported> {
+        let catalog = self.engine.catalog();
+        let mut ops = Vec::new();
+        let categories = self.config.import.div_ceil(self.config.per_category);
+        for c in 0..categories {
+            ops.push(WriteOp::PutCategory(CategoryInput {
+                external_id: format!("import-c{c}"),
+                name: format!("Imported {c}"),
+                slug: format!("import-c{c}"),
+                parent: None,
+                rank: c as u64,
+            }));
+        }
+        for i in 0..self.config.import {
+            ops.push(WriteOp::UpsertProduct(ProductInput {
+                external_id: format!("import-{i}"),
+                status: Status::Active,
+                title: format!("Imported item {i}"),
+                description: String::new(),
+                attributes: Default::default(),
+                variants: vec![VariantInput {
+                    external_id: format!("import-{i}-v"),
+                    attributes: Default::default(),
+                    price: Some(brl(i as u64 + 1)),
+                }],
+            }));
+            ops.push(WriteOp::Link(Link::InCategory {
+                product: format!("import-{i}"),
+                category: format!("import-c{}", i / self.config.per_category),
+                rank: (i % self.config.per_category) as u64,
+            }));
+        }
+        let start = Instant::now();
+        let mut import = catalog.begin_import(self.tenant, "probe-import", ImportMode::Merge)?;
+        for chunk in ops.chunks(self.config.import_chunk) {
+            catalog.import_chunk(&mut import, chunk.to_vec())?;
+        }
+        let chunks = import.chunks();
+        catalog.finish_import(import, None)?;
+        Ok((self.config.import, chunks, start.elapsed()))
+    }
+
     /// Makes every write on schedule.
     fn write(&self, mut rng: Rng) -> Result<()> {
         let state = self.state;

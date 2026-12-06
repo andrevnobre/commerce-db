@@ -26,6 +26,10 @@ const results = await store.search({
   sort: { lowestPrice: "BRL" },
 });
 
+// A whole catalog, as one import: chunks at bulk priority, resumed by
+// sending it again. Replace deletes the products it does not mention.
+const result = await store.import("erp-2026-12-06", ops, { mode: "replace" });
+
 // Errors say what to do next, and what failed.
 try {
   await store.adjustStock("CB-M", -50);

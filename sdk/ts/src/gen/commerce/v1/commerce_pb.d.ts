@@ -1191,6 +1191,195 @@ export declare type EnumSet = Message<"commerce.v1.EnumSet"> & {
 export declare const EnumSetSchema: GenMessage<EnumSet>;
 
 /**
+ * @generated from message commerce.v1.ImportRequest
+ */
+export declare type ImportRequest = Message<"commerce.v1.ImportRequest"> & {
+  /**
+   * @generated from oneof commerce.v1.ImportRequest.message
+   */
+  message: {
+    /**
+     * @generated from field: commerce.v1.ImportStart start = 1;
+     */
+    value: ImportStart;
+    case: "start";
+  } | {
+    /**
+     * @generated from field: commerce.v1.ImportChunk chunk = 2;
+     */
+    value: ImportChunk;
+    case: "chunk";
+  } | {
+    /**
+     * @generated from field: commerce.v1.ImportFinish finish = 3;
+     */
+    value: ImportFinish;
+    case: "finish";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.ImportRequest.
+ * Use `create(ImportRequestSchema)` to create a new message.
+ */
+export declare const ImportRequestSchema: GenMessage<ImportRequest>;
+
+/**
+ * @generated from message commerce.v1.ImportStart
+ */
+export declare type ImportStart = Message<"commerce.v1.ImportStart"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * Names the import: sent again with the same id, it replays the chunks
+   * already applied. 1 to 226 bytes.
+   *
+   * @generated from field: string import_id = 2;
+   */
+  importId: string;
+
+  /**
+   * @generated from field: commerce.v1.ImportMode mode = 3;
+   */
+  mode: ImportMode;
+};
+
+/**
+ * Describes the message commerce.v1.ImportStart.
+ * Use `create(ImportStartSchema)` to create a new message.
+ */
+export declare const ImportStartSchema: GenMessage<ImportStart>;
+
+/**
+ * @generated from message commerce.v1.ImportChunk
+ */
+export declare type ImportChunk = Message<"commerce.v1.ImportChunk"> & {
+  /**
+   * Applied in order, as one request. At most 1000.
+   *
+   * @generated from field: repeated commerce.v1.WriteOp ops = 1;
+   */
+  ops: WriteOp[];
+};
+
+/**
+ * Describes the message commerce.v1.ImportChunk.
+ * Use `create(ImportChunkSchema)` to create a new message.
+ */
+export declare const ImportChunkSchema: GenMessage<ImportChunk>;
+
+/**
+ * @generated from message commerce.v1.ImportFinish
+ */
+export declare type ImportFinish = Message<"commerce.v1.ImportFinish"> & {
+  /**
+   * How many distinct products the import upserted. Required for a
+   * replace, and checked: when it differs, INVALID_ARGUMENT, and nothing
+   * is deleted.
+   *
+   * @generated from field: optional uint64 products = 1;
+   */
+  products?: bigint | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.ImportFinish.
+ * Use `create(ImportFinishSchema)` to create a new message.
+ */
+export declare const ImportFinishSchema: GenMessage<ImportFinish>;
+
+/**
+ * @generated from message commerce.v1.ImportResponse
+ */
+export declare type ImportResponse = Message<"commerce.v1.ImportResponse"> & {
+  /**
+   * @generated from oneof commerce.v1.ImportResponse.message
+   */
+  message: {
+    /**
+     * @generated from field: commerce.v1.ChunkAck chunk = 1;
+     */
+    value: ChunkAck;
+    case: "chunk";
+  } | {
+    /**
+     * @generated from field: commerce.v1.ImportDone done = 2;
+     */
+    value: ImportDone;
+    case: "done";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.ImportResponse.
+ * Use `create(ImportResponseSchema)` to create a new message.
+ */
+export declare const ImportResponseSchema: GenMessage<ImportResponse>;
+
+/**
+ * @generated from message commerce.v1.ChunkAck
+ */
+export declare type ChunkAck = Message<"commerce.v1.ChunkAck"> & {
+  /**
+   * From 1, in the order sent.
+   *
+   * @generated from field: uint64 chunk = 1;
+   */
+  chunk: bigint;
+
+  /**
+   * @generated from field: commerce.v1.Ack ack = 2;
+   */
+  ack?: Ack | undefined;
+};
+
+/**
+ * Describes the message commerce.v1.ChunkAck.
+ * Use `create(ChunkAckSchema)` to create a new message.
+ */
+export declare const ChunkAckSchema: GenMessage<ChunkAck>;
+
+/**
+ * @generated from message commerce.v1.ImportDone
+ */
+export declare type ImportDone = Message<"commerce.v1.ImportDone"> & {
+  /**
+   * @generated from field: uint64 chunks = 1;
+   */
+  chunks: bigint;
+
+  /**
+   * Distinct products upserted; counted for a replace only.
+   *
+   * @generated from field: uint64 products = 2;
+   */
+  products: bigint;
+
+  /**
+   * Products a replace deleted.
+   *
+   * @generated from field: uint64 deleted = 3;
+   */
+  deleted: bigint;
+
+  /**
+   * Pass it as `at_least` to read everything the import did.
+   *
+   * @generated from field: bytes version = 4;
+   */
+  version: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.ImportDone.
+ * Use `create(ImportDoneSchema)` to create a new message.
+ */
+export declare const ImportDoneSchema: GenMessage<ImportDone>;
+
+/**
  * @generated from message commerce.v1.ApplyRequest
  */
 export declare type ApplyRequest = Message<"commerce.v1.ApplyRequest"> & {
@@ -2781,6 +2970,32 @@ export declare type CreateTenantResponse = Message<"commerce.v1.CreateTenantResp
 export declare const CreateTenantResponseSchema: GenMessage<CreateTenantResponse>;
 
 /**
+ * @generated from enum commerce.v1.ImportMode
+ */
+export enum ImportMode {
+  /**
+   * Products the import does not mention are kept.
+   *
+   * @generated from enum value: IMPORT_MODE_MERGE = 0;
+   */
+  MERGE = 0,
+
+  /**
+   * Products the import does not mention are deleted when it finishes —
+   * only if ImportFinish.products is how many distinct products it
+   * upserted, so that a dump cut short deletes nothing.
+   *
+   * @generated from enum value: IMPORT_MODE_REPLACE = 1;
+   */
+  REPLACE = 1,
+}
+
+/**
+ * Describes the enum commerce.v1.ImportMode.
+ */
+export declare const ImportModeSchema: GenEnum<ImportMode>;
+
+/**
  * @generated from enum commerce.v1.Status
  */
 export enum Status {
@@ -2962,6 +3177,23 @@ export declare const Writes: GenService<{
     methodKind: "unary";
     input: typeof ApplyRequestSchema;
     output: typeof AckSchema;
+  },
+  /**
+   * Loads a store's catalog as a stream of chunks: first an ImportStart,
+   * then ImportChunks, then an ImportFinish. Each chunk is applied as one
+   * request at bulk priority — slowed down before typed writes when the
+   * storage falls behind — and acknowledged with a ChunkAck once it is
+   * durable and every answer it changed has been dropped. A chunk's
+   * idempotency key is the import id and its number, so an import sent
+   * again from the start after a broken stream replays the chunks already
+   * applied. A first message other than ImportStart is INVALID_ARGUMENT.
+   *
+   * @generated from rpc commerce.v1.Writes.Import
+   */
+  import: {
+    methodKind: "bidi_streaming";
+    input: typeof ImportRequestSchema;
+    output: typeof ImportResponseSchema;
   },
 }>;
 

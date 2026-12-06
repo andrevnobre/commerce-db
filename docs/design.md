@@ -539,10 +539,85 @@ tenant: records arrive in chunks, are written as large batches, and the
 closure is computed per chunk rather than per record.
 
 A full re-sync is the harder case, because most of the dump is usually
-unchanged. Whether it is applied as a diff against current state or loaded as
-a staged snapshot and swapped in atomically is open. Either way it is the
-write burst [§13](#13-storage-engine) cites as the case for an LSM, and the
-trigger for the write stalls in [§15](#15-behaviour-under-load).
+unchanged. Either way it is the write burst [§13](#13-storage-engine) cites
+as the case for an LSM, and the trigger for the write stalls in
+[§15](#15-behaviour-under-load). #70 built it (`Writes.Import`,
+`Catalog::import_chunk`, `Store.Import` in Go, `store.import` in
+TypeScript). Five decisions:
+
+1. **A chunk is a request.** The client streams an `ImportStart`, then
+   chunks of operations, then an `ImportFinish`; the server applies each
+   chunk as one request — one atomic batch, one closure — and answers it
+   with an Ack once it is durable and every answer it changed is dropped,
+   with the version that reads it back. Nothing about freshness is new:
+   it is what a request already promised. A chunk's idempotency key is the
+   import's id and the chunk's number, so a broken import is sent again
+   from the start and the chunks already applied replay for free; the
+   SDKs do that themselves on `UNAVAILABLE`. A stream that ends without
+   its finish is abandoned: what it applied stays.
+2. **Chunks at bulk priority, and the tenant lock typed writes first.**
+   Chunks go to the storage as `Priority::Bulk` ([§13](#backpressure)).
+   That was not enough: the write-to-visible probe, run beside an import
+   of 30,000 products, saw storefront writes' acks go from 4.85 ms at p99
+   to 453 ms. A request holds its tenant's write lock while it reads,
+   indexes and syncs, a chunk for some 37 ms, and every storefront write
+   to the tenant queued behind every chunk — and when the storage held a
+   chunk back, it held it back under that lock. Now the catalog admits a
+   write against the storage's thresholds before taking the tenant lock
+   (`Storage::admit`), and the lock lets typed writes go first: bulk
+   writes line up behind a gate, one at a time, and the one at the front
+   steps aside while a typed write waits, as the storage's own writer lock
+   does. Then a storefront write waits for at most the chunk under way.
+3. **100 operations per chunk by default, at most 1,000.** Measured with
+   the probe beside the import, storefront ack p99 against import speed:
+
+   | operations per chunk | storefront ack p99 | import |
+   |---|---|---|
+   | 200 | 86–118 ms | 2,864 products/s |
+   | 100 | 40 ms | 2,571 products/s |
+   | 50 | 34 ms | 2,265 products/s |
+   | 20 | 28 ms | 1,483 products/s |
+
+   100 is the knee: below it, little latency is won for much speed lost.
+   The Go SDK waits for each chunk's ack before sending the next; the
+   TypeScript one streams them, its transport pacing the sends.
+4. **A re-sync is a diff, made by the write path for every write.** A
+   write whose value is already stored — a put of the same bytes, a
+   deletion of a missing key — is left out of the batch. The closure
+   already compared each key with its value before, to drop no answer a
+   write did not change; now the storage is spared it too. An unchanged
+   catalog re-synced writes two keys per chunk, its idempotency record
+   and its entry in the time index. A staged snapshot swapped in would be
+   atomic for readers, but it writes everything again, changed or not,
+   needs twice the space during the load, loses or must replay the
+   storefront writes made while it loads, and needs an indirection from
+   tenant to space.
+5. **Missing products are kept, unless the import says replace — and
+   proves it saw everything.** In `IMPORT_MODE_MERGE`, the default,
+   products the import does not mention stay. In `IMPORT_MODE_REPLACE`
+   they are deleted when it finishes, but only if `ImportFinish.products`,
+   counted by the client — the SDKs count the distinct products they
+   send — is how many distinct products the import upserted: a dump cut
+   short fails the check and deletes nothing. The server keeps one bit per
+   product id seen, since ids are small and dense: 625 KB for five
+   million products. The deletions go in batches of 100 at bulk priority,
+   each keyed by a hash of the products it deletes, so a finish run again
+   replays them.
+
+Checked: importing a generated catalog in chunks leaves the same keyspace,
+idempotency records aside, as the same operations applied one by one; the
+probe beside an import of 30,000 products saw no stale read and every
+write; the benchmark reports import speed — 1,954 products/s on the LSM,
+2,424 on `LogStorage`, against one request per product at a sync each —
+and an unchanged re-sync at 2,266 products/s, its time spent in the
+catalog's reads and one sync per chunk rather than in writes
+([benchmarks](benchmarks.md#bulk-import-2026-12-06-70)). Seven bugs were
+planted, and each was caught. One, leaving out some writes that did
+change a value, first looked missed: the run's output was misread, and on
+a second look a dozen tests failed on it. It also showed that the test
+comparing an import with single writes cannot catch a bug in the write
+path, since both catalogs share it, so a test now checks the rule itself
+on keys of every length.
 
 #### Tenants are named per request
 

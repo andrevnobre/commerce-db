@@ -158,6 +158,9 @@ fn the_lsm_runs_through_the_same_harness() {
     assert_eq!(report.get.count(), 200);
     assert_eq!(report.scan_reverse.count(), 50);
     assert!(report.disk_written >= report.live_bytes);
+    let (import, resync, chunks) = report.import;
+    assert!(chunks > 0 && import > std::time::Duration::ZERO && resync > std::time::Duration::ZERO);
+    assert!(report.to_string().contains("an unchanged re-sync"));
 }
 
 #[test]

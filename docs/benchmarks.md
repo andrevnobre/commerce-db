@@ -276,6 +276,35 @@ behind. The reads' max, about 1.3 ms in every run and in the first
 second before level 0 grows, is not level 0; p99 is what the bound
 holds. The catalog benchmark after #69 is unchanged.
 
+### Bulk import, 2026-12-06 (#70)
+
+Same machine. The benchmark's 10,000-product catalog imported through the
+catalog in chunks of 100 operations into a new storage, then imported
+again unchanged (the last line of `cargo run --release -p bench`):
+
+```text
+lsm: import: 10000 products in 612 chunks of 100 operations, 5.12s (1954 products/s); an unchanged re-sync 4.41s (2266 products/s)
+log: import: 10000 products in 612 chunks of 100 operations, 4.13s (2424 products/s); an unchanged re-sync 3.54s (2824 products/s)
+```
+
+The write-to-visible probe, 3,000 price changes at 300/s on the LSM, with
+and without an import of 30,000 products beside it:
+
+```sh
+cargo run --release -p probe -- --dir DIR --writes 3000 --rate 300 [--import 30000 --import-chunk N]
+```
+
+| | ack p50 | ack p99 | stale reads | import |
+|---|---|---|---|---|
+| no import | 2.57 ms | 4.85 ms | 0 | — |
+| import, chunks of 200, before the tenant lock let typed writes first | 72.35 ms | 452.98 ms | 0 | 2,661 products/s |
+| import, chunks of 200 | 13–17 ms | 86–118 ms | 0 | 2,639–2,864 products/s |
+| import, chunks of 100 | 6.82 ms | 39.58 ms | 0 | 2,571 products/s |
+| import, chunks of 50 | 4.85 ms | 34.34 ms | 0 | 2,265 products/s |
+| import, chunks of 20 | 4.13 ms | 27.66 ms | 0 | 1,483 products/s |
+
+Every write was seen on every surface in every run.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

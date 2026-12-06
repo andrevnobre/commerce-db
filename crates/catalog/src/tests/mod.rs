@@ -1,5 +1,6 @@
 mod behaviour;
 mod facets;
+mod import;
 mod index;
 mod inspect;
 mod invariants;

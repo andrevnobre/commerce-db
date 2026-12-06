@@ -676,3 +676,152 @@ async fn facets_and_search_answer_over_the_wire() {
     let error = clients.storefront.facet_counts(empty).await.unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
+
+fn import_messages(
+    mode: proto::ImportMode,
+    chunks: Vec<Vec<Op>>,
+    products: Option<u64>,
+) -> Vec<proto::ImportRequest> {
+    use proto::import_request::Message;
+    let mut messages = vec![Message::Start(proto::ImportStart {
+        tenant: "acme".into(),
+        import_id: "erp-sync".into(),
+        mode: mode as i32,
+    })];
+    messages.extend(chunks.into_iter().map(|ops| {
+        Message::Chunk(proto::ImportChunk {
+            ops: ops.into_iter().map(op).collect(),
+        })
+    }));
+    messages.push(Message::Finish(proto::ImportFinish { products }));
+    messages
+        .into_iter()
+        .map(|message| proto::ImportRequest {
+            message: Some(message),
+        })
+        .collect()
+}
+
+/// Sends `messages` as one import and collects the answers, stopping at
+/// the first error.
+async fn run_import(
+    clients: &mut Clients,
+    messages: Vec<proto::ImportRequest>,
+) -> (Vec<proto::import_response::Message>, Option<tonic::Status>) {
+    let stream = tonic::codegen::tokio_stream::iter(messages);
+    let mut responses = match clients.writes.import(stream).await {
+        Ok(responses) => responses.into_inner(),
+        Err(status) => return (Vec::new(), Some(status)),
+    };
+    let mut answers = Vec::new();
+    loop {
+        match responses.message().await {
+            Ok(Some(response)) => answers.push(response.message.unwrap()),
+            Ok(None) => return (answers, None),
+            Err(status) => return (answers, Some(status)),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_acks_each_chunk_and_each_ack_reads_back() {
+    use proto::import_response::Message;
+    let (mut clients, version) = storefront().await;
+    // Kept before the import.
+    clients
+        .storefront
+        .get_product(get("p1", version))
+        .await
+        .unwrap();
+    let messages = import_messages(
+        proto::ImportMode::Merge,
+        vec![vec![product("p1", 500)], vec![product("p3", 700)]],
+        None,
+    );
+    let (answers, error) = run_import(&mut clients, messages).await;
+    assert!(error.is_none(), "{error:?}");
+    let [
+        Message::Chunk(first),
+        Message::Chunk(second),
+        Message::Done(done),
+    ] = &answers[..]
+    else {
+        panic!("{answers:?}");
+    };
+    assert_eq!((first.chunk, second.chunk), (1, 2));
+    assert_eq!((done.chunks, done.deleted), (2, 0));
+    // The first chunk's ack reads its own write, past the kept answer.
+    let view = clients
+        .storefront
+        .get_product(get("p1", first.ack.clone().unwrap().version))
+        .await
+        .unwrap()
+        .into_inner()
+        .product
+        .unwrap();
+    assert_eq!(view.price_from.unwrap().amount_minor, 500);
+    let p3 = clients
+        .storefront
+        .get_product(get("p3", done.version.clone()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(p3.product.is_some());
+
+    // Sent again, every chunk is a replay.
+    let messages = import_messages(
+        proto::ImportMode::Merge,
+        vec![vec![product("p1", 500)], vec![product("p3", 700)]],
+        None,
+    );
+    let (answers, _) = run_import(&mut clients, messages).await;
+    for answer in &answers[..2] {
+        let Message::Chunk(chunk) = answer else {
+            panic!()
+        };
+        assert!(chunk.ack.as_ref().unwrap().replayed);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replace_that_did_not_see_every_product_deletes_nothing() {
+    let (mut clients, _) = storefront().await;
+    let messages = import_messages(
+        proto::ImportMode::Replace,
+        vec![vec![product("p1", 500)]],
+        Some(2),
+    );
+    let (answers, error) = run_import(&mut clients, messages).await;
+    assert_eq!(answers.len(), 1, "the chunk was applied");
+    assert_eq!(error.unwrap().code(), Code::InvalidArgument);
+    let p2 = clients
+        .storefront
+        .get_product(get("p2", Vec::new()))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(p2.product.is_some());
+
+    // Saying the right count, the replace deletes p2.
+    let messages = import_messages(
+        proto::ImportMode::Replace,
+        vec![vec![product("p1", 500)]],
+        Some(1),
+    );
+    let (answers, error) = run_import(&mut clients, messages).await;
+    assert!(error.is_none(), "{error:?}");
+    let Some(proto::import_response::Message::Done(done)) = answers.last() else {
+        panic!("{answers:?}");
+    };
+    assert_eq!(done.deleted, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_must_start_with_its_start() {
+    let (mut clients, _) = storefront().await;
+    let mut messages = import_messages(proto::ImportMode::Merge, vec![], None);
+    messages.remove(0);
+    let (answers, error) = run_import(&mut clients, messages).await;
+    assert!(answers.is_empty());
+    assert_eq!(error.unwrap().code(), Code::InvalidArgument);
+}

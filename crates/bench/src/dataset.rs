@@ -12,8 +12,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use catalog::{
-    AttributeKind, AttributeValue, Catalog, CategoryInput, Clock, Link, Price, ProductInput,
-    Request, Status, TenantId, VariantInput, WriteOp,
+    AttributeKind, AttributeValue, Catalog, CategoryInput, Clock, ImportMode, Link, Price,
+    ProductInput, Request, Status, TenantId, VariantInput, WriteOp,
 };
 use measure::{Rng, Zipf};
 use storage::{
@@ -106,6 +106,11 @@ pub struct Recording {
     pub updates: Vec<WriteBatch>,
     /// Every live key and value after the last batch, in key order.
     pub live: Vec<(Bytes, Bytes)>,
+    /// The operations behind the load: the schema, then the catalog, for
+    /// measuring an import through the catalog itself.
+    pub schema_ops: Vec<WriteOp>,
+    /// The same.
+    pub catalog_ops: Vec<WriteOp>,
 }
 
 impl Recording {
@@ -114,10 +119,12 @@ impl Recording {
         let catalog = Catalog::with_clock(Recorder::default(), Ticking::default());
         let mut generator = Generator::new(config);
         let tenant = catalog.create_tenant("bench")?;
-        for (n, op) in generator.schema().into_iter().enumerate() {
-            catalog.apply(tenant, &request("schema", n, vec![op]))?;
+        let schema_ops = generator.schema();
+        for (n, op) in schema_ops.iter().enumerate() {
+            catalog.apply(tenant, &request("schema", n, vec![op.clone()]))?;
         }
         let ops = generator.catalog();
+        let catalog_ops = ops.clone();
         for (n, chunk) in ops.chunks(LOAD_OPS).enumerate() {
             catalog.apply(tenant, &request("load", n, chunk.to_vec()))?;
         }
@@ -134,6 +141,8 @@ impl Recording {
             load,
             updates,
             live,
+            schema_ops,
+            catalog_ops,
         })
     }
 
@@ -166,6 +175,34 @@ fn request(phase: &str, n: usize, ops: Vec<WriteOp>) -> Request {
         idempotency_key,
         ops,
     }
+}
+
+/// The schema and catalog of `recording` imported into a new catalog on
+/// `storage`, in chunks of `chunk` operations, then imported again
+/// unchanged, as a nightly re-sync would: how long each took.
+pub fn import<S: Storage>(
+    recording: &Recording,
+    storage: S,
+    chunk: usize,
+) -> Result<(Duration, Duration, u64)> {
+    let catalog = Catalog::with_clock(storage, Ticking::default());
+    let tenant = catalog.create_tenant("bench")?;
+    for (n, op) in recording.schema_ops.iter().enumerate() {
+        catalog.apply(tenant, &request("schema", n, vec![op.clone()]))?;
+    }
+    let mut times = Vec::new();
+    let mut chunks = 0;
+    for id in ["first", "resync"] {
+        let start = std::time::Instant::now();
+        let mut import = catalog.begin_import(tenant, id, ImportMode::Merge)?;
+        for ops in recording.catalog_ops.chunks(chunk) {
+            catalog.import_chunk(&mut import, ops.to_vec())?;
+        }
+        chunks = import.chunks();
+        catalog.finish_import(import, None)?;
+        times.push(start.elapsed());
+    }
+    Ok((times[0], times[1], chunks))
 }
 
 /// A clock that starts at a fixed instant and moves 1 ms each time it is
