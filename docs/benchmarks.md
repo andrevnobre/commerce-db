@@ -5,6 +5,13 @@ Published runs of the storage benchmark
 and the command, so it can be repeated. Numbers from different machines
 do not compare; numbers from the same machine and command do.
 
+**Heap numbers before 2026-12-06 (#81) are too high.** The heap counter
+added every reallocation's growth twice. The M3 comparison below was
+re-measured with the counter fixed (LSM 1.4 and 13.3 MiB, `LogStorage`
+61.2 and 604.0 MiB, about 275 MiB per million keys instead of 387); the
+earlier runs (#63–#69) keep their numbers as printed then, each too high
+by a similar share.
+
 ## Storage
 
 ### M3: v0 against the LSM, 2026-12-06 (#71)
@@ -32,7 +39,7 @@ be written):
 | point read p50 / p99 | 1.7 / 13.0 µs | **1.3 / 2.5 µs** |
 | missing key p50 | 417 ns | **166 ns** |
 | scan of 50, p50 | 49.7 µs | **31.0 µs** |
-| heap held | **2.0 MiB** | 86.3 MiB |
+| heap held | **1.4 MiB** | 61.2 MiB |
 | reopen | **33 ms** | 534 ms |
 | disk after the writes | **17.9 MiB** | 382.9 MiB |
 | disk after compaction | **8.6 MiB** | 11.0 MiB |
@@ -50,7 +57,7 @@ to be written), one run each:
 | point read p50 / p99 | 4.9 / 139.3 µs | **3.0 / 61.7 µs** |
 | missing key p50 | 459 ns | **167 ns** |
 | scan of 50, p50 | 158.7 µs | **33.0 µs** |
-| heap held | **24.1 MiB** | 851.8 MiB |
+| heap held | **13.3 MiB** | 604.0 MiB |
 | reopen | **83 ms** | 8.32 s |
 | disk after the writes | **94.1 MiB** | 6.09 GiB |
 | disk after compaction | **95.4 MiB** | 113.0 MiB |
@@ -60,7 +67,7 @@ to be written), one run each:
 
 What it says:
 
-- **The LSM does what M3 was for.** Memory held 35 times smaller, reopen
+- **The LSM does what M3 was for.** Memory held 45 times smaller, reopen
   100 times faster, and the disk never holds dead data waiting for a
   rewrite by hand: 94 MiB where `LogStorage` held 6 GiB until compacted.
 - **It reads slower.** `LogStorage` keeps every key in memory and goes
@@ -372,6 +379,63 @@ cargo run --release -p probe -- --dir DIR --writes 3000 --rate 300 [--import 300
 | import, chunks of 20 | 4.13 ms | 27.66 ms | 0 | 1,483 products/s |
 
 Every write was seen on every surface in every run.
+
+## Tenants
+
+### Neighbours, 2026-12-06 (#81)
+
+The M4 baseline ([design](design.md#the-neighbours-benchmark)): 1,000
+small tenants of 50 products, 4 of them probed at 20 price changes a
+second for 30 s, alone and then beside a big tenant of 20,000 products
+that imports 20,000 more, takes 50 price changes a second and is read by
+4 threads. Machine: Apple M3 Pro, 36 GB, internal SSD, macOS 26.7.3. Two
+runs of the same command, about three minutes each.
+
+```sh
+cargo run --release -p probe -- neighbours
+```
+
+Small tenants, second run (2,400 writes; latencies from when each write
+was due):
+
+| | alone p50 | alone p99 | beside p50 | beside p99 | p99 × |
+|---|---|---|---|---|---|
+| ack | 11.1 ms | 24.4 ms | 13.9 ms | 108.0 ms | 4.4 |
+| read | 13.1 µs | 3.59 ms | 12.9 µs | 6.72 ms | 1.9 |
+| → page | 13.6 ms | 26.6 ms | 16.2 ms | 113.8 ms | 4.3 |
+| → listing | 24.4 ms | 32.6 ms | 41.9 ms | 140.5 ms | 4.3 |
+| → related | 14.8 ms | 27.3 ms | 17.6 ms | 114.8 ms | 4.2 |
+| → facets | 23.2 ms | 32.2 ms | 34.9 ms | 146.8 ms | 4.6 |
+| → search | 22.7 ms | 31.9 ms | 30.9 ms | 133.7 ms | 4.2 |
+
+The first run gave p99 ratios of 2.4 to 2.9 — its p99s alone were higher
+(ack 41.7 ms), its p99s beside the same — so a ratio is read from the
+median of three runs, not from one.
+
+What the shared storage did, both runs alike:
+
+| | alone | beside |
+|---|---|---|
+| stale reads | 0 | 0 |
+| block cache hits | 100.0 % | 99.9 % (about 700 misses) |
+| level 0 at most | 1 | 2 |
+| writes delayed / stopped / busy | 0 / 0 / 0 | 0 / 0 / 0 |
+| bytes logged | 0.5 MiB | 5.6–6.0 MiB |
+| heap per small tenant | 17.8 KiB | 17.8 KiB |
+
+- **Neither the cache nor backpressure hurts the small tenants.** What
+  the big tenant adds is twelve times the bytes logged: import chunks
+  are large synced batches, and a one-price write waits behind one at
+  the single sync. The p50s barely move; the p99s are where a write
+  lands behind a chunk.
+- **Reads slow at the tail only**, from cores shared with the big
+  tenant's readers and its import.
+- **The big tenant falls behind itself.** Its own price changes had an
+  acknowledgement p99 of 65–69 s against a schedule of 50 a second, and
+  its import ran at 241–250 products/s, against 1,958 alone (#70).
+- **A tenant costs about 18 KiB of heap** with 50 products, 2 KiB with
+  2, outside the storage's own memory: it grows with the catalog, not with
+  the number of tenants. A thousand small tenants hold about 18 MiB.
 
 ## Table format
 

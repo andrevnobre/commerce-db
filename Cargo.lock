@@ -728,6 +728,7 @@ dependencies = [
  "catalog",
  "measure",
  "shapes",
+ "stats_alloc",
  "storage",
  "tempfile",
  "thiserror",

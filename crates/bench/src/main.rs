@@ -29,11 +29,13 @@ const USAGE: &str = "usage: bench [--storage log|lsm] [--products N] [--per-cate
                      [--updates N] [--reads N] [--scans N] [--scan-len N] [--seed N] \
                      [--dir PATH] [--json]";
 
-/// Bytes allocated and not yet freed.
+/// Bytes allocated and not yet freed. `stats_alloc` already counts what a
+/// reallocation grows or shrinks in `bytes_allocated` and
+/// `bytes_deallocated`; `bytes_reallocated` is the same change again, and
+/// adding it counted every growth twice (found in #81).
 fn heap() -> u64 {
     let stats = GLOBAL.stats();
-    let live = stats.bytes_allocated as i128 - stats.bytes_deallocated as i128
-        + stats.bytes_reallocated as i128;
+    let live = stats.bytes_allocated as i128 - stats.bytes_deallocated as i128;
     u64::try_from(live).unwrap_or(0)
 }
 

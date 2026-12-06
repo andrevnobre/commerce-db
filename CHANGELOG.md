@@ -4,6 +4,19 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
+## Unreleased
+
+### Multi-tenancy (M4)
+- `probe neighbours`: small tenants measured alone and beside a big one
+  that imports and is read hard, with the ratio of their p99s and what
+  the shared storage did; the probe reports read latency too (#81).
+
+### Fixed
+- The heap counter of `bench` (and now `probe`) counted every
+  reallocation's growth twice. The v0.3.0 comparison was re-measured: on
+  100,000 products the LSM holds 13 MiB where the log holds 604 (24 and
+  852 as published with v0.3.0) (#81).
+
 ## v0.3.0 — 2026-12-06
 
 M3: the storage layer becomes an LSM, and nothing above it noticed. On a

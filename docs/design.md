@@ -1716,8 +1716,9 @@ Three decisions:
    them, on two catalogs.** The 10,000-product catalog of every M3 issue,
    and a 100,000-product one — 2.2 million keys, 74.7 MiB live — large
    enough that the data must reach level 2, level 1 holding 10 MiB. The
-   LSM holds 24 MiB
-   against 852, reopens in 83 ms against 8.3 s, and keeps 94 MiB on disk
+   LSM holds 13 MiB
+   against 604 (re-measured in #81, the heap counter having counted
+   reallocations twice), reopens in 83 ms against 8.3 s, and keeps 94 MiB on disk
    after the writes against 6.09 GiB: what M3 was for. It reads slower —
    a point read 4.9 µs against 3.0, a missing key 459 ns against 167, a
    scan 159 µs against 33 — since `LogStorage` holds every key in memory
@@ -1740,7 +1741,7 @@ generated histories check it against the in-memory model through power
 cuts on the simulated file system, the server and the probe run on it,
 and the catalog's random request test and its reopen test run on both
 storages (the rest of the catalog's tests run in memory, as before). And
-the key index no longer lives in memory: 24 MiB held for 2.2 million
+the key index no longer lives in memory: 13 MiB held for 2.2 million
 keys.
 
 ### Where "from scratch" stops
@@ -3135,12 +3136,73 @@ baseline. Five decisions:
    byte.
 
 The first run already says where M3 matters ([benchmarks.md](benchmarks.md)):
-the open `LogStorage` holds about 390 MB of heap per million keys, and
+the open `LogStorage` holds about 275 MiB of heap per million keys (390
+as first printed, before #81 fixed the heap counter), and
 reopening replays every byte ever written — 1.9 s for a 10,000-product
 store before the log rewrite, 90 ms after. It also says something above
 the storage: the import asks for 48 times more bytes than stay live,
 because every batch rewrites the posting blocks it touches. That is the
 case for bulk import as its own path (#70).
+
+### The neighbours benchmark
+
+M4 makes tenants fair to each other ([§9](#9-multi-tenancy)), and #81
+measures how unfair they are before anything changes. Five decisions:
+
+1. **A mode of the probe, not a `bench` example.** What a small tenant
+   feels is write-to-visible, and the probe already measures it on every
+   surface, open loop, with stale reads counted. `probe neighbours` loads
+   many tenants into one engine and runs the probe on a few of them at
+   once, each on its own tenant; the probe's run was split in two
+   (prepare a tenant, measure it) so several can share an engine. The
+   probe now also times every read it makes.
+2. **1,000 small tenants of 50 products, 4 of them probed at 20 price
+   changes a second; one big tenant of 20,000 products, importing 20,000
+   more, taking 50 price changes a second and read by 4 threads.** Every
+   small tenant is loaded, so the storage and the engine hold a thousand
+   of them; only a few are probed, because each probe is six threads and
+   a probe that waits for a core measures the scheduler. The first full
+   run had 8 probed tenants each with a reader beside 8 big readers — 70
+   busy threads on 12 cores — and the small tenants looked faster beside
+   the big one than alone, which says the benchmark was measuring itself.
+3. **Both runs in one command, each on a fresh storage, compacted after
+   loading.** Alone, then beside; the small tenants do exactly the same in
+   both — same catalogs, same writes on the same schedule, same seeds.
+   Loading leaves compaction running, and the run alone, which comes
+   first, measured it; so each run flushes and compacts before it starts.
+   The report puts the distributions side by side with the ratio of the
+   p99s, and what the shared storage did in each: block cache hit rate,
+   level 0 and memtables at their largest (sampled every 10 ms), writes
+   held back or refused, bytes logged.
+4. **Memory per tenant in the same run**, as heap after loading the small
+   tenants and compacting, less what the storage reports holding
+   (memtables, table indexes and filters, block cache), divided by the
+   tenants. Measuring it found that the heap counter of the storage
+   benchmark (#63) counted every reallocation's growth twice: `stats_alloc`
+   already folds it into bytes allocated and freed. Fixed in both
+   binaries; the memory numbers published in M3 were re-measured
+   ([benchmarks](benchmarks.md)).
+5. **The target stays "within 2×", judged on the median of three runs.**
+   Measured beside the big tenant, the small tenants' p99s are 2.4 to 4.6
+   times their p99s alone, with no busy refusals, a block cache at 99.9 %
+   hits, and level 0 at two tables at most
+   ([benchmarks](benchmarks.md#neighbours-2026-12-06-81)). Neither the
+   cache nor backpressure is what hurts. What the big tenant adds is
+   twelve times the bytes logged: its import chunks are large synced
+   batches, and a small tenant's one-price write waits behind one at the
+   single sync. Reads slow too, at the p99 only, from cores shared with the
+   big tenant's readers and import. Run to run, the ratio moves by half
+   (the same command gave 2.6× and 4.4× for acknowledgements), so one run
+   decides nothing.
+
+So M4's fairness work starts at the write path (#88) and the sync it
+shares — group commit is the open question it reopens — rather than at the
+block cache (#87), which the benchmark will tell if it ever starts to
+matter. The big tenant also showed a problem of its own: beside its
+import, its own price changes fell behind their schedule by over a
+minute, and the import ran at 250 products a second against 1,958 alone
+(#70). That is one tenant against itself, not a neighbour, and is left to
+#88.
 
 ## Open questions
 

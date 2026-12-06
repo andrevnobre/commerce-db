@@ -15,6 +15,7 @@ workspace = true
 catalog = { path = "../catalog" }
 measure = { path = "../measure" }
 shapes = { path = "../shapes" }
+stats_alloc = "0.1.10"
 storage = { path = "../storage" }
 thiserror = "2.0.21"
 

@@ -117,6 +117,13 @@ The target user of [§2](design.md#2-target-user) as a first-class dimension
 - Quotas and per-tenant eviction budgets
 - Invalidation closure bounded per tenant
 
+**Done when** small tenants' read, acknowledgement and write-to-visible
+p99s stay within 2× of their p99s alone, with no busy refusals, while a
+big tenant imports and is read hard — the median of three runs of the
+neighbours benchmark ([benchmarks](benchmarks.md#neighbours-2026-12-06-81))
+— and a generated test over every call, role and tenant shows no call
+succeeds outside its credential.
+
 ## M5 — Shape registration
 
 Providers define their own shapes ([§7](design.md#7-query-interface)).
