@@ -58,7 +58,7 @@ mod manifest;
 mod memtable;
 mod merge;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 #[cfg(test)]
 use std::ops::Bound;
@@ -210,6 +210,9 @@ struct Shared {
     compacting: Mutex<Vec<Option<Bytes>>>,
     cache: Arc<BlockCache>,
     written: WrittenCounter,
+    /// Live snapshots: how many are open at each sequence number. The
+    /// oldest is the horizon below which the memtable prunes.
+    snapshots: Registry,
     /// Wakes the background threads when there is work, and writers
     /// waiting for room when a flush ends. Holds whether the storage is
     /// closing.
@@ -220,11 +223,32 @@ struct Shared {
     failed: Mutex<Option<String>>,
 }
 
+type Registry = Arc<Mutex<BTreeMap<SeqNo, usize>>>;
+
 #[derive(Debug)]
 struct Writer {
     wal: Wal,
     active: Arc<Memtable>,
+    /// The log's length, in bytes written since open, when the active
+    /// memtable started.
+    logged_at_freeze: u64,
 }
+
+impl Writer {
+    /// Whether the active memtable should be frozen before the next write:
+    /// it is full, or the log behind it is. Pruning can keep a memtable
+    /// small under constant churn, but its log still grows, and only a
+    /// flush lets the log go.
+    fn full(&self, options: &LsmOptions) -> bool {
+        let logged = self.wal.bytes_written() - self.logged_at_freeze;
+        self.active.size() >= options.memtable_size
+            || logged >= LOG_PER_MEMTABLE * options.memtable_size as u64
+    }
+}
+
+/// How many times the memtable size the log behind one memtable may grow
+/// to before it is frozen anyway.
+const LOG_PER_MEMTABLE: u64 = 4;
 
 #[derive(Debug)]
 struct State {
@@ -246,6 +270,15 @@ pub(crate) struct Version {
 impl Version {
     fn frozen(&self) -> &[Arc<Memtable>] {
         &self.memtables[1..]
+    }
+
+    /// Whether a source older than the active memtable may hold `key`: a
+    /// frozen memtable, or a table whose range and filter allow it.
+    fn below_active(&self, key: &[u8]) -> bool {
+        self.frozen().iter().any(|memtable| memtable.holds(key))
+            || self
+                .tables()
+                .any(|table| table.may_hold(key) && table.table.may_contain(key))
     }
 
     fn tables(&self) -> impl Iterator<Item = &Arc<TableFile>> {
@@ -372,7 +405,12 @@ impl LsmStorage {
         let wal_dir = dir.child("wal");
         let active = Arc::new(Memtable::new());
         let wal = Wal::open_after(&wal_dir, options.segment_size, manifest.flushed, |batch| {
-            active.insert(batch.seq, &batch.ops);
+            // No snapshot exists yet: prune as if each batch were the latest.
+            active.insert(batch.seq, &batch.ops, batch.seq, |key| {
+                files
+                    .values()
+                    .any(|table| table.may_hold(key) && table.table.may_contain(key))
+            });
             Ok(())
         })?;
         let last_seq = wal.last_seq();
@@ -383,7 +421,11 @@ impl LsmStorage {
             wal_dir,
             options,
             _lock: lock,
-            writer: Mutex::new(Writer { wal, active }),
+            writer: Mutex::new(Writer {
+                wal,
+                active,
+                logged_at_freeze: 0,
+            }),
             state: RwLock::new(State {
                 version: Arc::new(version),
                 last_seq,
@@ -394,6 +436,7 @@ impl LsmStorage {
             compacting: Mutex::new(vec![None; options.levels]),
             cache,
             written: WrittenCounter::default(),
+            snapshots: Registry::default(),
             signal: Mutex::new(false),
             wake: Condvar::new(),
             failed: Mutex::new(None),
@@ -652,6 +695,7 @@ impl Shared {
             });
         }
         writer.active = fresh;
+        writer.logged_at_freeze = writer.wal.bytes_written();
         self.notify();
         Ok(())
     }
@@ -742,6 +786,20 @@ impl Shared {
         let Some(memtable) = self.read_state()?.version.frozen().last().cloned() else {
             return Ok(false);
         };
+        let flushed = memtable.last_seq();
+        if memtable.is_empty() {
+            // Pruning emptied it: every key it wrote was born and deleted in
+            // it. Nothing to write but the flushed point.
+            {
+                let mut manifest = self.manifest.lock().map_err(poisoned)?;
+                let mut next = manifest.clone();
+                next.flushed = flushed;
+                self.install(&mut manifest, next, Vec::new(), Some(&memtable))?;
+            }
+            self.notify();
+            let _ = wal::remove_through(&self.wal_dir, flushed);
+            return Ok(true);
+        }
         let (number, file) = self.create_table()?;
         let mut writer = TableWriter::new(file.clone(), self.options.table);
         for entry in memtable.newest_versions() {
@@ -754,7 +812,6 @@ impl Shared {
         self.written.0[1].fetch_add(info.len, Ordering::Relaxed);
 
         let meta = meta(number, 0, info);
-        let flushed = memtable.last_seq();
         let table = Table::open_cached(file, number, self.cache.clone())?;
         {
             let mut manifest = self.manifest.lock().map_err(poisoned)?;
@@ -888,7 +945,7 @@ impl Storage for LsmStorage {
         if batch.is_empty() {
             return Ok(writer.wal.last_seq());
         }
-        if writer.active.size() >= shared.options.memtable_size {
+        if writer.full(&shared.options) {
             let background = shared.options.background;
             shared.freeze(&mut writer, background)?;
             if !background {
@@ -898,29 +955,68 @@ impl Storage for LsmStorage {
         }
         let (seq, _) = writer.wal.append(&batch)?;
         shared.written.0[0].store(writer.wal.bytes_written(), Ordering::Relaxed);
-        // Durable: from here nothing can fail. Readers see the batch once
-        // its sequence number is published, all of it at once.
-        writer.active.insert(seq, batch.ops());
+        // Durable: from here nothing can fail. Under the state lock, no
+        // snapshot can be taken between reading the horizon and publishing
+        // the batch, so none can need a version the insert prunes. Readers
+        // see the batch once its sequence number is published, all of it at
+        // once.
         let mut state = shared.write_state()?;
+        let horizon = shared
+            .snapshots
+            .lock()
+            .map_err(poisoned)?
+            .keys()
+            .next()
+            .copied()
+            .unwrap_or(seq);
+        let version = state.version.clone();
+        writer
+            .active
+            .insert(seq, batch.ops(), horizon, |key| version.below_active(key));
         state.last_seq = seq;
         Ok(seq)
     }
 
     fn snapshot(&self) -> Result<LsmSnapshot> {
+        // Registered under the state lock, so that no write prunes what it
+        // will need between reading its sequence number and registering.
         let state = self.shared.read_state()?;
+        let seq = state.last_seq;
+        *self
+            .shared
+            .snapshots
+            .lock()
+            .map_err(poisoned)?
+            .entry(seq)
+            .or_default() += 1;
         Ok(LsmSnapshot {
             version: state.version.clone(),
-            seq: state.last_seq,
+            seq,
+            registry: self.shared.snapshots.clone(),
         })
     }
 }
 
 /// A snapshot of an [`LsmStorage`]. The memtables and tables it reads stay
-/// in memory and open until it is dropped.
+/// in memory and open, and the versions it can see in the active memtable
+/// are kept, until it is dropped.
 #[derive(Debug)]
 pub struct LsmSnapshot {
     version: Arc<Version>,
     seq: SeqNo,
+    registry: Registry,
+}
+
+impl Drop for LsmSnapshot {
+    fn drop(&mut self) {
+        let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = registry.get_mut(&self.seq) {
+            *count -= 1;
+            if *count == 0 {
+                registry.remove(&self.seq);
+            }
+        }
+    }
 }
 
 impl Snapshot for LsmSnapshot {

@@ -8,10 +8,10 @@
 //! never contended.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use bytes::Bytes;
 
@@ -70,6 +70,9 @@ pub(super) struct Memtable {
     size: AtomicUsize,
     /// The newest batch in it.
     last_seq: AtomicU64,
+    /// Keys whose pruning had to wait for the horizon to pass the sequence
+    /// number given, in that order. Only the writer touches it.
+    waiting: Mutex<VecDeque<(Bytes, SeqNo)>>,
 }
 
 impl Memtable {
@@ -85,15 +88,30 @@ impl Memtable {
 
     /// Adds the versions batch `seq` wrote. A key written twice in one
     /// batch keeps its last value, as the batch's order says.
-    pub(super) fn insert(&self, seq: SeqNo, ops: &[Op]) {
+    ///
+    /// Then prunes the keys it wrote, as `LogStorage`'s index does: of the
+    /// versions at or before `horizon` — the oldest live snapshot, or `seq`
+    /// when there is none — only the newest can still be read, so the
+    /// others go. If what is left is a single deletion at or before
+    /// `horizon`, and `below` says no older memtable or table can hold the
+    /// key, the deletion hides nothing and goes too.
+    ///
+    /// This is what keeps a hot range of deleted keys — a best-sellers
+    /// listing whose ranks keep changing — from filling with dead versions
+    /// that every scan of it walks over (`docs/design.md` §13,
+    /// *Tombstones on hot ranges*).
+    pub(super) fn insert(
+        &self,
+        seq: SeqNo,
+        ops: &[Op],
+        horizon: SeqNo,
+        below: impl Fn(&[u8]) -> bool,
+    ) {
         let mut versions = self
             .versions
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let charge = |key: &Bytes, value: &Option<Bytes>| {
-            key.len() + value.as_ref().map_or(0, Bytes::len) + OVERHEAD
-        };
-        let (mut added, mut replaced) = (0, 0);
+        let (mut added, mut removed) = (0, 0);
         for op in ops {
             let value = match op {
                 Op::Put { value, .. } => Some(value.clone()),
@@ -103,10 +121,27 @@ impl Memtable {
             // Only an earlier write to the same key in this batch has this
             // sequence number, and it was counted in `added` just before.
             if let Some(old) = versions.insert(InternalKey::new(op.key().clone(), seq), value) {
-                replaced += charge(op.key(), &old);
+                removed += charge(op.key(), &old);
             }
         }
-        self.size.fetch_add(added - replaced, Ordering::Relaxed);
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        // Keys an older snapshot held back, which the horizon has passed.
+        while waiting.front().is_some_and(|(_, seq)| *seq <= horizon) {
+            let (key, _) = waiting.pop_front().expect("checked");
+            removed += prune(&mut versions, &key, horizon, &below);
+        }
+        for op in ops {
+            removed += prune(&mut versions, op.key(), horizon, &below);
+            if seq > horizon {
+                // A snapshot older than this batch keeps the versions it
+                // replaced; try again once the horizon reaches it. A caller
+                // that reads from a snapshot while it writes — the catalog
+                // does — always leaves the horizon one batch behind.
+                waiting.push_back((op.key().clone(), seq));
+            }
+        }
+        self.size.fetch_add(added, Ordering::Relaxed);
+        self.size.fetch_sub(removed, Ordering::Relaxed);
         self.last_seq.fetch_max(seq.get(), Ordering::Release);
     }
 
@@ -132,6 +167,11 @@ impl Memtable {
         let versions = self.read();
         let (found, value) = versions.range(from..).next()?;
         (found.key == key).then(|| value.clone())
+    }
+
+    /// Whether it holds any version of `key`.
+    pub(super) fn holds(&self, key: &[u8]) -> bool {
+        self.get(key, SeqNo::new(u64::MAX)).is_some()
     }
 
     /// Up to `limit` versions between `bounds`, in `direction`.
@@ -168,6 +208,47 @@ impl Memtable {
         }
         out
     }
+}
+
+/// What the memtable charges for a version.
+fn charge(key: &Bytes, value: &Option<Bytes>) -> usize {
+    key.len() + value.as_ref().map_or(0, Bytes::len) + OVERHEAD
+}
+
+/// Removes the versions of `key` no reader at `horizon` or later can see,
+/// and returns what they were charged. See [`Memtable::insert`].
+fn prune(
+    versions: &mut BTreeMap<InternalKey, Option<Bytes>>,
+    key: &Bytes,
+    horizon: SeqNo,
+    below: &impl Fn(&[u8]) -> bool,
+) -> usize {
+    // Newest first. Everything after the first version at or before the
+    // horizon is hidden from every reader by it.
+    let mut seen_visible = false;
+    let mut dead = Vec::new();
+    let mut kept = Vec::new();
+    for (internal, value) in versions.range(InternalKey::first_of(key)..=InternalKey::last_of(key))
+    {
+        if seen_visible {
+            dead.push(internal.clone());
+        } else {
+            kept.push((internal.seq.0, value.is_none()));
+            seen_visible = internal.seq.0 <= horizon;
+        }
+    }
+    if let [(seq, true)] = kept[..]
+        && seq <= horizon
+        && !below(key)
+    {
+        dead.push(InternalKey::new(key.clone(), seq));
+    }
+    dead.iter()
+        .map(|internal| {
+            let value = versions.remove(internal).expect("listed just above");
+            charge(key, &value)
+        })
+        .sum()
 }
 
 fn entry(key: &InternalKey, value: &Option<Bytes>) -> Entry {
@@ -213,12 +294,95 @@ mod tests {
         }
     }
 
+    /// Inserts with a snapshot older than everything: nothing is pruned.
+    fn keep_all(memtable: &Memtable, seq: SeqNo, ops: &[Op]) {
+        memtable.insert(seq, ops, SeqNo::ZERO, |_| true);
+    }
+
+    fn versions(memtable: &Memtable, key: &str) -> Vec<(u64, bool)> {
+        let range = KeyRange::new(
+            Bound::Included(Bytes::copy_from_slice(key.as_bytes())),
+            Bound::Included(Bytes::copy_from_slice(key.as_bytes())),
+        );
+        memtable
+            .chunk(&bounds(&range), Direction::Forward, 100)
+            .into_iter()
+            .map(|e| (e.seq.get(), e.kind == Kind::Delete))
+            .collect()
+    }
+
+    #[test]
+    fn without_snapshots_only_the_newest_version_stays() {
+        let memtable = Memtable::new();
+        for seq in 1..=5 {
+            memtable.insert(
+                SeqNo::new(seq),
+                &[put("price", &seq.to_string())],
+                SeqNo::new(seq),
+                |_| true,
+            );
+        }
+        assert_eq!(versions(&memtable, "price"), [(5, false)]);
+        assert_eq!(memtable.size(), 5 + 1 + OVERHEAD);
+    }
+
+    #[test]
+    fn a_snapshot_keeps_what_it_can_see() {
+        let memtable = Memtable::new();
+        let at = |seq| SeqNo::new(seq);
+        memtable.insert(at(1), &[put("k", "1")], at(1), |_| true);
+        memtable.insert(at(2), &[put("k", "2")], at(2), |_| true);
+        // A snapshot at 2 is open: 2 stays, everything above it too.
+        memtable.insert(at(3), &[put("k", "3")], at(2), |_| true);
+        memtable.insert(at(4), &[put("k", "4")], at(2), |_| true);
+        assert_eq!(
+            versions(&memtable, "k"),
+            [(4, false), (3, false), (2, false)]
+        );
+        // It closes: the next write keeps only the newest.
+        memtable.insert(at(5), &[delete("k")], at(5), |_| true);
+        assert_eq!(versions(&memtable, "k"), [(5, true)]);
+    }
+
+    #[test]
+    fn what_a_snapshot_held_back_is_pruned_once_it_moves_on() {
+        let memtable = Memtable::new();
+        let at = |seq| SeqNo::new(seq);
+        // A writer that reads from a snapshot of the batch before: the
+        // horizon trails by one.
+        memtable.insert(at(1), &[put("rank/12/p7", "")], at(0), |_| false);
+        memtable.insert(at(2), &[delete("rank/12/p7")], at(1), |_| false);
+        assert_eq!(versions(&memtable, "rank/12/p7"), [(2, true), (1, false)]);
+        // The next write, to another key, catches up on it.
+        memtable.insert(at(3), &[put("other", "")], at(2), |_| false);
+        assert_eq!(versions(&memtable, "rank/12/p7"), []);
+    }
+
+    #[test]
+    fn a_deletion_that_hides_nothing_below_goes_too() {
+        let memtable = Memtable::new();
+        let at = |seq| SeqNo::new(seq);
+        // A rank key born and deleted in this memtable: gone entirely.
+        memtable.insert(at(1), &[put("rank/12/p7", "")], at(1), |_| false);
+        memtable.insert(at(2), &[delete("rank/12/p7")], at(2), |_| false);
+        assert_eq!(versions(&memtable, "rank/12/p7"), []);
+        assert!(memtable.is_empty());
+        assert_eq!(memtable.size(), 0);
+        // One a table may still hold: the deletion stays, to hide it.
+        memtable.insert(at(3), &[delete("rank/3/p9")], at(3), |_| true);
+        assert_eq!(versions(&memtable, "rank/3/p9"), [(3, true)]);
+        // With a snapshot older than the deletion, the put stays visible.
+        memtable.insert(at(4), &[put("rank/5/p1", "")], at(4), |_| false);
+        memtable.insert(at(5), &[delete("rank/5/p1")], at(4), |_| false);
+        assert_eq!(versions(&memtable, "rank/5/p1"), [(5, true), (4, false)]);
+    }
+
     #[test]
     fn reads_the_newest_version_at_a_sequence_number() {
         let memtable = Memtable::new();
-        memtable.insert(SeqNo::new(12), &[put("shirt-7", "59")]);
-        memtable.insert(SeqNo::new(500), &[put("shirt-7", "49")]);
-        memtable.insert(SeqNo::new(900), &[delete("shirt-7")]);
+        keep_all(&memtable, SeqNo::new(12), &[put("shirt-7", "59")]);
+        keep_all(&memtable, SeqNo::new(500), &[put("shirt-7", "49")]);
+        keep_all(&memtable, SeqNo::new(900), &[delete("shirt-7")]);
         let at = |seq| memtable.get(b"shirt-7", SeqNo::new(seq));
         assert_eq!(at(11), None);
         assert_eq!(at(12), Some(Some(Bytes::from("59"))));
@@ -232,7 +396,7 @@ mod tests {
     #[test]
     fn the_last_write_to_a_key_in_a_batch_wins() {
         let memtable = Memtable::new();
-        memtable.insert(SeqNo::new(1), &[put("a", "1"), put("a", "2")]);
+        keep_all(&memtable, SeqNo::new(1), &[put("a", "1"), put("a", "2")]);
         assert_eq!(
             memtable.get(b"a", SeqNo::new(1)),
             Some(Some(Bytes::from("2")))
@@ -243,8 +407,8 @@ mod tests {
     #[test]
     fn a_flush_keeps_the_newest_version_of_each_key() {
         let memtable = Memtable::new();
-        memtable.insert(SeqNo::new(1), &[put("a", "1"), put("b", "1")]);
-        memtable.insert(SeqNo::new(2), &[put("a", "2"), delete("b")]);
+        keep_all(&memtable, SeqNo::new(1), &[put("a", "1"), put("b", "1")]);
+        keep_all(&memtable, SeqNo::new(2), &[put("a", "2"), delete("b")]);
         let kept: Vec<_> = memtable
             .newest_versions()
             .into_iter()
@@ -263,9 +427,9 @@ mod tests {
     fn chunks_respect_bounds_in_both_directions() {
         let memtable = Memtable::new();
         for (seq, key) in ["a", "b", "c", "d"].iter().enumerate() {
-            memtable.insert(SeqNo::new(seq as u64 + 1), &[put(key, "v")]);
+            keep_all(&memtable, SeqNo::new(seq as u64 + 1), &[put(key, "v")]);
         }
-        memtable.insert(SeqNo::new(9), &[put("b", "w")]);
+        keep_all(&memtable, SeqNo::new(9), &[put("b", "w")]);
         let keys = |range: KeyRange, direction| {
             let mut bounds = bounds(&range);
             let mut out = Vec::new();

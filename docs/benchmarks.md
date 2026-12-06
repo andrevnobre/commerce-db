@@ -168,6 +168,55 @@ What it says:
   2.92 ms at the median against 1.86 ms; the import 30% slower. The
   suspicion stays the background threads' syncs; #71 measures it.
 
+### Best sellers under rank changes, 2026-12-06 (#68)
+
+Same machine. One category of 2,000 products; rounds of 1,000 swaps, a
+product picked with a strong skew to the top trading places with the
+one above; page 1 (24 products, through the catalog) read 300 times
+after each round. For the LSM, the loaded catalog is compacted into
+tables first. Every fourth round shown.
+
+```sh
+cargo run --release -p bench --example ranks -- lsm 2000 40        # 4 MiB memtables
+cargo run --release -p bench --example ranks -- lsm 2000 40 256    # 256 KiB memtables
+cargo run --release -p bench --example ranks -- log 2000 40
+```
+
+Before (#67), 4 MiB memtables — page 1 climbs as the memtable fills:
+
+```text
+   swaps  page1 p50        p99        max
+       0     65.5µs     80.4µs    121.1µs  memtables 1 (0 KiB), tables by level [1, 0, 0]
+    5000    210.9µs    290.8µs    345.2µs  memtables 1 (1542 KiB), tables by level [1, 0, 0]
+   13000    462.8µs    868.4µs     1.03ms  memtables 1 (4003 KiB), tables by level [1, 0, 0]
+   17000    229.4µs    395.3µs    439.8µs  memtables 1 (1143 KiB), tables by level [2, 0, 0]
+   25000    499.7µs    933.9µs     1.10ms  memtables 1 (3630 KiB), tables by level [2, 0, 0]
+   37000    548.9µs     1.03ms     1.16ms  memtables 1 (3247 KiB), tables by level [3, 0, 0]
+```
+
+After, 4 MiB memtables — pruning keeps the range clean:
+
+```text
+   swaps  page1 p50        p99        max
+       0     52.2µs     61.4µs    106.6µs  memtables 1 (0 KiB), tables by level [1, 0, 0]
+    5000     78.3µs    110.6µs    122.2µs  memtables 1 (378 KiB), tables by level [1, 0, 0]
+   13000     83.5µs    113.2µs    171.3µs  memtables 1 (524 KiB), tables by level [1, 0, 0]
+   21000    101.4µs    162.8µs    246.7µs  memtables 1 (646 KiB), tables by level [1, 0, 0]
+   29000    101.9µs    146.4µs    202.8µs  memtables 1 (760 KiB), tables by level [1, 0, 0]
+   37000    109.6µs    153.6µs    221.0µs  memtables 1 (878 KiB), tables by level [1, 0, 0]
+```
+
+The worst p99 of any round, after: 205, 217 and 279 µs over three runs
+— the bound #68 states is 300 µs. `LogStorage`, the same rounds: p50
+62–92 µs, p99 81–265 µs. With 256 KiB memtables, which flush and compact
+every few rounds: before, p99 up to 257 µs in every third round (the
+only ones recorded); after, up to 209 µs in any round, the p50
+moving with the number of level 0 tables (each adds a cursor to the
+scan) between 53 and 127 µs.
+
+The catalog benchmark after #68: write amplification 1.17 (was 1.36),
+heap held 2.0 MiB, the other numbers as in the run above.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)
