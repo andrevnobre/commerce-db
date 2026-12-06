@@ -150,6 +150,7 @@ fn options() -> LsmOptions {
         },
         background: false,
         segment_size: 400,
+        ..LsmOptions::default()
     }
 }
 

@@ -535,3 +535,114 @@ fn keys_born_and_deleted_in_the_memtable_leave_nothing() {
     assert_eq!(storage.stats().unwrap().memtable_bytes, 0);
     assert!(all(&storage).is_empty());
 }
+
+/// Background threads, level 0 compacted at 2 tables; typed writes slow
+/// down at 3 and stop at 4, bulk ones at 2 and 3.
+fn pressured(dir: &TempDir, stall_timeout: Duration) -> LsmStorage {
+    open_with(
+        dir,
+        LsmOptions {
+            l0_trigger: 2,
+            normal: Thresholds {
+                frozen_stop: usize::MAX,
+                l0_slowdown: 3,
+                l0_stop: 4,
+                pending_slowdown: u64::MAX,
+                pending_stop: u64::MAX,
+            },
+            bulk: Thresholds {
+                frozen_stop: usize::MAX,
+                l0_slowdown: 2,
+                l0_stop: 3,
+                pending_slowdown: u64::MAX,
+                pending_stop: u64::MAX,
+            },
+            max_delay: Duration::from_millis(1),
+            stall_timeout,
+            ..tiny(true)
+        },
+    )
+}
+
+/// Stops the compaction thread and flushes `tables` tables into level 0.
+fn fill_level_0(storage: &LsmStorage, tables: usize) {
+    storage
+        .shared
+        .compaction_paused
+        .store(true, Ordering::Relaxed);
+    for i in 0..tables {
+        storage.put(format!("fill/{i}"), "x").unwrap();
+        storage.flush().unwrap();
+    }
+    assert_eq!(storage.stats().unwrap().tables[0], tables);
+}
+
+fn resume_compaction(storage: &LsmStorage) {
+    storage
+        .shared
+        .compaction_paused
+        .store(false, Ordering::Relaxed);
+    storage.shared.notify();
+}
+
+#[test]
+fn writes_wait_while_level_0_is_full_and_go_once_compaction_catches_up() {
+    let dir = TempDir::new().unwrap();
+    let storage = pressured(&dir, Duration::from_secs(10));
+    fill_level_0(&storage, 4);
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| storage.put("late", "1"));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished(), "a typed write waits at the stop");
+        let resumed = std::time::Instant::now();
+        resume_compaction(&storage);
+        waiting.join().unwrap().unwrap();
+        // Woken by the compaction, not by the stall timeout.
+        assert!(resumed.elapsed() < Duration::from_secs(2));
+    });
+    let stats = storage.stats().unwrap();
+    assert!(stats.tables[0] < 4);
+    assert_eq!(stats.stalls.stopped, 1);
+    assert_eq!(storage.get(b"late").unwrap(), Some(Bytes::from("1")));
+}
+
+#[test]
+fn a_write_held_too_long_gives_up_having_written_nothing() {
+    let dir = TempDir::new().unwrap();
+    let storage = pressured(&dir, Duration::from_millis(200));
+    fill_level_0(&storage, 4);
+    let started = std::time::Instant::now();
+    let result = storage.put("late", "1");
+    assert!(matches!(result, Err(Error::Busy(_))), "{result:?}");
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert_eq!(storage.get(b"late").unwrap(), None);
+    assert_eq!(storage.stats().unwrap().stalls.busy, 1);
+    // Empty batches are never held: they only ask whether writes go on.
+    storage.write(WriteBatch::new()).unwrap();
+}
+
+#[test]
+fn bulk_writes_stop_first_and_never_hold_up_typed_ones() {
+    let dir = TempDir::new().unwrap();
+    let storage = pressured(&dir, Duration::from_secs(10));
+    fill_level_0(&storage, 3);
+    thread::scope(|scope| {
+        let bulk = scope.spawn(|| {
+            let mut batch = WriteBatch::new();
+            batch.put("import", "1").unwrap();
+            storage.write_with(batch, Priority::Bulk)
+        });
+        thread::sleep(Duration::from_millis(100));
+        assert!(!bulk.is_finished(), "bulk stops at 3 tables");
+        // A typed write is only slowed down at 3, and the waiting bulk
+        // write holds no lock it needs.
+        let started = std::time::Instant::now();
+        storage.put("price", "49").unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(!bulk.is_finished());
+        resume_compaction(&storage);
+        bulk.join().unwrap().unwrap();
+    });
+    let stats = storage.stats().unwrap();
+    assert_eq!((stats.stalls.stopped, stats.stalls.delayed), (1, 1));
+}
