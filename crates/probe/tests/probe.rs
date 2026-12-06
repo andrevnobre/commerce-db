@@ -133,3 +133,50 @@ fn a_configuration_that_cannot_run_is_refused() {
         ));
     }
 }
+
+/// The neighbours benchmark at a tiny size: the small tenants do the same in
+/// both runs, every write is seen, nothing is stale, and the big tenant
+/// only runs beside.
+#[test]
+fn neighbours_run_alone_and_beside_with_no_stale_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = probe::Neighbours {
+        tenants: 6,
+        probed: 3,
+        seconds: 0.5,
+        ..probe::Neighbours::default()
+    };
+    config.small.products = 12;
+    config.small.per_category = 4;
+    config.small.rate = 100.0;
+    config.big.products = 200;
+    config.big.import = 300;
+    config.big.readers = 2;
+    let report = probe::run_neighbours(
+        &dir.path().join("alone"),
+        &dir.path().join("beside"),
+        &config,
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.violations(), 0, "{report}");
+    for side in [&report.alone, &report.beside] {
+        assert_eq!(side.small.unseen, [0; 5], "{report}");
+        assert_eq!(side.small.ack.count(), 150, "3 tenants × 50 writes");
+        assert!(side.heap_per_tenant.is_none());
+    }
+    assert!(report.alone.big.is_none());
+    let big = report
+        .beside
+        .big
+        .as_ref()
+        .expect("the big tenant ran beside");
+    assert_eq!(big.import.map(|(products, _, _)| products), Some(300));
+    assert!(report.to_string().contains("p99 ×"));
+    assert!(report.to_json().starts_with("{\"tenants\":6,"));
+
+    config.probed = 7;
+    assert!(
+        probe::run_neighbours(&dir.path().join("a"), &dir.path().join("b"), &config, None).is_err()
+    );
+}

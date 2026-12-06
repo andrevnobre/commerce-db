@@ -5,17 +5,19 @@ use std::time::Duration;
 
 use measure::{QUANTILES, short};
 
-use crate::{Histogram, Report, Surface};
+use crate::{Histogram, NeighboursReport, Report, Side, Surface};
 
 impl Report {
-    /// The distributions, each with its name: acknowledgement, then each
-    /// surface.
-    fn distributions(&self) -> impl Iterator<Item = (&'static str, &Histogram)> {
-        std::iter::once(("ack", &self.ack)).chain(
-            Surface::ALL
-                .iter()
-                .map(|surface| (surface.name(), &self.visible[surface.index()])),
-        )
+    /// The distributions, each with its name: acknowledgement, reads, then
+    /// write to visible on each surface.
+    pub(crate) fn distributions(&self) -> impl Iterator<Item = (&'static str, &Histogram)> {
+        [("ack", &self.ack), ("read", &self.read)]
+            .into_iter()
+            .chain(
+                Surface::ALL
+                    .iter()
+                    .map(|surface| (surface.name(), &self.visible[surface.index()])),
+            )
     }
 
     /// The report as one JSON object, durations in nanoseconds.
@@ -117,8 +119,8 @@ impl fmt::Display for Report {
         }
         writeln!(f, "{:>10}", "max")?;
         for (name, histogram) in self.distributions() {
-            let label = if name == "ack" {
-                "ack".to_owned()
+            let label = if name == "ack" || name == "read" {
+                name.to_owned()
             } else {
                 format!("→ {name}")
             };
@@ -167,5 +169,146 @@ impl fmt::Display for Report {
             e.invalidated,
             e.stale
         )
+    }
+}
+
+impl NeighboursReport {
+    /// The two runs, each surface's distributions side by side, as one
+    /// JSON object, durations in nanoseconds.
+    pub fn to_json(&self) -> String {
+        let side = |side: &Side| {
+            let p = &side.pressure;
+            let mut json = format!(
+                "{{\"small\":{},\"big\":{},\"load_ns\":{},\"heap_per_tenant\":{},",
+                side.small.to_json(),
+                side.big.as_ref().map_or("null".to_owned(), Report::to_json),
+                side.load.as_nanos(),
+                side.heap_per_tenant
+                    .map_or("null".to_owned(), |bytes| format!("{bytes:.0}"))
+            );
+            let _ = write!(
+                json,
+                "\"pressure\":{{\"cache_hits\":{},\"cache_misses\":{},\"max_level0\":{},\
+                 \"max_memtables\":{},\"delayed\":{},\"stopped\":{},\"busy\":{},\
+                 \"held_ns\":{},\"logged\":{}}}}}",
+                p.cache_hits,
+                p.cache_misses,
+                p.max_level0,
+                p.max_memtables,
+                p.delayed,
+                p.stopped,
+                p.busy,
+                p.held.as_nanos(),
+                p.logged
+            );
+            json
+        };
+        let c = &self.config;
+        format!(
+            "{{\"tenants\":{},\"probed\":{},\"seconds\":{},\"alone\":{},\"beside\":{}}}",
+            c.tenants,
+            c.probed,
+            c.seconds,
+            side(&self.alone),
+            side(&self.beside)
+        )
+    }
+}
+
+impl fmt::Display for NeighboursReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let c = &self.config;
+        writeln!(
+            f,
+            "{} small tenants of {} products, {} probed at {} price changes/s each \
+             and {} reader, for {}s",
+            c.tenants, c.small.products, c.probed, c.small.rate, c.small.readers, c.seconds
+        )?;
+        writeln!(
+            f,
+            "beside: a big tenant of {} products importing {} more, {} price changes/s, \
+             {} readers",
+            c.big.products, c.big.import, c.big.rate, c.big.readers
+        )?;
+        writeln!(
+            f,
+            "small tenants, from when each write was due (open loop):"
+        )?;
+        writeln!(
+            f,
+            "{:<10}{:>8}{:>12}{:>10}{:>10}{:>12}{:>10}{:>10}{:>8}",
+            "", "count", "alone p50", "p99", "max", "beside p50", "p99", "max", "p99 ×"
+        )?;
+        for ((name, alone), (_, beside)) in self
+            .alone
+            .small
+            .distributions()
+            .zip(self.beside.small.distributions())
+        {
+            let label = if name == "ack" || name == "read" {
+                name.to_owned()
+            } else {
+                format!("→ {name}")
+            };
+            let ratio = beside.quantile(0.99).as_secs_f64()
+                / alone.quantile(0.99).as_secs_f64().max(f64::MIN_POSITIVE);
+            writeln!(
+                f,
+                "{label:<10}{:>8}{:>12}{:>10}{:>10}{:>12}{:>10}{:>10}{:>8.1}",
+                beside.count(),
+                short(alone.quantile(0.5)),
+                short(alone.quantile(0.99)),
+                short(alone.max()),
+                short(beside.quantile(0.5)),
+                short(beside.quantile(0.99)),
+                short(beside.max()),
+                ratio
+            )?;
+        }
+        for (name, side) in [("alone", &self.alone), ("beside", &self.beside)] {
+            let p = &side.pressure;
+            let unseen: u64 = side.small.unseen.iter().sum();
+            writeln!(
+                f,
+                "{name}: load {}, small reads {}, stale {}, unseen {}; cache {:.1}% hits \
+                 ({} misses), L0 ≤ {}, memtables ≤ {}, writes delayed {} stopped {} busy {} \
+                 (held {}), log {:.1} MiB",
+                short(side.load),
+                side.small.reads,
+                side.small.violations,
+                unseen,
+                p.hit_rate(),
+                p.cache_misses,
+                p.max_level0,
+                p.max_memtables,
+                p.delayed,
+                p.stopped,
+                p.busy,
+                short(p.held),
+                p.logged as f64 / (1024.0 * 1024.0)
+            )?;
+            if let Some(bytes) = side.heap_per_tenant {
+                writeln!(f, "{name}: heap per small tenant {:.1} KiB", bytes / 1024.0)?;
+            }
+        }
+        if let Some(big) = &self.beside.big {
+            write!(
+                f,
+                "big tenant: {} reads (read p99 {}), ack p99 {}, stale {}",
+                big.reads,
+                short(big.read.quantile(0.99)),
+                short(big.ack.quantile(0.99)),
+                big.violations
+            )?;
+            if let Some((products, _, took)) = big.import {
+                write!(
+                    f,
+                    ", import of {products} products took {} ({:.0} products/s)",
+                    short(took),
+                    products as f64 / took.as_secs_f64()
+                )?;
+            }
+        }
+        Ok(())
     }
 }

@@ -36,7 +36,10 @@
 //! Background readers add read load on the same surfaces, picking products
 //! with the same skew as the writer, and check for violations too.
 
+mod neighbours;
 mod report;
+
+pub use neighbours::{Neighbours, NeighboursReport, Pressure, Side, run_neighbours};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -175,6 +178,8 @@ pub struct Report {
     pub unseen: [u64; SURFACES],
     /// Reads made by probes and readers.
     pub reads: u64,
+    /// How long each of those reads took.
+    pub read: Histogram,
     /// Reads that started after a write was acknowledged and showed an
     /// older value. Must be 0.
     pub violations: u64,
@@ -212,15 +217,35 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
     check(config)?;
     let engine = Engine::with_budget(Catalog::new(storage), config.budget);
-    let tenant = engine.catalog().create_tenant("probe")?;
-    load(&engine, tenant, config)?;
+    let tenant = prepare(&engine, "probe", config)?;
+    measure(&engine, tenant, config)
+}
 
+/// Creates tenant `name` in `engine` and loads the probe's catalog into it.
+pub(crate) fn prepare<S: Storage>(
+    engine: &Engine<S>,
+    name: &str,
+    config: &Config,
+) -> Result<TenantId> {
+    check(config)?;
+    let tenant = engine.catalog().create_tenant(name)?;
+    load(engine, tenant, config)?;
+    Ok(tenant)
+}
+
+/// Runs the writes and probes on a tenant [`prepare`] loaded, and reports.
+/// Other tenants of the same engine may be measured at the same time.
+pub(crate) fn measure<S: Storage>(
+    engine: &Engine<S>,
+    tenant: TenantId,
+    config: &Config,
+) -> Result<Report> {
     let mut rng = Rng::new(config.seed);
     let zipf = Zipf::new(config.products, config.skew, &mut rng);
     let start = Instant::now();
     let state = State::new(config, start);
     let world = World {
-        engine: &engine,
+        engine,
         tenant,
         config,
         zipf: &zipf,
@@ -274,6 +299,7 @@ pub fn run<S: Storage>(storage: S, config: &Config) -> Result<Report> {
         visible: Surface::ALL.map(|surface| lock(&state.visible[surface.index()]).clone()),
         unseen,
         reads: state.reads.load(Ordering::SeqCst),
+        read: lock(&state.read).clone(),
         violations: state.violations.load(Ordering::SeqCst),
         engine: engine.stats(),
         import: imported,
@@ -400,6 +426,7 @@ struct State {
     pending: [Mutex<BTreeMap<usize, VecDeque<usize>>>; SURFACES],
     visible: [Mutex<Histogram>; SURFACES],
     ack: Mutex<Histogram>,
+    read: Mutex<Histogram>,
     reads: AtomicU64,
     violations: AtomicU64,
     stop: AtomicBool,
@@ -417,6 +444,7 @@ impl State {
             pending: Default::default(),
             visible: Default::default(),
             ack: Default::default(),
+            read: Default::default(),
             reads: AtomicU64::new(0),
             violations: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -608,9 +636,11 @@ impl<S: Storage> World<'_, S> {
     fn observe(&self, surface: Surface, p: usize) -> Result<(Option<usize>, Instant)> {
         let state = self.state;
         let floor = state.acked[p].load(Ordering::SeqCst);
+        let began = Instant::now();
         let shown = self.shown_on(surface, p, floor)?;
         let ended = Instant::now();
         state.reads.fetch_add(1, Ordering::Relaxed);
+        lock(&state.read).record(ended - began);
         if floor > 0 && shown.is_none_or(|n| n + 1 < floor) {
             state.violations.fetch_add(1, Ordering::SeqCst);
         }
