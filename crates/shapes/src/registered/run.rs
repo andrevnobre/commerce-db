@@ -699,7 +699,7 @@ fn variant_passes(product: &Product, variant: &Variant, filter: &catalog::Filter
 }
 
 /// A product as a row of `columns`.
-fn row(columns: &[super::Column], product: &Product) -> Vec<Cell> {
+pub(super) fn row(columns: &[super::Column], product: &Product) -> Vec<Cell> {
     let card = card(product);
     columns
         .iter()

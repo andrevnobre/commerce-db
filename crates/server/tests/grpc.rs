@@ -2310,6 +2310,13 @@ async fn shapes_are_validated_registered_and_dropped() {
         ]
     );
     assert_eq!(validated.attributes, ["size"]);
+    let cost = validated.cost.as_ref().unwrap();
+    assert!(cost.kept);
+    // 2 categories × 100 limits; a product is in 1 category.
+    assert_eq!(cost.answers, Some(200));
+    assert_eq!(cost.fan_out, Some(100));
+    assert!(cost.bytes_per_answer > 0);
+    assert!(cost.depends_on.iter().any(|d| d.contains("member list")));
 
     let registered = clients
         .shapes

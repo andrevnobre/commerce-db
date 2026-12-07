@@ -104,6 +104,12 @@ Through the `Shapes` service, for one tenant:
   version's kept answers are dropped at once.
 - **`DropShape`** (role `register`) removes it and its kept answers.
 
+Both answer what the shape would cost the tenant, from its catalog now:
+how many different answers it can keep, about how many bytes one takes,
+and its *fan-out* — how many kept answers one write to one product can
+drop — with what each answer depends on, in words. Past a fan-out of
+1,000, or with no bound on answers (filters from the shopper), it warns.
+
 A refusal is `INVALID_ARGUMENT` with a `ShapeRefused` detail: every
 problem, each with its line and column, why, and what to write instead.
 

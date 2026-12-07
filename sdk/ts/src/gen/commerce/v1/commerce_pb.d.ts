@@ -4046,6 +4046,13 @@ export declare type ShapeInfo = Message<"commerce.v1.ShapeInfo"> & {
    * @generated from field: uint64 registered_at = 9;
    */
   registeredAt: bigint;
+
+  /**
+   * What it costs the tenant, estimated from its catalog now.
+   *
+   * @generated from field: commerce.v1.ShapeCost cost = 10;
+   */
+  cost?: ShapeCost | undefined;
 };
 
 /**
@@ -4053,6 +4060,85 @@ export declare type ShapeInfo = Message<"commerce.v1.ShapeInfo"> & {
  * Use `create(ShapeInfoSchema)` to create a new message.
  */
 export declare const ShapeInfoSchema: GenMessage<ShapeInfo>;
+
+/**
+ * What a shape costs, from the tenant's catalog now: answers and fan-out
+ * are upper bounds; bytes an estimate. docs/design.md §14, What a shape
+ * would cost.
+ *
+ * @generated from message commerce.v1.ShapeCost
+ */
+export declare type ShapeCost = Message<"commerce.v1.ShapeCost"> & {
+  /**
+   * Whether its answers are kept; otherwise each call is computed.
+   *
+   * @generated from field: bool kept = 1;
+   */
+  kept: boolean;
+
+  /**
+   * What a kept answer depends on: a write to any of it drops the answer.
+   *
+   * @generated from field: repeated string depends_on = 2;
+   */
+  dependsOn: string[];
+
+  /**
+   * The structures it reads; registering builds none.
+   *
+   * @generated from field: repeated string reads = 3;
+   */
+  reads: string[];
+
+  /**
+   * How many different answers it can keep; absent when there is no
+   * useful bound, said in answers_unbounded.
+   *
+   * @generated from field: optional uint64 answers = 4;
+   */
+  answers?: bigint | undefined;
+
+  /**
+   * @generated from field: string answers_unbounded = 5;
+   */
+  answersUnbounded: string;
+
+  /**
+   * About how many bytes one full answer takes, from a sample of the
+   * tenant's products: an estimate, not a bound.
+   *
+   * @generated from field: uint64 bytes_per_answer = 6;
+   */
+  bytesPerAnswer: bigint;
+
+  /**
+   * How many kept answers one write to one product can drop; absent when
+   * there is no bound.
+   *
+   * @generated from field: optional uint64 fan_out = 7;
+   */
+  fanOut?: bigint | undefined;
+
+  /**
+   * The most products one answer reads.
+   *
+   * @generated from field: uint64 products_read = 8;
+   */
+  productsRead: bigint;
+
+  /**
+   * What to look at twice before registering.
+   *
+   * @generated from field: repeated string warnings = 9;
+   */
+  warnings: string[];
+};
+
+/**
+ * Describes the message commerce.v1.ShapeCost.
+ * Use `create(ShapeCostSchema)` to create a new message.
+ */
+export declare const ShapeCostSchema: GenMessage<ShapeCost>;
 
 /**
  * @generated from message commerce.v1.ShapeParam

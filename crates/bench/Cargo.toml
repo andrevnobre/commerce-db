@@ -18,4 +18,5 @@ storage = { path = "../storage" }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+shapes = { path = "../shapes" }
 tempfile = "3.27.0"

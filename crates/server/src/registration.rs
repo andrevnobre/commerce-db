@@ -25,7 +25,9 @@ impl<S: Storage + 'static> Shapes for Service<S> {
                 .engine
                 .validate_shape(tenant, &request.text)
                 .map_err(|error| failure::from_shape_text(&request.text, error))?;
-            Ok(Response::new(info(&definition, 0, 0)))
+            let mut info = info(&definition, 0, 0);
+            info.cost = Some(cost(service, tenant, &definition)?);
+            Ok(Response::new(info))
         })
         .await
     }
@@ -47,7 +49,9 @@ impl<S: Storage + 'static> Shapes for Service<S> {
                 }
                 _ => 0,
             };
-            Ok(Response::new(info(&definition, version, registered_at)))
+            let mut info = info(&definition, version, registered_at);
+            info.cost = Some(cost(service, tenant, &definition)?);
+            Ok(Response::new(info))
         })
         .await
     }
@@ -99,7 +103,39 @@ pub(crate) fn info(definition: &Definition, version: u64, registered_at: u64) ->
         text: definition.text.clone(),
         attributes: definition.attributes.iter().cloned().collect(),
         registered_at,
+        cost: None,
     }
+}
+
+/// What `definition` costs `tenant`, on the wire.
+fn cost<S: Storage>(
+    service: &Inner<S>,
+    tenant: TenantId,
+    definition: &Definition,
+) -> Result<proto::ShapeCost, Status> {
+    use shapes::registered::Bound;
+    let cost = service
+        .engine
+        .estimate_shape(tenant, definition)
+        .map_err(failure::from_shapes)?;
+    let (answers, answers_unbounded) = match cost.answers {
+        Bound::AtMost(n) => (Some(n), String::new()),
+        Bound::Unbounded(why) => (None, why),
+    };
+    Ok(proto::ShapeCost {
+        kept: cost.kept,
+        depends_on: cost.depends_on,
+        reads: cost.reads,
+        answers,
+        answers_unbounded,
+        bytes_per_answer: cost.bytes_per_answer,
+        fan_out: match cost.fan_out {
+            Bound::AtMost(n) => Some(n),
+            Bound::Unbounded(_) => None,
+        },
+        products_read: cost.products_read,
+        warnings: cost.warnings,
+    })
 }
 
 /// Answers `request`'s registered shape for `tenant`.
@@ -192,8 +228,7 @@ fn inputs(
             (ParamKind::Bool, Kind::Boolean(b)) => Input::Bool(b),
             (ParamKind::TextList, Kind::TextList(list)) => Input::TextList(list.values),
             (ParamKind::Filters, Kind::Filters(list)) => Input::Filters(
-                convert::filters(list.filters)
-                    .map_err(|status| status.with_parameter(name))?,
+                convert::filters(list.filters).map_err(|status| status.with_parameter(name))?,
             ),
             (kind, _) => {
                 return Err(Status::invalid_argument(format!(

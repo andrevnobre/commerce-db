@@ -3498,6 +3498,38 @@ Registered shapes are called through one generic method, `Storefront.Call`
    `{ units: bigint, scale }`, `boolean`, `Price` or `undefined`. Both
    carry a refusal's problems on their error type.
 
+### What a shape would cost
+
+Validating or registering a shape says what it would cost the tenant,
+from its catalog at that moment (#106). Five decisions:
+
+1. **Three numbers a provider can act on.** How many different answers
+   the shape can keep; about how many bytes one full answer takes; and
+   its *fan-out*, how many kept answers one write to one product can
+   drop. With what each answer depends on and the structures it reads,
+   in words. An index plan keeps nothing: its cost is the products one
+   call reads.
+2. **Bounds, not averages, where a bound exists.** Answers multiply the
+   values each parameter can take — every category, every page of the
+   largest category, every size from 1 to 100 — and fan-out multiplies
+   the categories a product is in by the pages that walk past it. A
+   value with no useful bound, such as the filters a shopper ticks, says
+   so instead of a number: the tenant's answer budget is what limits it.
+3. **Counted from index records only.** A census — products, categories,
+   the largest category, the most categories a product is in, the
+   longest related block, the most blocks showing one product — comes
+   from one prefix scan each of four index record types, never from the
+   products. Bytes come from a sample of 32 products, weighed as rows of
+   the shape's columns: an estimate, not a bound.
+4. **Warn, never refuse.** Past a fan-out of 1,000, or with no bound
+   on answers, the estimate warns; registering is the provider's call,
+   and the budget protects the node either way.
+5. **Checked against what keeping every answer measures.** On the
+   benchmark catalog (10,000 products, 300 categories), the bounds held
+   for every shape tried and were reached or nearly — 600 of 600
+   answers, fan-out 2 of 2, 8 of 10 — and bytes were within 25% of the
+   largest answer ([benchmarks](benchmarks.md#cost-estimated-and-measured-2026-12-07-106)).
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
