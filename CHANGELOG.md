@@ -6,6 +6,16 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+## v0.4.0 — 2026-12-07
+
+M4: many stores on one engine. Each tenant has its own settings,
+versions, credentials, quotas and fair share of memory, and every
+inspection names who looked. Small tenants beside a big one that imports
+and is read hard keep their answers in memory and read as fast as alone;
+their writes are 2.5 to 3.4 times slower at the p99 than alone, against
+a target of 2 — open, and the first thing M5 carries (#88). Numbers in
+`docs/benchmarks.md`.
+
 ### Multi-tenancy (M4)
 - `probe neighbours`: small tenants measured alone and beside a big one
   that imports and is read hard, with the ratio of their p99s and what
@@ -77,6 +87,11 @@ SDKs without notice: nothing here is for production yet.
   delayed by its share of the recent bytes written, which the catalog
   keeps per tenant; the stop thresholds hold everyone alike. New
   `Storage::admit_share` and `Storage::write_admitted` (#88).
+- The neighbours benchmark on Linux, on AWS: small tenants' write p99
+  beside the big one is 3.4 times alone on a local NVMe SSD and 2.5 on
+  EBS gp3, steady across runs (#88).
+- The demo store seeds two stores, clothes and wine, each with its own
+  attributes (#89).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

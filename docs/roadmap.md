@@ -103,6 +103,14 @@ layer, and the key index no longer has to fit in memory.
 
 ## M4 — Multi-tenancy
 
+**Done** on 2026-12-07 ([v0.4.0](../CHANGELOG.md)), **with its latency
+target not met**: beside a big tenant that imports and is read hard,
+small tenants' write p99 is 3.3 times alone on macOS (median of three
+runs), 3.4 on Linux with a local NVMe SSD and 2.5 on EBS gp3, against a
+target of 2 ([benchmarks](benchmarks.md#tenants)). Reads stay within it,
+no write was refused with `Busy`, and the generated test over every call,
+role and tenant passes. What is left is carried by #88 into M5.
+
 The target user of [§2](design.md#2-target-user) as a first-class dimension
 ([§9](design.md#9-multi-tenancy)).
 

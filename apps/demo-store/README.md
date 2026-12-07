@@ -14,6 +14,12 @@ A Next.js app on commerce-db, in three areas:
   closure as it happens, every stored key of a record, and the tags an
   answer depends on.
 
+`npm run seed` makes two stores, two tenants of one server: `loja-demo`
+sells clothes, sized and coloured; `adega-demo` sells wine, by bottle and
+grape. Each has its own attributes, catalog and versions, and neither
+sees the other's products. `npm run seed -- <store> [roupas|adega]` makes
+one more.
+
 Change a price in Manage, and Store shows it on the next page — while
 Inspect shows the write dropping exactly the answers that showed the old
 price.
@@ -25,7 +31,7 @@ export COMMERCEDB_TOKEN=$(openssl rand -hex 32) # the first admin credential
 cargo run --release -p server                  # commerce-db on 127.0.0.1:50051
 cd apps/demo-store                             # (another terminal, same token)
 npm install
-npm run seed -- loja-demo                      # optional: a store with 24 products
+npm run seed                                   # optional: two stores, clothes and wine
 npm run dev                                    # http://localhost:3000
 ```
 
