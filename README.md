@@ -15,17 +15,19 @@ shows it on the next read; Inspect shows that write's closure — what it
 changed, and the kept answers it dropped before it was acknowledged.*
 
 > **Status: early — not for production.** Built so far (milestones M0 to
-> M3): products, categories and edges; read shapes kept materialized and
+> M4): products, categories and edges; read shapes kept materialized and
 > invalidated before each write is acknowledged, facet counts and search
 > among them; typed, idempotent writes and a streaming bulk import; a gRPC
-> server with Go and TypeScript SDKs; an inspection API; a write-to-visible
-> probe; the demo store; and an LSM storage layer written here,
-> crash-tested on a simulated file system. In progress: multi-tenancy
-> (M4) — so far a benchmark of small tenants beside a big one, tenant
-> settings, versions per tenant, and credentials scoped to tenants and
-> roles; quotas and fair memory and writes come next. Not built yet:
-> registering custom shapes (M5) and the comparison benchmark against a
-> typical stack (M6). See the [roadmap](docs/roadmap.md).
+> server with Go and TypeScript SDKs; an LSM storage layer written here,
+> crash-tested on a simulated file system, with group commit; and
+> multi-tenancy — tenants with their own settings and versions,
+> credentials scoped to tenants and roles, an audited inspection API,
+> quotas on write rate and stored bytes, and memory shared fairly between
+> tenants. Beside a big tenant, small tenants' writes are still 2.5–3.4
+> times slower at the p99 than alone ([benchmarks](docs/benchmarks.md#tenants));
+> that is open. Not built yet: registering custom shapes (M5) and the
+> comparison benchmark against a typical stack (M6). See the
+> [roadmap](docs/roadmap.md).
 
 ## The problem
 
@@ -58,12 +60,14 @@ Requires [rustup](https://rustup.rs) (the toolchain is pinned in
 export COMMERCEDB_TOKEN=$(openssl rand -hex 32) # the first admin credential
 cargo run --release -p server                 # commerce-db on 127.0.0.1:50051, in memory
 cd apps/demo-store && npm install             # (another terminal, same token)
-npm run seed -- loja-demo                     # a store with 24 products
+npm run seed                                  # two stores: clothes and wine
 npm run dev                                   # http://localhost:3000
 ```
 
 Add `-- --dir PATH` to the server to keep the data on disk (a directory
-written by v0.2.0 is refused: seed it again).
+written by v0.2.0 or earlier is refused: seed it again), and
+`-- --answer-memory MIB` to cap the memory kept answers take, 1 GiB by
+default.
 
 From code, through an SDK — [Go](sdk/go) or [TypeScript](sdk/ts):
 
@@ -115,18 +119,18 @@ cargo run --release -p probe -- neighbours
 
 | Path | What |
 |---|---|
-| [`crates/storage`](crates/storage) | the storage layer: write-ahead log, crash recovery, log rewriting, sorted table files, a simulated file system for crash tests |
+| [`crates/storage`](crates/storage) | the storage layer: an LSM with a write-ahead log and group commit, crash recovery, sorted table files, compaction, backpressure, a simulated file system for crash tests |
 | [`crates/keys`](crates/keys) | order-preserving key encoding, tenant-prefixed |
 | [`crates/postings`](crates/postings) | sets of ids as compressed bitmaps: the posting lists of the indexes |
 | [`crates/text`](crates/text) | text analysis for search: product and query text into the same terms, Portuguese and English |
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute and term indexes, inspection |
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
-| [`crates/server`](crates/server) | the gRPC server and the wire contract |
+| [`crates/server`](crates/server) | the gRPC server and the wire contract: credentials and roles, quotas, the inspection audit |
 | [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search; and the neighbours benchmark |
 | [`crates/bench`](crates/bench) | the storage benchmark: a catalog's real batches replayed into each storage implementation |
 | [`crates/measure`](crates/measure) | latency histogram and seeded randomness shared by the probe and the benchmark |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
-| [`apps/demo-store`](apps/demo-store) | the demo store (Next.js) |
+| [`apps/demo-store`](apps/demo-store) | the demo store (Next.js): two stores, each with its own catalog and attributes |
 
 ## What it is not
 

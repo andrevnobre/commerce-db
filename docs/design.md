@@ -3618,9 +3618,11 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How the closure reaches answers held elsewhere — replicas, an edge
   cache, a provider's CDN through the invalidation stream — where they do
   not die with the process ([§14](#the-invalidation-closure))
-- Whether the answer budget should count bytes rather than answers, and
-  whether a cap over all tenants is needed on top of the per-tenant ones
-  ([§14](#materialized-answers))
+- What a small tenant's write still pays beside a big tenant that imports
+  and is read hard: 2.5 to 3.4 times its p99 alone, on Linux with the
+  median moving as much as the p99 (#88, [§14](#fair-writes)); and
+  whether the answer weights should be checked against the allocator
+  ([§14](#fair-memory))
 - How the invalidation stream resumes after a version: how many recent
   closures are kept, and when a subscriber gets a reset instead
   ([§14](#the-wire-protocol))
