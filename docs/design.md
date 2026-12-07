@@ -926,6 +926,17 @@ are addressed through indirection, never by a client-visible mapping to a
 node.** If a client can learn that tenant X lives on node Y, moving tenants
 into cells later breaks clients.
 
+M4 added a second reason to want cells: performance, not only failures.
+Beside a big tenant that imports and is read hard, small tenants' writes
+pay for everything they share with it — the log's sync, the drive, the
+cores — and fairness inside a node only shares those out better
+([§14](#fair-writes)). Giving the big tenant a storage of its own in the
+same process took the small tenants' write p99 from 3.3 to 2.5 times
+alone on macOS, and steadier
+([benchmarks](benchmarks.md#the-big-tenant-on-a-storage-of-its-own-2026-12-07)):
+the log was part of it, the drive and the cores the rest. Separate disks
+and machines are to be measured before cells are designed.
+
 ## 13. Storage engine
 
 - **LSM-tree as the working assumption, to be validated before implementation.**

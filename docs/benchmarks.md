@@ -519,6 +519,32 @@ cache.
   Some writes stopped at level 0's limit (1–2 per run), none was refused
   with `Busy`, and no read was stale.
 
+### The big tenant on a storage of its own, 2026-12-07
+
+Would cells help ([design](design.md#blast-radius-deferred--with-one-decision-taken-now))?
+The same benchmark with the big tenant on a storage of its own — its own
+log, memtables and compaction — in the same process, on the same
+machine and disk. Three runs on the Mac.
+
+```sh
+cargo run --release -p probe -- neighbours --split
+```
+
+| run | ack p99 alone | ack p99 beside | × | page × | listing × |
+|---|---|---|---|---|---|
+| 1 | 29.8 ms | 71.8 ms | 2.4 | 2.5 | 3.3 |
+| 2 | 23.9 ms | 71.3 ms | 3.0 | 3.0 | 3.7 |
+| 3 | 28.3 ms | 70.8 ms | 2.5 | 2.6 | 3.2 |
+
+- **A median of 2.5, against 3.3 sharing one storage**, and steadier: the
+  p99 beside stayed at 71–72 ms in every run, where shared it ranged
+  from 72 to 126.
+- **Not 1.** The small tenants' own log took 0.5 MiB, as alone; what they
+  still share with the big tenant is the drive, whose cache every macOS
+  sync empties, and the cores. Separate storages in one process are not
+  cells; how much of the rest a separate disk or machine removes is not
+  measured yet.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)
