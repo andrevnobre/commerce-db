@@ -519,6 +519,57 @@ cache.
   Some writes stopped at level 0's limit (1–2 per run), none was refused
   with `Busy`, and no read was stale.
 
+### The big tenant on a storage of its own, 2026-12-07
+
+Would cells help ([design](design.md#blast-radius-deferred--with-one-decision-taken-now))?
+The same benchmark with the big tenant on a storage of its own — its own
+log, memtables and compaction — in the same process, on the same
+machine and disk. Three runs on the Mac.
+
+```sh
+cargo run --release -p probe -- neighbours --split
+```
+
+| run | ack p99 alone | ack p99 beside | × | page × | listing × |
+|---|---|---|---|---|---|
+| 1 | 29.8 ms | 71.8 ms | 2.4 | 2.5 | 3.3 |
+| 2 | 23.9 ms | 71.3 ms | 3.0 | 3.0 | 3.7 |
+| 3 | 28.3 ms | 70.8 ms | 2.5 | 2.6 | 3.2 |
+
+- **A median of 2.5, against 3.3 sharing one storage**, and steadier: the
+  p99 beside stayed at 71–72 ms in every run, where shared it ranged
+  from 72 to 126.
+- **Not 1.** The small tenants' own log took 0.5 MiB, as alone; what they
+  still share with the big tenant is the drive, whose cache every macOS
+  sync empties, and the cores. Separate storages in one process are not
+  cells; how much of the rest a separate disk or machine removes was
+  measured next, on Linux.
+
+On the same temporary AWS `c7gd.4xlarge` as above, three runs of each,
+with the shared runs from *Neighbours on Linux* for comparison. In the
+last arrangement the two storages are on different disks: the small
+tenants' on EBS, the big tenant's on the local NVMe SSD, so they share
+only the process and its cores.
+
+| small tenants' storage | big tenant's storage | write p99 × (three runs) | p50 alone → beside |
+|---|---|---|---|
+| EBS gp3 | the same | 2.5, 2.5, 2.5 | 9.6 → 20.2 ms |
+| EBS gp3 | its own, same disk | 2.3, 2.2, 2.2 | 9.6 → 19.4 ms |
+| EBS gp3 | its own, on the NVMe | 2.2, 2.2, 2.2 | 9.6 → 19.0 ms |
+| NVMe | the same | 3.4, 3.5, 3.4 | 4.5 → 16.2 ms |
+| NVMe | its own, same disk | 3.5, 3.1, 3.2 | 4.5 → 15.1 ms |
+
+- **On Linux, separating storage buys little, and separating disks
+  nothing more**: 2.5 → 2.2 on EBS, 3.4 → 3.2 on NVMe, and the same 2.2
+  with the big tenant on another disk.
+- **What is left is the process and its cores.** With nothing in common
+  but them, the small tenants' median write still doubles beside the big
+  tenant, whose four readers, import and compaction keep the cores busy.
+- So isolating a big tenant's performance takes **cells on separate
+  machines** — or, inside a node, a limit on the CPU a tenant's reads may
+  take, which nothing bounds today. Separate storages in one process are
+  not enough.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

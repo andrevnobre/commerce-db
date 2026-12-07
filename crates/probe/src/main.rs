@@ -46,7 +46,8 @@ fn heap() -> u64 {
 const NEIGHBOURS_USAGE: &str = "usage: probe neighbours [--tenants N] [--probed N] [--seconds X] \
                                 [--small-products N] [--small-rate X] [--big-products N] \
                                 [--big-rate X] [--big-readers N] [--big-import N] \
-                                [--answer-memory MIB] [--dir PATH] [--json]";
+                                [--answer-memory MIB] [--split] [--big-dir PATH] [--dir PATH] \
+                                [--json]";
 
 const USAGE: &str = "usage: probe [--products N] [--per-category N] [--writes N] [--rate N] \
                      [--readers N] [--skew X] [--seed N] [--budget N] [--import N] \
@@ -143,6 +144,11 @@ fn neighbours(args: Vec<String>) -> Result<(), String> {
             "--big-rate" => config.big.rate = parse(&flag, &value()?)?,
             "--big-readers" => config.big.readers = parse(&flag, &value()?)?,
             "--big-import" => config.big.import = parse(&flag, &value()?)?,
+            "--split" => config.split = true,
+            "--big-dir" => {
+                config.split = true;
+                config.big_dir = Some(PathBuf::from(value()?));
+            }
             "--answer-memory" => {
                 let mib: usize = parse(&flag, &value()?)?;
                 config.small.budget.answer_bytes_total = mib << 20;
