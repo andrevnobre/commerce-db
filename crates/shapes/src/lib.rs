@@ -36,6 +36,7 @@ mod related_block;
 mod search_products;
 mod store;
 mod view;
+mod weigh;
 
 use std::collections::BTreeSet;
 use std::hash::Hash;
@@ -52,6 +53,7 @@ pub use list_category_page::{CategoryPage, ListCategoryPage, MAX_PAGE_SIZE, Page
 pub use related_block::{MAX_RELATED_LIMIT, RelatedBlock, RelatedParams};
 pub use search_products::{SearchPage, SearchProducts};
 pub use view::{CategoryRef, ProductCard, ProductView, VariantView};
+pub use weigh::Weigh;
 
 /// A read with a name, typed parameters and a typed answer.
 pub trait Shape: 'static {
@@ -59,8 +61,8 @@ pub trait Shape: 'static {
     const NAME: &'static str;
     /// What a call passes. Materialized answers are kept by it.
     type Params: Clone + Eq + Hash + Send + Sync + 'static;
-    /// What it answers.
-    type Output: Send + Sync + 'static;
+    /// What it answers, weighed in bytes when kept.
+    type Output: Weigh + Send + Sync + 'static;
     /// Whether the [`Engine`] keeps its answers. A shape computed from
     /// structures the write path already keeps fresh, such as the
     /// attribute index, is computed on every read instead: there is

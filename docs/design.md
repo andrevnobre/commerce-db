@@ -721,6 +721,7 @@ tenant's traffic evicts a small tenant's entire hot set and destroys its
 latency.
 
 Eviction must therefore be **budgeted per tenant**, not globally ranked.
+How the node does it for kept answers: [§14](#fair-memory).
 
 ### Quotas
 
@@ -3106,6 +3107,49 @@ decisions:
    `GetStats` gives the tenant's stored bytes, its quotas, the tokens in
    its bucket and how many calls each quota refused.
 
+
+### Fair memory
+
+Kept answers are the node's largest memory that grows with traffic, and
+[§9](#noisy-neighbor-is-a-cache-problem-here) asks that one tenant's
+traffic not push out another's. Until #87 each tenant had a budget in
+answers; a page of 100 cards and a product page counted the same. Four
+decisions:
+
+1. **Answers are weighed when kept.** Each output type says what it owns
+   on the heap — every string's and vector's capacity, each map entry
+   with an allocator's share — plus its tags and a fixed cost for its
+   key and index entries. Not exact, but proportional, and computed once
+   per answer kept. A tenant's budget is now in bytes as well as in
+   answers (`max_answer_bytes`, 64 MiB by default); an answer is kept
+   while both allow, and one larger than the whole budget is not kept.
+2. **One cap over every tenant, shared among those keeping answers.** The
+   node caps every tenant's answers together (`--answer-memory`, 1 GiB
+   by default). Past it, the fair share is the cap divided among the
+   tenants holding answers now — not among every tenant, most of which
+   hold nothing — and the tenant furthest over it gives back its least
+   recently read answers until it is down to its share or the total
+   fits. A tenant under its share loses nothing while another is over.
+   The total is kept in a counter each tenant updates under its own lock,
+   and one thread at a time brings it back under the cap, so no tenant's
+   lock is held while another's is taken.
+3. **The block cache is left as it is.** The neighbours benchmark
+   ([§17](#the-neighbours-benchmark)) found 99.9% hits beside the big
+   tenant: blocks are not what the small tenants lose. Splitting it would
+   cost hit rate for no measured gain; it is revisited if a benchmark
+   shows harm.
+4. **A closure past 4,096 tags clears its tenant's answers.** Looking up
+   each tag's dependents is cheap per tag but unbounded per write; past
+   the cap, dropping everything is cheaper and right — the floor of
+   remembered changes moves to the write, so nothing computed before it
+   is kept. Only the writing tenant's answers go: a test over twelve
+   tenants and 300 writes checks after each that no other tenant lost an
+   answer.
+
+With the cap at 8 MiB, the neighbours benchmark's big tenant filled it
+within seconds and gave back 6,676 answers, and the four probed small
+tenants kept all 295 of theirs, as they did alone
+([benchmarks](benchmarks.md#neighbours-under-an-answer-cap-2026-12-07-87)).
 
 ## 15. Behaviour under load
 

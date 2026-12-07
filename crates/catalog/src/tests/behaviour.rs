@@ -173,6 +173,7 @@ fn tenant_settings_survive_a_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let set = TenantSettings {
         max_answers: Some(7),
+        max_answer_bytes: Some(1 << 22),
         max_write_rate: Some(50),
         max_stored_bytes: Some(1 << 20),
     };

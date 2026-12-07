@@ -259,12 +259,23 @@ impl<S: Storage> Inner<S> {
             max_stored_bytes: record.settings.max_stored_bytes,
         };
         // Under the lock, so budgets apply in the order records are taken.
-        let answers = match record.settings.max_answers {
-            _ if known.suspended => 0,
-            Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
-            None => self.engine.budget().answers_per_tenant,
+        let budget = self.engine.budget();
+        let (answers, bytes) = if known.suspended {
+            (0, 0)
+        } else {
+            let size = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+            (
+                record
+                    .settings
+                    .max_answers
+                    .map_or(budget.answers_per_tenant, size),
+                record
+                    .settings
+                    .max_answer_bytes
+                    .map_or(budget.answer_bytes_per_tenant, size),
+            )
         };
-        self.engine.set_answer_budget(record.id, answers);
+        self.engine.set_answer_budget(record.id, answers, bytes);
         tenants.insert(record.name.clone(), known);
         known
     }
@@ -276,6 +287,11 @@ impl<S: Storage> Inner<S> {
                 settings
                     .max_answers
                     .unwrap_or(self.engine.budget().answers_per_tenant as u64),
+            ),
+            max_answer_bytes: Some(
+                settings
+                    .max_answer_bytes
+                    .unwrap_or(self.engine.budget().answer_bytes_per_tenant as u64),
             ),
             // No node default yet: unset is no limit.
             ..settings
@@ -1192,11 +1208,10 @@ impl<S: Storage + 'static> Inspection for Service<S> {
                         0,
                     )));
                 }
-                Ok(Response::new(convert::stats(
-                    &service.engine.stats(),
-                    tenant,
-                    service.config_version()?,
-                )))
+                let mut stats =
+                    convert::stats(&service.engine.stats(), tenant, service.config_version()?);
+                stats.answer_bytes_cap = service.engine.budget().answer_bytes_total as u64;
+                Ok(Response::new(stats))
             },
         )
         .await

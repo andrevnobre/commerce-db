@@ -51,8 +51,8 @@ pub use inspect::{MAX_RECORDS_PAGE, RawEntry, RecordKind, RecordSummary};
 pub use keys::TenantId;
 pub use model::*;
 pub use tenants::{
-    MAX_ANSWERS_SETTING, MAX_STORED_BYTES_SETTING, MAX_WRITE_RATE_SETTING, Tenant, TenantSettings,
-    TenantStatus,
+    MAX_ANSWER_BYTES_SETTING, MAX_ANSWERS_SETTING, MAX_STORED_BYTES_SETTING,
+    MAX_WRITE_RATE_SETTING, Tenant, TenantSettings, TenantStatus,
 };
 pub use writes::Applied;
 

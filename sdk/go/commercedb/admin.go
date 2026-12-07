@@ -12,6 +12,9 @@ type TenantSettings struct {
 	// MaxAnswers is the most answers the tenant may keep in memory, up to
 	// 1,000,000.
 	MaxAnswers *uint64
+	// MaxAnswerBytes is the most bytes its kept answers may take, up to
+	// 2^40. Answers are kept while both limits allow.
+	MaxAnswerBytes *uint64
 	// MaxWriteRate is its write quota, in operations a second (1 to
 	// 1,000,000): an Apply over it fails with ResourceExhausted, an import
 	// waits. Nil: no limit.
@@ -50,6 +53,7 @@ func (c *Conn) SetTenantSettings(ctx context.Context, name string, settings Tena
 		Name: name,
 		Settings: &pb.TenantSettings{
 			MaxAnswers:     settings.MaxAnswers,
+			MaxAnswerBytes: settings.MaxAnswerBytes,
 			MaxWriteRate:   settings.MaxWriteRate,
 			MaxStoredBytes: settings.MaxStoredBytes,
 		},
@@ -95,6 +99,7 @@ func tenantOut(info *pb.TenantInfo) *Tenant {
 	settings := func(s *pb.TenantSettings) TenantSettings {
 		return TenantSettings{
 			MaxAnswers:     s.MaxAnswers,
+			MaxAnswerBytes: s.MaxAnswerBytes,
 			MaxWriteRate:   s.MaxWriteRate,
 			MaxStoredBytes: s.MaxStoredBytes,
 		}

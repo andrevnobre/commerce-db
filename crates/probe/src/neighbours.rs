@@ -170,6 +170,11 @@ pub struct Side {
     /// the storage's memtables, table indexes and block cache left out. `None` if the binary cannot
     /// tell its heap.
     pub heap_per_tenant: Option<f64>,
+    /// The answers the probed small tenants keep at the end, and the bytes
+    /// they take: what the big tenant's reads did not push out (#87).
+    pub small_kept: (usize, usize),
+    /// The bytes every tenant's answers take at the end, and the cap.
+    pub answer_bytes: (u64, usize),
 }
 
 /// Both runs.
@@ -296,14 +301,25 @@ fn side(
     let mut pressure = Pressure::between(&before, &after?);
     pressure.max_level0 = max_level0;
     pressure.max_memtables = max_memtables;
+    let small_kept = small[..config.probed]
+        .iter()
+        .map(|&tenant| engine.tenant_stats(tenant))
+        .fold((0, 0), |(kept, bytes), stats| {
+            (kept + stats.kept, bytes + stats.kept_bytes)
+        });
     let mut small = merge(small_reports);
     small.engine = engine.stats();
     Ok(Side {
+        answer_bytes: (
+            small.engine.answer_bytes,
+            engine.budget().answer_bytes_total,
+        ),
         small,
         big,
         pressure,
         load,
         heap_per_tenant,
+        small_kept,
     })
 }
 

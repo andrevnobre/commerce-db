@@ -526,10 +526,15 @@ pub(crate) fn stats(
         largest_closure: stats.largest_closure,
         closure_ns: u64::try_from(stats.closure_time.as_nanos()).unwrap_or(u64::MAX),
         cleared: stats.cleared,
+        answer_bytes: stats.answer_bytes,
+        answer_bytes_cap: 0,
+        capped: stats.capped,
         computed: stats.computed,
         tenant: tenant.map(|(t, usage)| proto::TenantStats {
             usage: Some(usage),
             kept: t.kept as u64,
+            kept_bytes: t.kept_bytes as u64,
+            budget_bytes: t.byte_budget as u64,
             budget: t.budget as u64,
             remembered: t.remembered as u64,
             write_to_visible: t.write_to_visible.as_ref().map(latency),
@@ -607,6 +612,7 @@ pub(crate) fn from_tenant_status(status: i32) -> Result<catalog::TenantStatus, F
 pub(crate) fn tenant_settings(settings: catalog::TenantSettings) -> proto::TenantSettings {
     proto::TenantSettings {
         max_answers: settings.max_answers,
+        max_answer_bytes: settings.max_answer_bytes,
         max_write_rate: settings.max_write_rate,
         max_stored_bytes: settings.max_stored_bytes,
     }
@@ -618,6 +624,7 @@ pub(crate) fn from_tenant_settings(
     let settings = settings.unwrap_or_default();
     catalog::TenantSettings {
         max_answers: settings.max_answers,
+        max_answer_bytes: settings.max_answer_bytes,
         max_write_rate: settings.max_write_rate,
         max_stored_bytes: settings.max_stored_bytes,
     }

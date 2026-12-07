@@ -48,6 +48,7 @@ fn no_read_after_an_ack_is_stale_with_a_tiny_budget() {
     let config = Config {
         budget: Budget {
             answers_per_tenant: 3,
+            ..Budget::default()
         },
         skew: 0.0,
         ..small()

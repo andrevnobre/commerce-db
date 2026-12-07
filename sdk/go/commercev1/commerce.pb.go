@@ -6897,6 +6897,11 @@ type EngineStats struct {
 	Computed uint64 `protobuf:"varint,13,opt,name=computed,proto3" json:"computed,omitempty"`
 	// The node's config version: how many changes to tenants it has made.
 	ConfigVersion uint64 `protobuf:"varint,14,opt,name=config_version,json=configVersion,proto3" json:"config_version,omitempty"`
+	// Bytes every tenant's kept answers take now, and the node's cap on them.
+	AnswerBytes    uint64 `protobuf:"varint,15,opt,name=answer_bytes,json=answerBytes,proto3" json:"answer_bytes,omitempty"`
+	AnswerBytesCap uint64 `protobuf:"varint,16,opt,name=answer_bytes_cap,json=answerBytesCap,proto3" json:"answer_bytes_cap,omitempty"`
+	// Answers pushed out to stay under that cap, out of evicted.
+	Capped        uint64 `protobuf:"varint,17,opt,name=capped,proto3" json:"capped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7029,6 +7034,27 @@ func (x *EngineStats) GetConfigVersion() uint64 {
 	return 0
 }
 
+func (x *EngineStats) GetAnswerBytes() uint64 {
+	if x != nil {
+		return x.AnswerBytes
+	}
+	return 0
+}
+
+func (x *EngineStats) GetAnswerBytesCap() uint64 {
+	if x != nil {
+		return x.AnswerBytesCap
+	}
+	return 0
+}
+
+func (x *EngineStats) GetCapped() uint64 {
+	if x != nil {
+		return x.Capped
+	}
+	return 0
+}
+
 type TenantStats struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Answers kept.
@@ -7043,7 +7069,10 @@ type TenantStats struct {
 	// absent before the tenant's first write. Imports are not counted.
 	WriteToVisible *Latency `protobuf:"bytes,4,opt,name=write_to_visible,json=writeToVisible,proto3,oneof" json:"write_to_visible,omitempty"`
 	// What it uses of its quotas.
-	Usage         *TenantUsage `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`
+	Usage *TenantUsage `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`
+	// Bytes its kept answers take, and the most they may.
+	KeptBytes     uint64 `protobuf:"varint,6,opt,name=kept_bytes,json=keptBytes,proto3" json:"kept_bytes,omitempty"`
+	BudgetBytes   uint64 `protobuf:"varint,7,opt,name=budget_bytes,json=budgetBytes,proto3" json:"budget_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7111,6 +7140,20 @@ func (x *TenantStats) GetUsage() *TenantUsage {
 		return x.Usage
 	}
 	return nil
+}
+
+func (x *TenantStats) GetKeptBytes() uint64 {
+	if x != nil {
+		return x.KeptBytes
+	}
+	return 0
+}
+
+func (x *TenantStats) GetBudgetBytes() uint64 {
+	if x != nil {
+		return x.BudgetBytes
+	}
+	return 0
 }
 
 type TenantUsage struct {
@@ -7950,6 +7993,12 @@ type TenantSettings struct {
 	// data (TenantUsage.stored_bytes). At or over it, writes that may add
 	// data are refused with RESOURCE_EXHAUSTED. Not set: no limit.
 	MaxStoredBytes *uint64 `protobuf:"varint,3,opt,name=max_stored_bytes,json=maxStoredBytes,proto3,oneof" json:"max_stored_bytes,omitempty"`
+	// Most bytes its kept answers may take, up to 2^40; the node's default
+	// (64 MiB) when not set. Answers are kept while both this and
+	// max_answers allow; past either, the least recently read goes. The
+	// node also caps every tenant's answers together: past that cap, the
+	// tenant keeping the most gives back first.
+	MaxAnswerBytes *uint64 `protobuf:"varint,4,opt,name=max_answer_bytes,json=maxAnswerBytes,proto3,oneof" json:"max_answer_bytes,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -8001,6 +8050,13 @@ func (x *TenantSettings) GetMaxWriteRate() uint64 {
 func (x *TenantSettings) GetMaxStoredBytes() uint64 {
 	if x != nil && x.MaxStoredBytes != nil {
 		return *x.MaxStoredBytes
+	}
+	return 0
+}
+
+func (x *TenantSettings) GetMaxAnswerBytes() uint64 {
+	if x != nil && x.MaxAnswerBytes != nil {
+		return *x.MaxAnswerBytes
 	}
 	return 0
 }
@@ -8569,7 +8625,7 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\n" +
 	"at_unix_ms\x18\x05 \x01(\x03R\batUnixMs\")\n" +
 	"\x0fGetStatsRequest\x12\x16\n" +
-	"\x06tenant\x18\x01 \x01(\tR\x06tenant\"\xc4\x03\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\"\xa9\x04\n" +
 	"\vEngineStats\x12\x12\n" +
 	"\x04hits\x18\x01 \x01(\x04R\x04hits\x12\x16\n" +
 	"\x06misses\x18\x02 \x01(\x04R\x06misses\x12\x1c\n" +
@@ -8586,8 +8642,11 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\acleared\x18\v \x01(\x04R\acleared\x125\n" +
 	"\x06tenant\x18\f \x01(\v2\x18.commerce.v1.TenantStatsH\x00R\x06tenant\x88\x01\x01\x12\x1a\n" +
 	"\bcomputed\x18\r \x01(\x04R\bcomputed\x12%\n" +
-	"\x0econfig_version\x18\x0e \x01(\x04R\rconfigVersionB\t\n" +
-	"\a_tenant\"\xe3\x01\n" +
+	"\x0econfig_version\x18\x0e \x01(\x04R\rconfigVersion\x12!\n" +
+	"\fanswer_bytes\x18\x0f \x01(\x04R\vanswerBytes\x12(\n" +
+	"\x10answer_bytes_cap\x18\x10 \x01(\x04R\x0eanswerBytesCap\x12\x16\n" +
+	"\x06capped\x18\x11 \x01(\x04R\x06cappedB\t\n" +
+	"\a_tenant\"\xa5\x02\n" +
 	"\vTenantStats\x12\x12\n" +
 	"\x04kept\x18\x01 \x01(\x04R\x04kept\x12\x16\n" +
 	"\x06budget\x18\x02 \x01(\x04R\x06budget\x12\x1e\n" +
@@ -8595,7 +8654,10 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"remembered\x18\x03 \x01(\x04R\n" +
 	"remembered\x12C\n" +
 	"\x10write_to_visible\x18\x04 \x01(\v2\x14.commerce.v1.LatencyH\x00R\x0ewriteToVisible\x88\x01\x01\x12.\n" +
-	"\x05usage\x18\x05 \x01(\v2\x18.commerce.v1.TenantUsageR\x05usageB\x13\n" +
+	"\x05usage\x18\x05 \x01(\v2\x18.commerce.v1.TenantUsageR\x05usage\x12\x1d\n" +
+	"\n" +
+	"kept_bytes\x18\x06 \x01(\x04R\tkeptBytes\x12!\n" +
+	"\fbudget_bytes\x18\a \x01(\x04R\vbudgetBytesB\x13\n" +
 	"\x11_write_to_visible\"\xd5\x02\n" +
 	"\vTenantUsage\x12!\n" +
 	"\fstored_bytes\x18\x01 \x01(\x04R\vstoredBytes\x12-\n" +
@@ -8654,15 +8716,17 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\bsettings\x18\x02 \x01(\v2\x1b.commerce.v1.TenantSettingsR\bsettings\"_\n" +
 	"\x16SetTenantStatusRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x19.commerce.v1.TenantStatusR\x06status\"\xc8\x01\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x19.commerce.v1.TenantStatusR\x06status\"\x8c\x02\n" +
 	"\x0eTenantSettings\x12$\n" +
 	"\vmax_answers\x18\x01 \x01(\x04H\x00R\n" +
 	"maxAnswers\x88\x01\x01\x12)\n" +
 	"\x0emax_write_rate\x18\x02 \x01(\x04H\x01R\fmaxWriteRate\x88\x01\x01\x12-\n" +
-	"\x10max_stored_bytes\x18\x03 \x01(\x04H\x02R\x0emaxStoredBytes\x88\x01\x01B\x0e\n" +
+	"\x10max_stored_bytes\x18\x03 \x01(\x04H\x02R\x0emaxStoredBytes\x88\x01\x01\x12-\n" +
+	"\x10max_answer_bytes\x18\x04 \x01(\x04H\x03R\x0emaxAnswerBytes\x88\x01\x01B\x0e\n" +
 	"\f_max_answersB\x11\n" +
 	"\x0f_max_write_rateB\x13\n" +
-	"\x11_max_stored_bytes\"\x8c\x02\n" +
+	"\x11_max_stored_bytesB\x13\n" +
+	"\x11_max_answer_bytes\"\x8c\x02\n" +
 	"\n" +
 	"TenantInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x121\n" +

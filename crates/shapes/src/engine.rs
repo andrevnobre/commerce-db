@@ -1,7 +1,7 @@
 //! The engine: the catalog with its shapes' answers kept materialized.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -10,6 +10,7 @@ use measure::Coarse;
 use storage::Storage;
 
 use crate::store::{Answers, Inserted, Key, Output};
+use crate::weigh::Weigh;
 use crate::{Answer, Error, Result, Shape, answer_from, evaluate};
 
 /// How much memory materialized answers may take.
@@ -19,12 +20,21 @@ pub struct Budget {
     /// with millions of products cannot push out a small tenant's answers
     /// (`docs/design.md` §9). 0 keeps none.
     pub answers_per_tenant: usize,
+    /// Most bytes one tenant's answers may take, as [`Weigh`] counts them.
+    pub answer_bytes_per_tenant: usize,
+    /// Most bytes every tenant's answers may take together. Past it, the
+    /// tenant furthest over its fair share — the cap divided among the
+    /// tenants keeping answers — gives back its least recently read ones
+    /// first.
+    pub answer_bytes_total: usize,
 }
 
 impl Default for Budget {
     fn default() -> Budget {
         Budget {
             answers_per_tenant: 10_000,
+            answer_bytes_per_tenant: 64 << 20,
+            answer_bytes_total: 1 << 30,
         }
     }
 }
@@ -59,6 +69,11 @@ pub struct Stats {
     /// Times a closure failed halfway and its tenant's answers were all
     /// dropped.
     pub cleared: u64,
+    /// Bytes every tenant's kept answers take now.
+    pub answer_bytes: u64,
+    /// Answers pushed out to keep every tenant's under the engine's cap,
+    /// out of [`Stats::evicted`].
+    pub capped: u64,
 }
 
 /// The catalog, answering shapes from materialized answers.
@@ -86,11 +101,19 @@ struct Shared {
     budget: Budget,
     tenants: Mutex<HashMap<TenantId, Arc<Tenant>>>,
     stats: Counters,
+    /// Bytes every tenant's answers take: the sum of their `kept_bytes`.
+    total_bytes: AtomicUsize,
+    /// Held by whoever is bringing the total under the cap; others carry
+    /// on rather than wait.
+    rebalancing: Mutex<()>,
 }
 
 /// One tenant's answers and the answers being computed.
 struct Tenant {
     state: Mutex<TenantState>,
+    /// Bytes its answers take, as last settled: read without its lock to
+    /// choose whom the cap takes from.
+    kept_bytes: AtomicUsize,
     /// How long its writes took to be visible, since the node started:
     /// made on its first write, so a tenant that never writes costs
     /// nothing. Its own lock, so recording never waits on reads.
@@ -141,6 +164,10 @@ pub struct TenantStats {
     pub kept: usize,
     /// Most answers it may keep.
     pub budget: usize,
+    /// Bytes its kept answers take.
+    pub kept_bytes: usize,
+    /// Most bytes they may take.
+    pub byte_budget: usize,
     /// Tags whose last change is remembered, to keep stale answers out.
     pub remembered: usize,
     /// How long its writes took to be visible to every read, since the
@@ -201,6 +228,7 @@ struct Counters {
     largest_closure: AtomicU64,
     closure_nanos: AtomicU64,
     cleared: AtomicU64,
+    capped: AtomicU64,
 }
 
 fn bump(counter: &AtomicU64, by: u64) {
@@ -220,6 +248,8 @@ impl<S: Storage> Engine<S> {
             budget,
             tenants: Mutex::new(HashMap::new()),
             stats: Counters::default(),
+            total_bytes: AtomicUsize::new(0),
+            rebalancing: Mutex::new(()),
         });
         catalog.set_observer(Arc::clone(&shared) as Arc<dyn Observer>);
         Engine { catalog, shared }
@@ -231,12 +261,16 @@ impl<S: Storage> Engine<S> {
         self.shared.budget
     }
 
-    /// Lets `tenant` keep at most `answers` from now on, pushing out its
-    /// least recently used answers until they fit; 0 drops them all and
-    /// keeps none. Until it is called, a tenant keeps the engine's budget.
-    pub fn set_answer_budget(&self, tenant: TenantId, answers: usize) {
+    /// Lets `tenant` keep at most `answers` taking at most `bytes` from now
+    /// on, pushing out its least recently used answers until they fit; 0
+    /// drops them all and keeps none. Until it is called, a tenant keeps
+    /// the engine's budget.
+    pub fn set_answer_budget(&self, tenant: TenantId, answers: usize, bytes: usize) {
         let tenant = self.shared.tenant(tenant);
-        let evicted = lock(&tenant.state).answers.set_budget(answers);
+        let mut state = lock(&tenant.state);
+        let evicted = state.answers.set_budget(answers, bytes);
+        self.shared.settle(&tenant, &state);
+        drop(state);
         bump(&self.shared.stats.evicted, evicted as u64);
     }
 
@@ -346,10 +380,17 @@ impl<S: Storage> Engine<S> {
         drop(reader);
 
         let output = Arc::new(output);
+        let weight = output.weight();
+        let mut guard = lock(&state.state);
         let inserted =
-            lock(&state.state)
+            guard
                 .answers
-                .insert(key.clone(), output.clone() as Output, version, tags);
+                .insert(key.clone(), output.clone() as Output, weight, version, tags);
+        self.shared.settle(&state, &guard);
+        drop(guard);
+        if self.shared.total_bytes.load(Ordering::Relaxed) > self.shared.budget.answer_bytes_total {
+            self.shared.rebalance();
+        }
         match inserted {
             Inserted::Stored { evicted } => {
                 bump(&self.shared.stats.stored, 1);
@@ -401,6 +442,8 @@ impl<S: Storage> Engine<S> {
         TenantStats {
             kept: state.answers.len(),
             budget: state.answers.budget(),
+            kept_bytes: state.answers.bytes(),
+            byte_budget: state.answers.byte_budget(),
             remembered: state.answers.remembered(),
             write_to_visible,
         }
@@ -428,6 +471,8 @@ impl<S: Storage> Engine<S> {
             largest_closure: read(&counters.largest_closure),
             closure_time: Duration::from_nanos(read(&counters.closure_nanos)),
             cleared: read(&counters.cleared),
+            answer_bytes: self.shared.total_bytes.load(Ordering::Relaxed) as u64,
+            capped: read(&counters.capped),
         }
     }
 }
@@ -444,9 +489,11 @@ impl Observer for Shared {
             Ok(dropped) => dropped as u64,
             Err(panic) => {
                 bump(&self.stats.cleared, 1);
+                self.settle(&tenant, &state);
                 std::panic::resume_unwind(panic)
             }
         };
+        self.settle(&tenant, &state);
         let took = started.elapsed();
         if state.closures.len() == RECENT_CLOSURES {
             state.closures.pop_front();
@@ -469,14 +516,79 @@ impl Observer for Shared {
 }
 
 impl Shared {
+    /// Records what `tenant`'s answers take now, under its lock, in its
+    /// own count and the engine's total.
+    fn settle(&self, tenant: &Tenant, state: &TenantState) {
+        let now = state.answers.bytes();
+        let before = tenant.kept_bytes.swap(now, Ordering::Relaxed);
+        if now >= before {
+            self.total_bytes.fetch_add(now - before, Ordering::Relaxed);
+        } else {
+            self.total_bytes.fetch_sub(before - now, Ordering::Relaxed);
+        }
+    }
+
+    /// Brings every tenant's answers back under the engine's cap: the
+    /// tenant furthest over its fair share — the cap divided among the
+    /// tenants keeping answers — gives back its least recently read
+    /// answers until it is down to its share or the total fits, then the
+    /// next. One caller at a time; others go on, a little over the cap
+    /// for as long as it takes.
+    fn rebalance(&self) {
+        let Ok(_turn) = self.rebalancing.try_lock() else {
+            return;
+        };
+        let cap = self.budget.answer_bytes_total;
+        while self.total_bytes.load(Ordering::Relaxed) > cap {
+            let holders: Vec<Arc<Tenant>> = lock(&self.tenants)
+                .values()
+                .filter(|t| t.kept_bytes.load(Ordering::Relaxed) > 0)
+                .cloned()
+                .collect();
+            let fair = cap / holders.len().max(1);
+            let Some(victim) = holders
+                .into_iter()
+                .max_by_key(|t| t.kept_bytes.load(Ordering::Relaxed))
+            else {
+                return;
+            };
+            let mut state = lock(&victim.state);
+            let mut evicted = 0u64;
+            while state.answers.bytes() > fair
+                && self.total_bytes.load(Ordering::Relaxed) > cap
+                && state.answers.evict_oldest().is_some()
+            {
+                evicted += 1;
+                self.settle(&victim, &state);
+            }
+            // Down to its share and still over: the next largest goes too,
+            // and if it was below its share, it gives one answer anyway so
+            // that the loop ends.
+            if evicted == 0 && state.answers.evict_oldest().is_some() {
+                evicted = 1;
+                self.settle(&victim, &state);
+            }
+            drop(state);
+            bump(&self.stats.evicted, evicted);
+            bump(&self.stats.capped, evicted);
+            if evicted == 0 {
+                return;
+            }
+        }
+    }
+
     fn tenant(&self, tenant: TenantId) -> Arc<Tenant> {
         Arc::clone(lock(&self.tenants).entry(tenant).or_insert_with(|| {
             Arc::new(Tenant {
                 state: Mutex::new(TenantState {
-                    answers: Answers::new(self.budget.answers_per_tenant),
+                    answers: Answers::new(
+                        self.budget.answers_per_tenant,
+                        self.budget.answer_bytes_per_tenant,
+                    ),
                     flights: HashMap::new(),
                     closures: VecDeque::new(),
                 }),
+                kept_bytes: AtomicUsize::new(0),
                 visible: Mutex::new(None),
             })
         }))

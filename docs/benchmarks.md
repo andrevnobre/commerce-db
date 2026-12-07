@@ -437,6 +437,36 @@ What the shared storage did, both runs alike:
   2, outside the storage's own memory: it grows with the catalog, not with
   the number of tenants. A thousand small tenants hold about 18 MiB.
 
+### Neighbours under an answer cap, 2026-12-07 (#87)
+
+The same benchmark with every tenant's answers capped at 8 MiB together,
+so the big tenant's four readers fill the cap within seconds, run for
+15 s a side. Same machine.
+
+```sh
+cargo run --release -p probe -- neighbours --seconds 15 --answer-memory 8
+```
+
+| | alone | beside |
+|---|---|---|
+| answers the 4 probed small tenants keep at the end | 295 (347 KiB) | 295 (347 KiB) |
+| every tenant's answers | 0.3 MiB | 8.0 MiB, of 8.0 |
+| answers pushed out by the cap | 0 | 6,676, all the big tenant's |
+| heap per small tenant | 21.7 KiB | 21.7 KiB |
+
+- **The small tenants keep every answer.** The cap is shared out among
+  the tenants keeping answers, and the tenant furthest over its share
+  gives back first: the big one, whose working set is the cap many times
+  over. A global least-recently-used list would have pushed the small
+  tenants' pages out between their reads.
+- **Latency did not change with it**: small tenants' p99s beside were 3.1
+  to 3.9 times alone, as in #81, for the reason #81 found — the shared
+  sync — which #88 addresses.
+- **The heap per tenant had grown to 21.7 KiB** from 17.8: the
+  write-to-visible histogram of #84 was made at loading with every
+  counter. It now grows to the highest bucket used, and the same run
+  measured 19.8 KiB.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

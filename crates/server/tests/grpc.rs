@@ -2173,3 +2173,44 @@ async fn an_import_waits_for_its_write_rate_instead_of_failing() {
     assert!(usage.import_waited_ms >= 900, "{usage:?}");
     assert_eq!(usage.refused_for_rate, 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenants_answers_are_budgeted_in_bytes_too() {
+    let (mut clients, _) = storefront().await;
+    for product in ["p1", "p2"] {
+        clients
+            .storefront
+            .get_product(get(product, Vec::new()))
+            .await
+            .unwrap();
+    }
+    let both = tenant_stats(&mut clients).await;
+    assert_eq!(both.kept, 2);
+    assert!(both.kept_bytes > 0 && both.budget_bytes == 64 << 20);
+    // Room for about one of the two: the least recently read goes.
+    let one = both.kept_bytes / 2 + both.kept_bytes / 4;
+    let set = clients
+        .admin
+        .set_tenant_settings(proto::SetTenantSettingsRequest {
+            name: "acme".into(),
+            settings: Some(proto::TenantSettings {
+                max_answer_bytes: Some(one),
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(set.in_effect.unwrap().max_answer_bytes, Some(one));
+    let after = tenant_stats(&mut clients).await;
+    assert_eq!((after.kept, after.budget_bytes), (1, one));
+    assert!(after.kept_bytes <= one);
+    let engine = clients
+        .inspection
+        .get_stats(proto::GetStatsRequest::default())
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(engine.answer_bytes, after.kept_bytes);
+    assert_eq!(engine.answer_bytes_cap, 1 << 30);
+}
