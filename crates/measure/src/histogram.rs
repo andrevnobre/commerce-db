@@ -11,25 +11,28 @@ use std::time::Duration;
 /// for a distribution kept per tenant for as long as the node runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Distribution<const SUB_BITS: u32> {
+    /// Up to the highest bucket recorded: a distribution of milliseconds
+    /// never holds the counters for hours.
     counts: Vec<u64>,
     count: u64,
     sum: u128,
     max: u64,
 }
 
-/// 128 buckets per power of two: within 0.8%, in a fixed 7,424 counters
-/// (58 KiB). Values under 128 ns are exact.
+/// 128 buckets per power of two: within 0.8%, in at most 7,424 counters
+/// (58 KiB); about 3,000 (24 KiB) for values up to a second. Values under
+/// 128 ns are exact.
 pub type Histogram = Distribution<7>;
 
-/// 8 buckets per power of two: within 12.5%, in 496 counters (3.9 KiB).
-/// Enough to tell 25 ms from 100 ms, small enough to keep for every
-/// tenant.
+/// 8 buckets per power of two: within 12.5%, in at most 496 counters
+/// (3.9 KiB); about 225 (1.8 KiB) for values up to a second. Enough to tell
+/// 25 ms from 100 ms, small enough to keep for every tenant.
 pub type Coarse = Distribution<3>;
 
 impl<const SUB_BITS: u32> Default for Distribution<SUB_BITS> {
     fn default() -> Self {
         Distribution {
-            counts: vec![0; bucket::<SUB_BITS>(u64::MAX) + 1],
+            counts: Vec::new(),
             count: 0,
             sum: 0,
             max: 0,
@@ -64,7 +67,11 @@ impl<const SUB_BITS: u32> Distribution<SUB_BITS> {
     /// Records one duration.
     pub fn record(&mut self, duration: Duration) {
         let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
-        self.counts[bucket::<SUB_BITS>(nanos)] += 1;
+        let index = bucket::<SUB_BITS>(nanos);
+        if index >= self.counts.len() {
+            self.counts.resize(index + 1, 0);
+        }
+        self.counts[index] += 1;
         self.count += 1;
         self.sum += u128::from(nanos);
         self.max = self.max.max(nanos);
@@ -109,6 +116,9 @@ impl<const SUB_BITS: u32> Distribution<SUB_BITS> {
 
     /// Adds every sample of `other`.
     pub fn merge(&mut self, other: &Self) {
+        if other.counts.len() > self.counts.len() {
+            self.counts.resize(other.counts.len(), 0);
+        }
         for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
             *mine += theirs;
         }
@@ -194,7 +204,7 @@ mod tests {
             assert!((top - lowest) as u128 * 8 <= u128::from(lowest.max(1)) || top < 8);
             previous_top = Some(top);
         }
-        assert_eq!(Coarse::default().counts.len(), 496);
+        assert_eq!(bucket::<3>(u64::MAX) + 1, 496);
     }
 
     #[test]

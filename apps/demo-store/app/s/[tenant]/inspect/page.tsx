@@ -44,7 +44,10 @@ export default async function Inspect({ params }: { params: Promise<{ tenant: st
           <span className="title">
             {stats.tenant?.kept ?? 0} / {stats.tenant?.budget ?? 0} answers
           </span>
-          <span className="muted">{stats.tenant?.remembered ?? 0} tag changes remembered</span>
+          <span className="muted">
+            {kib(stats.tenant?.keptBytes ?? 0)} of {kib(stats.tenant?.budgetBytes ?? 0)} ·{" "}
+            {stats.tenant?.remembered ?? 0} tag changes remembered
+          </span>
         </div>
         <div className="card">
           <span className="muted">this store stores</span>

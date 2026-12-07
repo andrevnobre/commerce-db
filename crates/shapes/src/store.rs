@@ -15,8 +15,13 @@
 //!   bounded: when there are too many, the oldest half is forgotten and the
 //!   newest forgotten version becomes a floor below which nothing is
 //!   stored.
-//! - **Bounded.** At most the budget's answers per tenant; past it, the
-//!   least recently read goes.
+//! - **Bounded.** At most the budget's answers and bytes per tenant; past
+//!   either, the least recently read goes. The engine may also push out
+//!   the least recently read to keep every tenant's answers under a cap
+//!   ([`Answers::evict_oldest`]).
+//! - **A closure's work is capped.** A write that changed more than
+//!   [`CLOSURE_CAP`] tags drops every answer instead of looking each tag
+//!   up: past that, clearing is the cheaper way to be right.
 //!
 //! The writes are invalidated in order, one at a time per tenant (the
 //! catalog's observer runs under the tenant's write lock), so the version
@@ -35,10 +40,19 @@ use std::sync::Arc;
 use catalog::{Tag, Version};
 
 use crate::Shape;
+use crate::weigh::Weigh;
 
 /// Most tags whose last change an [`Answers`] remembers before it forgets
 /// the older half.
 pub(crate) const MAX_REMEMBERED: usize = 16_384;
+
+/// Most tags a write may change before its closure clears the tenant's
+/// answers instead of dropping each tag's dependents.
+pub(crate) const CLOSURE_CAP: usize = 4_096;
+
+/// What keeping an answer costs beyond its output and tags: its key, its
+/// entries in the maps from key, tag and use, roughly.
+pub(crate) const ENTRY_OVERHEAD: usize = 160;
 
 /// A shape's answer, of the shape's output type.
 pub(crate) type Output = Arc<dyn Any + Send + Sync>;
@@ -101,6 +115,8 @@ struct Entry {
     tags: BTreeSet<Tag>,
     /// When it was last read, on [`Answers::clock`].
     used: u64,
+    /// Bytes it takes.
+    weight: usize,
 }
 
 /// What [`Answers::insert`] did with an answer.
@@ -118,6 +134,10 @@ pub(crate) enum Inserted {
 /// One tenant's materialized answers.
 pub(crate) struct Answers {
     budget: usize,
+    /// Most bytes its answers may take.
+    byte_budget: usize,
+    /// Bytes its answers take.
+    bytes: usize,
     entries: HashMap<Key, Entry>,
     by_tag: HashMap<Tag, HashSet<Key>>,
     /// Keys by last use, least recent first.
@@ -137,9 +157,11 @@ pub(crate) struct Answers {
 }
 
 impl Answers {
-    pub(crate) fn new(budget: usize) -> Answers {
+    pub(crate) fn new(budget: usize, byte_budget: usize) -> Answers {
         Answers {
             budget,
+            byte_budget,
+            bytes: 0,
             entries: HashMap::new(),
             by_tag: HashMap::new(),
             by_use: BTreeMap::new(),
@@ -192,17 +214,36 @@ impl Answers {
         self.budget
     }
 
-    /// Changes the budget to `budget`, pushing out the least recently used
-    /// answers until they fit. Returns how many it pushed out.
-    pub(crate) fn set_budget(&mut self, budget: usize) -> usize {
+    pub(crate) fn byte_budget(&self) -> usize {
+        self.byte_budget
+    }
+
+    /// Bytes its answers take.
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Changes the budget to `budget` answers and `byte_budget` bytes,
+    /// pushing out the least recently used answers until they fit. Returns
+    /// how many it pushed out.
+    pub(crate) fn set_budget(&mut self, budget: usize, byte_budget: usize) -> usize {
         self.budget = budget;
+        self.byte_budget = byte_budget;
         let mut evicted = 0;
-        while self.entries.len() > self.budget {
-            let (_, oldest) = self.by_use.pop_first().expect("an entry per use");
-            self.remove(&oldest);
+        while self.entries.len() > self.budget || self.bytes > self.byte_budget {
+            self.evict_oldest();
             evicted += 1;
         }
         evicted
+    }
+
+    /// Pushes out the least recently used answer; returns its bytes, or
+    /// `None` if there was none.
+    pub(crate) fn evict_oldest(&mut self) -> Option<usize> {
+        let (_, oldest) = self.by_use.pop_first()?;
+        let weight = self.entries.get(&oldest).map_or(0, |entry| entry.weight);
+        self.remove(&oldest);
+        Some(weight)
     }
 
     /// Keeps an answer computed at `version` that depends on `tags`, unless
@@ -211,6 +252,7 @@ impl Answers {
         &mut self,
         key: Key,
         output: Output,
+        output_weight: usize,
         version: Version,
         tags: BTreeSet<Tag>,
     ) -> Inserted {
@@ -221,7 +263,9 @@ impl Answers {
         {
             return Inserted::Stale;
         }
+        let weight = ENTRY_OVERHEAD + output_weight + tags.weight();
         if self.budget == 0
+            || weight > self.byte_budget
             || self
                 .entries
                 .get(&key)
@@ -245,9 +289,11 @@ impl Answers {
                 version,
                 tags,
                 used: self.clock,
+                weight,
             },
         );
-        let evicted = self.set_budget(self.budget);
+        self.bytes += weight;
+        let evicted = self.set_budget(self.budget, self.byte_budget);
         Inserted::Stored { evicted }
     }
 
@@ -257,6 +303,11 @@ impl Answers {
     ///
     /// If it panics, it drops every answer before the panic goes on.
     pub(crate) fn invalidate(&mut self, tags: &BTreeSet<Tag>, version: Version) -> usize {
+        if tags.len() > CLOSURE_CAP {
+            let dropped = self.entries.len();
+            self.clear(version);
+            return dropped;
+        }
         match panic::catch_unwind(AssertUnwindSafe(|| self.drop_dependents(tags, version))) {
             Ok(dropped) => {
                 self.through = Some(self.through.map_or(version, |through| through.max(version)));
@@ -275,6 +326,7 @@ impl Answers {
         self.entries.clear();
         self.by_tag.clear();
         self.by_use.clear();
+        self.bytes = 0;
         self.changed.clear();
         self.floor = Some(self.floor.map_or(version, |floor| floor.max(version)));
         self.through = Some(self.through.map_or(version, |through| through.max(version)));
@@ -317,6 +369,7 @@ impl Answers {
         let Some(entry) = self.entries.remove(key) else {
             return false;
         };
+        self.bytes -= entry.weight;
         self.by_use.remove(&entry.used);
         for tag in &entry.tags {
             if let Some(keys) = self.by_tag.get_mut(tag) {
@@ -392,31 +445,31 @@ mod tests {
 
     #[test]
     fn an_answer_computed_before_a_change_it_missed_is_not_stored() {
-        let mut answers = Answers::new(10);
+        let mut answers = Answers::new(10, usize::MAX);
         // Computed at 10; a write at 11 changed p1 and was invalidated while
         // there was nothing to drop.
         answers.invalidate(&tags([card("p1")]), v(11));
-        let inserted = answers.insert(key("p1"), output(), v(10), tags([card("p1")]));
+        let inserted = answers.insert(key("p1"), output(), 0, v(10), tags([card("p1")]));
         assert_eq!(inserted, Inserted::Stale);
         assert_eq!(answers.len(), 0);
         // One computed at the write's version is fine, and so is one whose
         // tags the write did not change.
         assert!(matches!(
-            answers.insert(key("p1"), output(), v(11), tags([card("p1")])),
+            answers.insert(key("p1"), output(), 0, v(11), tags([card("p1")])),
             Inserted::Stored { .. }
         ));
         assert!(matches!(
-            answers.insert(key("p2"), output(), v(10), tags([card("p2")])),
+            answers.insert(key("p2"), output(), 0, v(10), tags([card("p2")])),
             Inserted::Stored { .. }
         ));
     }
 
     #[test]
     fn an_older_answer_does_not_replace_a_newer_one() {
-        let mut answers = Answers::new(10);
-        answers.insert(key("p1"), output(), v(12), tags([card("p1")]));
+        let mut answers = Answers::new(10, usize::MAX);
+        answers.insert(key("p1"), output(), 0, v(12), tags([card("p1")]));
         assert_eq!(
-            answers.insert(key("p1"), output(), v(11), tags([card("p1")])),
+            answers.insert(key("p1"), output(), 0, v(11), tags([card("p1")])),
             Inserted::Skipped
         );
         assert_eq!(answers.get(&key("p1"), None).unwrap().1, v(12));
@@ -424,10 +477,10 @@ mod tests {
 
     #[test]
     fn invalidating_drops_only_the_dependents_and_cleans_the_index() {
-        let mut answers = Answers::new(10);
-        answers.insert(key("a"), output(), v(1), tags([card("p1"), card("p2")]));
-        answers.insert(key("b"), output(), v(1), tags([card("p2")]));
-        answers.insert(key("c"), output(), v(1), tags([card("p3")]));
+        let mut answers = Answers::new(10, usize::MAX);
+        answers.insert(key("a"), output(), 0, v(1), tags([card("p1"), card("p2")]));
+        answers.insert(key("b"), output(), 0, v(1), tags([card("p2")]));
+        answers.insert(key("c"), output(), 0, v(1), tags([card("p3")]));
         assert_eq!(answers.invalidate(&tags([card("p1")]), v(2)), 1);
         assert!(answers.get(&key("a"), None).is_none());
         assert!(answers.get(&key("b"), None).is_some());
@@ -439,7 +492,7 @@ mod tests {
 
     #[test]
     fn forgetting_old_changes_raises_a_floor_that_keeps_stale_answers_out() {
-        let mut answers = Answers::new(10);
+        let mut answers = Answers::new(10, usize::MAX);
         // Many tags changed at 5, then more at 9, past the limit.
         let old: BTreeSet<Tag> = (0..MAX_REMEMBERED / 2 + 1)
             .map(|i| card(&format!("old{i}")))
@@ -447,22 +500,29 @@ mod tests {
         let new: BTreeSet<Tag> = (0..MAX_REMEMBERED / 2 + 1)
             .map(|i| card(&format!("new{i}")))
             .collect();
-        answers.invalidate(&old, v(5));
-        answers.invalidate(&new, v(9));
+        // In writes under the closure cap, so each is remembered.
+        let invalidate = |answers: &mut Answers, tags: &BTreeSet<Tag>, at| {
+            let tags: Vec<Tag> = tags.iter().cloned().collect();
+            for chunk in tags.chunks(CLOSURE_CAP) {
+                answers.invalidate(&chunk.iter().cloned().collect(), at);
+            }
+        };
+        invalidate(&mut answers, &old, v(5));
+        invalidate(&mut answers, &new, v(9));
         assert!(answers.remembered() <= MAX_REMEMBERED / 2 + 1);
         // old0's change at 5 is forgotten, so an answer from before it
         // cannot be told apart from a fresh one: it is kept out.
         assert_eq!(
-            answers.insert(key("x"), output(), v(4), tags([card("old0")])),
+            answers.insert(key("x"), output(), 0, v(4), tags([card("old0")])),
             Inserted::Stale
         );
         assert!(matches!(
-            answers.insert(key("x"), output(), v(5), tags([card("old0")])),
+            answers.insert(key("x"), output(), 0, v(5), tags([card("old0")])),
             Inserted::Stored { .. }
         ));
         // new0's change at 9 is still remembered.
         assert_eq!(
-            answers.insert(key("y"), output(), v(8), tags([card("new0")])),
+            answers.insert(key("y"), output(), 0, v(8), tags([card("new0")])),
             Inserted::Stale
         );
     }
@@ -475,8 +535,8 @@ mod closure_tests {
 
     #[test]
     fn a_kept_answer_is_correct_up_to_the_last_write_invalidated() {
-        let mut answers = Answers::new(10);
-        answers.insert(key("p1"), output(), v(10), tags([card("p1")]));
+        let mut answers = Answers::new(10, usize::MAX);
+        answers.insert(key("p1"), output(), 0, v(10), tags([card("p1")]));
         answers.invalidate(&tags([card("p2")]), v(11));
         answers.invalidate(&BTreeSet::new(), v(12));
         let (_, version) = answers.get(&key("p1"), Some(v(12))).unwrap();
@@ -486,9 +546,9 @@ mod closure_tests {
 
     #[test]
     fn a_closure_that_fails_halfway_drops_every_answer_of_the_tenant() {
-        let mut answers = Answers::new(10);
-        answers.insert(key("a"), output(), v(10), tags([card("p1")]));
-        answers.insert(key("b"), output(), v(10), tags([card("p3")]));
+        let mut answers = Answers::new(10, usize::MAX);
+        answers.insert(key("a"), output(), 0, v(10), tags([card("p1")]));
+        answers.insert(key("b"), output(), 0, v(10), tags([card("p3")]));
         answers.fail_on = Some(card("p2"));
         let failed = panic::catch_unwind(AssertUnwindSafe(|| {
             answers.invalidate(&tags([card("p1"), card("p2")]), v(11))
@@ -499,11 +559,57 @@ mod closure_tests {
         // for a tag it was not known to change.
         answers.fail_on = None;
         assert_eq!(
-            answers.insert(key("b"), output(), v(10), tags([card("p3")])),
+            answers.insert(key("b"), output(), 0, v(10), tags([card("p3")])),
             Inserted::Stale
         );
         assert!(matches!(
-            answers.insert(key("b"), output(), v(11), tags([card("p3")])),
+            answers.insert(key("b"), output(), 0, v(11), tags([card("p3")])),
+            Inserted::Stored { .. }
+        ));
+    }
+
+    #[test]
+    fn bytes_are_budgeted_like_answers_and_the_oldest_goes_first() {
+        let one = ENTRY_OVERHEAD + 1_000 + tags([card("a")]).weight();
+        let mut answers = Answers::new(10, 2 * one);
+        answers.insert(key("a"), output(), 1_000, v(1), tags([card("a")]));
+        answers.insert(key("b"), output(), 1_000, v(1), tags([card("b")]));
+        assert_eq!(answers.bytes(), 2 * one);
+        answers.get(&key("a"), None);
+        // A third pushes out b, read least recently.
+        assert_eq!(
+            answers.insert(key("c"), output(), 1_000, v(1), tags([card("c")])),
+            Inserted::Stored { evicted: 1 }
+        );
+        assert!(answers.peek(&key("b")).is_none() && answers.peek(&key("a")).is_some());
+        assert_eq!(answers.bytes(), 2 * one);
+        // An answer larger than the whole budget is not kept, and pushes
+        // nothing out.
+        assert_eq!(
+            answers.insert(key("d"), output(), 10 * one, v(1), tags([card("d")])),
+            Inserted::Skipped
+        );
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers.evict_oldest(), Some(one));
+        answers.invalidate(&tags([card("a"), card("c")]), v(2));
+        assert_eq!((answers.len(), answers.bytes()), (0, 0));
+    }
+
+    #[test]
+    fn a_closure_past_the_cap_clears_and_keeps_out_older_answers() {
+        let mut answers = Answers::new(10, usize::MAX);
+        answers.insert(key("a"), output(), 0, v(1), tags([card("a")]));
+        answers.insert(key("b"), output(), 0, v(1), tags([card("b")]));
+        let many: BTreeSet<Tag> = (0..=CLOSURE_CAP).map(|i| card(&format!("x{i}"))).collect();
+        assert_eq!(answers.invalidate(&many, v(5)), 2);
+        assert_eq!((answers.len(), answers.bytes()), (0, 0));
+        // Computed before the write: it may have missed it.
+        assert_eq!(
+            answers.insert(key("a"), output(), 0, v(4), tags([card("a")])),
+            Inserted::Stale
+        );
+        assert!(matches!(
+            answers.insert(key("a"), output(), 0, v(5), tags([card("a")])),
             Inserted::Stored { .. }
         ));
     }

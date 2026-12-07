@@ -140,9 +140,17 @@ export interface EngineStats {
   computed: number;
   /** The server's config version: how many changes to tenants it has made. */
   configVersion: number;
+  /** Bytes every tenant's kept answers take, and the server's cap on them. */
+  answerBytes: number;
+  answerBytesCap: number;
+  /** Answers pushed out to stay under that cap. */
+  capped: number;
   tenant?: {
     kept: number;
     budget: number;
+    /** Bytes its kept answers take, and the most they may. */
+    keptBytes: number;
+    budgetBytes: number;
     remembered: number;
     /**
      * How long its writes took to be visible to every read, from when the
@@ -355,10 +363,15 @@ export class Inspector {
       cleared: toNumber(s.cleared),
       computed: toNumber(s.computed),
       configVersion: toNumber(s.configVersion),
+      answerBytes: toNumber(s.answerBytes),
+      answerBytesCap: toNumber(s.answerBytesCap),
+      capped: toNumber(s.capped),
       ...(s.tenant && {
         tenant: {
           kept: toNumber(s.tenant.kept),
           budget: toNumber(s.tenant.budget),
+          keptBytes: toNumber(s.tenant.keptBytes),
+          budgetBytes: toNumber(s.tenant.budgetBytes),
           remembered: toNumber(s.tenant.remembered),
           ...(s.tenant.writeToVisible && {
             writeToVisible: latency(s.tenant.writeToVisible),

@@ -56,6 +56,18 @@ SDKs without notice: nothing here is for production yet.
   indexes and memtables without reading data. `GetStats` reports each
   tenant's usage; the SDKs expose the settings and a `QuotaExceeded`
   error detail (#86).
+- Fair memory: kept answers are weighed in bytes, and a tenant's budget
+  is in bytes as well as in answers (`max_answer_bytes`, 64 MiB by
+  default). The node caps every tenant's answers together
+  (`--answer-memory`, 1 GiB by default); past the cap, the tenant
+  furthest over its fair share gives back first. A write that changes
+  more than 4,096 tags clears its tenant's answers instead of looking
+  each up. `GetStats` reports bytes kept per tenant and in all, the cap,
+  and what it pushed out. `probe neighbours --answer-memory` shows the
+  small tenants keeping every answer beside the big one (#87).
+- The latency histograms grow to the highest bucket they record: a
+  tenant's write-to-visible distribution takes about 1.8 KiB instead of
+  3.9 (#87).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

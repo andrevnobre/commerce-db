@@ -214,6 +214,7 @@ fn engine(budget: usize) -> (Engine<MemoryStorage>, TenantId) {
         catalog,
         Budget {
             answers_per_tenant: budget,
+            ..Budget::default()
         },
     );
     (engine, t)

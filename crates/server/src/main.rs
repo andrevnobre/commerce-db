@@ -17,10 +17,13 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
+use catalog::Catalog;
 use server::{Bootstrap, Service, bind};
+use shapes::{Budget, Engine};
 use storage::{LsmStorage, MemoryStorage, Storage};
 
-const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext]";
+const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext] \
+                     [--answer-memory MIB]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -37,6 +40,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let mut listen: SocketAddr = "127.0.0.1:50051".parse().expect("a valid address");
     let mut dir = None;
     let mut plaintext = false;
+    let mut budget = Budget::default();
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -52,6 +56,15 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             }
             "--dir" => dir = Some(value()?),
             "--allow-plaintext" => plaintext = true,
+            // Every tenant's kept answers together, in MiB.
+            "--answer-memory" => {
+                let mib = value()?;
+                budget.answer_bytes_total = mib
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|mib| mib.checked_mul(1 << 20))
+                    .ok_or_else(|| format!("--answer-memory: cannot read {mib:?} MiB"))?;
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -71,13 +84,13 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let token = std::env::var("COMMERCEDB_TOKEN").ok();
     let served = match dir {
         None => {
-            let service = start(MemoryStorage::new(), token.as_deref())?;
+            let service = start(MemoryStorage::new(), budget, token.as_deref())?;
             eprintln!("commerce-db: serving on {bound}, in memory: nothing survives exit");
             service.serve(listener).await
         }
         Some(dir) => {
             let storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
-            let service = start(storage, token.as_deref())?;
+            let service = start(storage, budget, token.as_deref())?;
             eprintln!("commerce-db: serving on {bound}, from {dir}");
             service.serve(listener).await
         }
@@ -86,8 +99,12 @@ async fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 /// A service on `storage`, with its first credential made if it has none.
-fn start<S: Storage + 'static>(storage: S, token: Option<&str>) -> Result<Service<S>, String> {
-    let service = Service::on(storage);
+fn start<S: Storage + 'static>(
+    storage: S,
+    budget: Budget,
+    token: Option<&str>,
+) -> Result<Service<S>, String> {
+    let service = Service::new(Engine::with_budget(Catalog::new(storage), budget));
     match service
         .bootstrap(token)
         .map_err(|error| format!("the first credential: {error}"))?

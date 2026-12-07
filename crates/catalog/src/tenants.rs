@@ -28,6 +28,9 @@ use crate::{Error, History, Result, layout, stored};
 /// sensible budget.
 pub const MAX_ANSWERS_SETTING: u64 = 1_000_000;
 
+/// The most bytes of answers a tenant may be given: 1 TiB, a typo guard.
+pub const MAX_ANSWER_BYTES_SETTING: u64 = 1 << 40;
+
 /// The highest write rate a tenant may be given, in operations a second.
 pub const MAX_WRITE_RATE_SETTING: u64 = 1_000_000;
 
@@ -65,6 +68,9 @@ pub enum TenantStatus {
 pub struct TenantSettings {
     /// Most answers it may keep, up to [`MAX_ANSWERS_SETTING`].
     pub max_answers: Option<u64>,
+    /// Most bytes its kept answers may take, up to
+    /// [`MAX_ANSWER_BYTES_SETTING`].
+    pub max_answer_bytes: Option<u64>,
     /// Most write operations a second, from 1 to
     /// [`MAX_WRITE_RATE_SETTING`]: its write quota.
     pub max_write_rate: Option<u64>,
@@ -90,6 +96,7 @@ impl<S: Storage> Catalog<S> {
                 changed_at: tx.allocate(RecordType::ConfigVersion)?,
                 max_write_rate: None,
                 max_stored_bytes: None,
+                max_answer_bytes: None,
             };
             tx.put(layout::tenant(id), &record)?;
             tx.put(
@@ -136,6 +143,13 @@ impl<S: Storage> Catalog<S> {
                 "max_answers must be at most {MAX_ANSWERS_SETTING}, got {max}"
             )));
         }
+        if let Some(max) = settings.max_answer_bytes
+            && max > MAX_ANSWER_BYTES_SETTING
+        {
+            return Err(Error::Invalid(format!(
+                "max_answer_bytes must be at most {MAX_ANSWER_BYTES_SETTING}, got {max}"
+            )));
+        }
         for (setting, value, most) in [
             (
                 "max_write_rate",
@@ -158,6 +172,7 @@ impl<S: Storage> Catalog<S> {
         }
         self.change_tenant(name, |record| {
             record.max_answers = settings.max_answers;
+            record.max_answer_bytes = settings.max_answer_bytes;
             record.max_write_rate = settings.max_write_rate;
             record.max_stored_bytes = settings.max_stored_bytes;
         })
@@ -287,6 +302,7 @@ fn tenant(id: TenantId, record: stored::TenantRecord) -> Result<Tenant> {
         status,
         settings: TenantSettings {
             max_answers: record.max_answers,
+            max_answer_bytes: record.max_answer_bytes,
             max_write_rate: record.max_write_rate,
             max_stored_bytes: record.max_stored_bytes,
         },

@@ -201,6 +201,7 @@ fn a_write_to_one_tenant_leaves_the_other_alone() {
 fn each_tenant_has_its_own_budget_and_loses_its_least_recently_read() {
     let (engine, acme, zeta) = engine(Budget {
         answers_per_tenant: 2,
+        ..Budget::default()
     });
     get(&engine, zeta, "p1");
     get(&engine, acme, "p1");
@@ -229,7 +230,7 @@ fn a_tenants_budget_changes_while_it_runs() {
     assert_eq!(engine.materialized(acme), 3);
 
     // Down to 2: the least recently read goes, at once.
-    engine.set_answer_budget(acme, 2);
+    engine.set_answer_budget(acme, 2, usize::MAX);
     assert_eq!(engine.materialized(acme), 2);
     assert_eq!(engine.tenant_stats(acme).budget, 2);
     assert_eq!(engine.stats().evicted, 1);
@@ -238,7 +239,7 @@ fn a_tenants_budget_changes_while_it_runs() {
     assert_eq!(engine.stats().hits - before.hits, 1);
 
     // 0 drops them all and keeps none; the other tenant keeps its own.
-    engine.set_answer_budget(acme, 0);
+    engine.set_answer_budget(acme, 0, usize::MAX);
     assert_eq!(engine.materialized(acme), 0);
     get(&engine, acme, "p1");
     assert_eq!(engine.materialized(acme), 0);
@@ -249,7 +250,7 @@ fn a_tenants_budget_changes_while_it_runs() {
     );
 
     // Back up: answers are kept again.
-    engine.set_answer_budget(acme, 10);
+    engine.set_answer_budget(acme, 10, usize::MAX);
     get(&engine, acme, "p1");
     assert_eq!(engine.materialized(acme), 1);
 }
@@ -646,4 +647,166 @@ fn write_to_visible_is_kept_per_tenant_from_when_the_write_arrived() {
     assert_eq!(seen.count(), 2);
     assert!(seen.max() >= Duration::from_millis(50));
     assert_eq!(engine.tenant_stats(zeta).write_to_visible, None);
+}
+
+/// `count` tenants named t0, t1…, each with size G and products p0… in
+/// category camisetas.
+fn many(budget: Budget, count: usize, products: usize) -> (Engine<MemoryStorage>, Vec<TenantId>) {
+    let catalog = Catalog::new(MemoryStorage::new());
+    let mut tenants = Vec::new();
+    for n in 0..count {
+        let t = catalog.create_tenant(&format!("t{n}")).unwrap();
+        catalog
+            .define_attribute(t, "size", AttributeKind::Enum)
+            .unwrap();
+        catalog.add_enum_value(t, "size", "G").unwrap();
+        for p in 0..products {
+            catalog
+                .put_product(t, &product(&format!("p{p}"), "Cotton", 1990))
+                .unwrap();
+        }
+        tenants.push(t);
+    }
+    (Engine::with_budget(catalog, budget), tenants)
+}
+
+/// What one product page costs to keep, measured.
+fn page_bytes() -> usize {
+    let (engine, tenants) = many(Budget::default(), 1, 1);
+    engine
+        .answer::<GetProduct>(tenants[0], &"p0".to_owned(), None)
+        .unwrap();
+    engine.tenant_stats(tenants[0]).kept_bytes
+}
+
+#[test]
+fn a_big_tenant_past_the_cap_gives_back_before_a_small_one_does() {
+    let page = page_bytes();
+    // Room for 40 pages in all; two tenants keep answers.
+    let (engine, tenants) = many(
+        Budget {
+            answer_bytes_total: 40 * page,
+            ..Budget::default()
+        },
+        2,
+        200,
+    );
+    let (small, big) = (tenants[0], tenants[1]);
+    for p in 0..5 {
+        engine
+            .answer::<GetProduct>(small, &format!("p{p}"), None)
+            .unwrap();
+    }
+    for p in 0..200 {
+        engine
+            .answer::<GetProduct>(big, &format!("p{p}"), None)
+            .unwrap();
+    }
+    let stats = engine.stats();
+    // Within one answer of the cap.
+    assert!(stats.answer_bytes as usize <= 40 * page + page, "{stats:?}");
+    assert!(stats.capped >= 150, "{stats:?}");
+    // The small tenant is under its fair share, 20 pages: it keeps all 5.
+    assert_eq!(engine.tenant_stats(small).kept, 5);
+    assert!(engine.tenant_stats(big).kept >= 30);
+    // The total is the sum of what the tenants report.
+    assert_eq!(
+        stats.answer_bytes as usize,
+        engine.tenant_stats(small).kept_bytes + engine.tenant_stats(big).kept_bytes
+    );
+}
+
+#[test]
+fn a_tenants_byte_budget_bounds_it_alone() {
+    let page = page_bytes();
+    let (engine, tenants) = many(Budget::default(), 2, 20);
+    // Ids differ in length: room for three pages and a half.
+    let budget = 3 * page + page / 2;
+    engine.set_answer_budget(tenants[0], usize::MAX, budget);
+    for p in 0..20 {
+        for &t in &tenants {
+            engine
+                .answer::<GetProduct>(t, &format!("p{p}"), None)
+                .unwrap();
+        }
+    }
+    let narrow = engine.tenant_stats(tenants[0]);
+    assert_eq!(narrow.kept, 3);
+    assert!(narrow.kept_bytes <= budget && narrow.byte_budget == budget);
+    assert_eq!(engine.tenant_stats(tenants[1]).kept, 20);
+}
+
+/// Across many tenants, a write drops answers of its own tenant only,
+/// whatever it changes — design §9, *Invalidation closure is
+/// tenant-bounded* — and a write past the closure cap clears its tenant
+/// alone.
+#[test]
+fn no_closure_drops_another_tenants_answer() {
+    let (engine, tenants) = many(Budget::default(), 12, 10);
+    let pages = |t| {
+        for p in 0..10 {
+            engine
+                .answer::<GetProduct>(t, &format!("p{p}"), None)
+                .unwrap();
+        }
+    };
+    for &t in &tenants {
+        pages(t);
+    }
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    for i in 0..300 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let writer = tenants[(seed % tenants.len() as u64) as usize];
+        let product = format!("p{}", (seed >> 8) % 10);
+        let before: Vec<usize> = tenants.iter().map(|&t| engine.materialized(t)).collect();
+        let ops = if i % 50 == 49 {
+            // More products than the closure cap has tags for: its tenant
+            // is cleared, rather than each tag looked up.
+            (0..4_200)
+                .map(|q| {
+                    WriteOp::UpsertProduct(self::product(&format!("q{q}"), &format!("v{i}"), 1990))
+                })
+                .collect()
+        } else {
+            vec![WriteOp::SetPrice {
+                sku: format!("{product}-G"),
+                price: Price {
+                    amount_minor: 1000 + i,
+                    currency: "BRL".into(),
+                },
+            }]
+        };
+        let cleared = ops.len() > 1;
+        engine
+            .apply(
+                writer,
+                &Request {
+                    idempotency_key: format!("w{i}"),
+                    ops,
+                },
+            )
+            .unwrap();
+        if cleared {
+            let closure = &engine.recent_closures(writer, 1)[0];
+            assert_eq!(
+                engine.materialized(writer),
+                0,
+                "{} tags",
+                closure.changed.len()
+            );
+        }
+        for (n, &t) in tenants.iter().enumerate() {
+            if t != writer {
+                assert_eq!(
+                    engine.materialized(t),
+                    before[n],
+                    "write {i} to {writer:?} touched {t:?}"
+                );
+            }
+        }
+        // Read the writer's pages back, so it has answers to lose.
+        pages(writer);
+    }
 }

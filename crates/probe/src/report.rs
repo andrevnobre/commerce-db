@@ -188,6 +188,16 @@ impl NeighboursReport {
             );
             let _ = write!(
                 json,
+                "\"small_kept\":{},\"small_kept_bytes\":{},\"answer_bytes\":{},\
+                 \"answer_bytes_cap\":{},\"capped\":{},",
+                side.small_kept.0,
+                side.small_kept.1,
+                side.answer_bytes.0,
+                side.answer_bytes.1,
+                side.small.engine.capped
+            );
+            let _ = write!(
+                json,
                 "\"pressure\":{{\"cache_hits\":{},\"cache_misses\":{},\"max_level0\":{},\
                  \"max_memtables\":{},\"delayed\":{},\"stopped\":{},\"busy\":{},\
                  \"held_ns\":{},\"logged\":{}}}}}",
@@ -290,6 +300,16 @@ impl fmt::Display for NeighboursReport {
             if let Some(bytes) = side.heap_per_tenant {
                 writeln!(f, "{name}: heap per small tenant {:.1} KiB", bytes / 1024.0)?;
             }
+            writeln!(
+                f,
+                "{name}: probed small tenants keep {} answers ({:.1} KiB); all answers {:.1} MiB \
+                 of a {:.1} MiB cap, {} pushed out by the cap",
+                side.small_kept.0,
+                side.small_kept.1 as f64 / 1024.0,
+                side.answer_bytes.0 as f64 / (1024.0 * 1024.0),
+                side.answer_bytes.1 as f64 / (1024.0 * 1024.0),
+                side.small.engine.capped
+            )?;
         }
         if let Some(big) = &self.beside.big {
             write!(

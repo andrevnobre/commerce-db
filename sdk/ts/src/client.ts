@@ -49,6 +49,8 @@ import { Version } from "./version.ts";
 export interface TenantSettings {
   /** Most answers the tenant may keep in memory, up to 1,000,000. */
   maxAnswers?: number;
+  /** Most bytes its kept answers may take, up to 2^40. Answers are kept while both limits allow. */
+  maxAnswerBytes?: number;
   /**
    * Its write quota, in operations a second (1 to 1,000,000): an `apply`
    * over it fails with `ResourceExhausted`, an import waits. Left out: no
@@ -174,6 +176,7 @@ export class Conn {
     const big = (n: number | undefined) => (n === undefined ? undefined : BigInt(n));
     const wire = {
       maxAnswers: big(settings.maxAnswers),
+      maxAnswerBytes: big(settings.maxAnswerBytes),
       maxWriteRate: big(settings.maxWriteRate),
       maxStoredBytes: big(settings.maxStoredBytes),
     };
@@ -200,6 +203,7 @@ export class Conn {
     }
     const settings = (s: TenantInfo["settings"]): TenantSettings => ({
       ...(s?.maxAnswers !== undefined && { maxAnswers: toNumber(s.maxAnswers) }),
+      ...(s?.maxAnswerBytes !== undefined && { maxAnswerBytes: toNumber(s.maxAnswerBytes) }),
       ...(s?.maxWriteRate !== undefined && { maxWriteRate: toNumber(s.maxWriteRate) }),
       ...(s?.maxStoredBytes !== undefined && { maxStoredBytes: toNumber(s.maxStoredBytes) }),
     });

@@ -68,6 +68,9 @@ pub(crate) struct TenantRecord {
     /// Bytes; unset: the node's default (#86).
     #[prost(uint64, optional, tag = "6")]
     pub max_stored_bytes: Option<u64>,
+    /// Bytes; unset: the node's default (#87).
+    #[prost(uint64, optional, tag = "7")]
+    pub max_answer_bytes: Option<u64>,
 }
 
 /// A tenant's status. Active is 0, so that a record without one is active.

@@ -2986,6 +2986,25 @@ export declare type EngineStats = Message<"commerce.v1.EngineStats"> & {
    * @generated from field: uint64 config_version = 14;
    */
   configVersion: bigint;
+
+  /**
+   * Bytes every tenant's kept answers take now, and the node's cap on them.
+   *
+   * @generated from field: uint64 answer_bytes = 15;
+   */
+  answerBytes: bigint;
+
+  /**
+   * @generated from field: uint64 answer_bytes_cap = 16;
+   */
+  answerBytesCap: bigint;
+
+  /**
+   * Answers pushed out to stay under that cap, out of evicted.
+   *
+   * @generated from field: uint64 capped = 17;
+   */
+  capped: bigint;
 };
 
 /**
@@ -3035,6 +3054,18 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
    * @generated from field: commerce.v1.TenantUsage usage = 5;
    */
   usage?: TenantUsage | undefined;
+
+  /**
+   * Bytes its kept answers take, and the most they may.
+   *
+   * @generated from field: uint64 kept_bytes = 6;
+   */
+  keptBytes: bigint;
+
+  /**
+   * @generated from field: uint64 budget_bytes = 7;
+   */
+  budgetBytes: bigint;
 };
 
 /**
@@ -3453,6 +3484,17 @@ export declare type TenantSettings = Message<"commerce.v1.TenantSettings"> & {
    * @generated from field: optional uint64 max_stored_bytes = 3;
    */
   maxStoredBytes?: bigint | undefined;
+
+  /**
+   * Most bytes its kept answers may take, up to 2^40; the node's default
+   * (64 MiB) when not set. Answers are kept while both this and
+   * max_answers allow; past either, the least recently read goes. The
+   * node also caps every tenant's answers together: past that cap, the
+   * tenant keeping the most gives back first.
+   *
+   * @generated from field: optional uint64 max_answer_bytes = 4;
+   */
+  maxAnswerBytes?: bigint | undefined;
 };
 
 /**
