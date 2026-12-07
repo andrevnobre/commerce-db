@@ -11,6 +11,7 @@ import {
   RecordKind as WireKind,
   Status as WireStatus,
   type GetRecordResponse,
+  type Latency as WireLatency,
   type Tag as WireTag,
 } from "./gen/commerce/v1/commerce_pb.js";
 import type { AttributeKind, Attributes, Price, Status } from "./types.ts";
@@ -105,6 +106,22 @@ export interface Closure {
   at: Date;
 }
 
+/**
+ * A distribution of durations since the server started, within 12.5%.
+ * Buckets only grow: subtract two readings bucket by bucket for what
+ * happened between them.
+ */
+export interface Latency {
+  count: number;
+  p50Ms: number;
+  p90Ms: number;
+  p99Ms: number;
+  p999Ms: number;
+  maxMs: number;
+  /** The buckets holding a sample, smallest first. */
+  buckets: { leMs: number; count: number }[];
+}
+
 /** What the engine has done, and one tenant's share. */
 export interface EngineStats {
   hits: number;
@@ -122,7 +139,17 @@ export interface EngineStats {
   computed: number;
   /** The server's config version: how many changes to tenants it has made. */
   configVersion: number;
-  tenant?: { kept: number; budget: number; remembered: number };
+  tenant?: {
+    kept: number;
+    budget: number;
+    remembered: number;
+    /**
+     * How long its writes took to be visible to every read, from when the
+     * server received each `apply` to its ack. Absent before its first
+     * write; imports are not counted.
+     */
+    writeToVisible?: Latency;
+  };
 }
 
 /** The answer to explain. */
@@ -315,8 +342,23 @@ export class Inspector {
           kept: toNumber(s.tenant.kept),
           budget: toNumber(s.tenant.budget),
           remembered: toNumber(s.tenant.remembered),
+          ...(s.tenant.writeToVisible && {
+            writeToVisible: latency(s.tenant.writeToVisible),
+          }),
         },
       }),
     };
   }
+}
+
+function latency(l: WireLatency): Latency {
+  return {
+    count: toNumber(l.count),
+    p50Ms: ms(l.p50Ns),
+    p90Ms: ms(l.p90Ns),
+    p99Ms: ms(l.p99Ns),
+    p999Ms: ms(l.p999Ns),
+    maxMs: ms(l.maxNs),
+    buckets: l.buckets.map((b) => ({ leMs: ms(b.leNs), count: toNumber(b.count) })),
+  };
 }

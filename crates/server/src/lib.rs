@@ -14,7 +14,9 @@
 //!   answers `UNIMPLEMENTED`.
 //! - **Inspection**: read-only answers for operators — tenants, records,
 //!   a record's stored keys, what an answer is made from, recent closures,
-//!   engine statistics. Every call is logged to standard error.
+//!   engine statistics, each tenant's write-to-visible latency. Behind the
+//!   `inspect` role, and every call audited — who, what, and the answer —
+//!   refused calls too (the `audit` module).
 //! - **Admin**: tenants and their settings — create, read, change,
 //!   suspend — until the control plane exists, and then for it.
 //!
@@ -29,10 +31,12 @@
 //! never stalls the threads that move bytes. The decisions behind this are
 //! in `docs/design.md` §14, *The wire protocol*.
 
+mod audit;
 mod auth;
 mod convert;
 mod failure;
 
+pub use audit::{Audit, AuditEntry, Stderr};
 pub use failure::error_detail;
 
 use std::collections::HashMap;
@@ -87,6 +91,8 @@ struct Inner<S> {
     tenants: Mutex<HashMap<String, Known>>,
     /// The credentials, by token hash, once loaded: see [`auth`].
     credentials: auth::Credentials,
+    /// Where Inspection calls are recorded: see [`audit`].
+    audit: Arc<dyn Audit>,
 }
 
 /// What a call needs to know of its tenant.
@@ -100,12 +106,18 @@ pub(crate) struct Known {
 }
 
 impl<S: Storage + 'static> Service<S> {
-    /// A service over `engine`.
+    /// A service over `engine`, auditing to standard error.
     pub fn new(engine: Engine<S>) -> Service<S> {
+        Service::audited(engine, Arc::new(Stderr))
+    }
+
+    /// A service over `engine`, recording every Inspection call in `audit`.
+    pub fn audited(engine: Engine<S>, audit: Arc<dyn Audit>) -> Service<S> {
         Service(Arc::new(Inner {
             engine,
             tenants: Mutex::new(HashMap::new()),
             credentials: auth::Credentials::default(),
+            audit,
         }))
     }
 
@@ -159,6 +171,47 @@ impl<S: Storage + 'static> Service<S> {
         tokio::task::spawn_blocking(move || {
             let caller = inner.authenticate(token.as_deref())?;
             work(&inner, &caller)
+        })
+        .await
+        .map_err(|error| Status::internal(format!("the call did not finish: {error}")))?
+    }
+
+    /// As [`Service::blocking`], for an Inspection call: once it is
+    /// decided — answered, refused, or failed — records it in the audit,
+    /// with its caller if the token was known. `what` says what it asked
+    /// for, read from the request before the work takes it.
+    async fn inspected<T: Send + 'static>(
+        &self,
+        token: Option<String>,
+        call: &'static str,
+        tenant: String,
+        what: String,
+        work: impl FnOnce(&Inner<S>, &auth::Caller) -> Result<T, Status> + Send + 'static,
+    ) -> Result<T, Status> {
+        let inner = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || {
+            let (caller, result) = match inner.authenticate(token.as_deref()) {
+                Err(status) => (None, Err(status)),
+                Ok(caller) => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        work(&inner, &caller)
+                    }))
+                    .unwrap_or_else(|_| Err(Status::internal("the call did not finish")));
+                    (Some(caller), result)
+                }
+            };
+            let outcome = match &result {
+                Ok(_) => tonic::Code::Ok,
+                Err(status) => status.code(),
+            };
+            inner.audit.record(&AuditEntry::new(
+                call,
+                caller.as_ref(),
+                tenant,
+                what,
+                outcome,
+            ));
+            result
         })
         .await
         .map_err(|error| Status::internal(format!("the call did not finish: {error}")))?
@@ -583,18 +636,22 @@ impl<S: Storage + 'static> Writes for Service<S> {
     }
 
     async fn apply(&self, call: Call<proto::ApplyRequest>) -> Result<Response<proto::Ack>, Status> {
+        // Write-to-visible starts here: the wait for a blocking thread and
+        // for the tenant's write lock is part of what a client feels.
+        let received = std::time::Instant::now();
         let (token, request) = auth::split(call);
         let ops = convert::ops(request.ops)?;
         self.blocking(token, move |service, caller| {
             let tenant = service.tenant(caller, Role::Write, &request.tenant)?;
             let ack = service
                 .engine
-                .apply(
+                .apply_received(
                     tenant,
                     &Request {
                         idempotency_key: request.idempotency_key,
                         ops,
                     },
+                    received,
                 )
                 .map_err(failure::from_shapes)?;
             Ok(Response::new(convert::ack(&ack, service.history(tenant)?)))
@@ -781,12 +838,6 @@ impl<S: Storage + 'static> Admin for Service<S> {
     }
 }
 
-/// Logs an inspection call: who read what. A line on standard error until
-/// there are credentials to name the caller.
-fn audit(call: &str, tenant: &str, what: impl std::fmt::Display) {
-    eprintln!("commerce-db: inspect {call} tenant={tenant:?} {what}");
-}
-
 #[tonic::async_trait]
 impl<S: Storage + 'static> Inspection for Service<S> {
     async fn list_tenants(
@@ -794,27 +845,32 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         call: Call<proto::ListTenantsRequest>,
     ) -> Result<Response<proto::ListTenantsResponse>, Status> {
         let (token, _) = auth::split(call);
-        audit("list_tenants", "", "");
-        self.blocking(token, |service, caller| {
-            if !caller.credential().has(Role::Inspect) {
-                return Err(Status::permission_denied(format!(
-                    "credential {:?} may not inspect",
-                    caller.credential().name
-                )));
-            }
-            let tenants = service
-                .engine
-                .catalog()
-                .tenants()
-                .map_err(failure::from_catalog)?;
-            Ok(Response::new(proto::ListTenantsResponse {
-                names: tenants
-                    .into_iter()
-                    .filter(|&(_, id)| Inner::<S>::covers(caller, id))
-                    .map(|(name, _)| name)
-                    .collect(),
-            }))
-        })
+        self.inspected(
+            token,
+            "list_tenants",
+            String::new(),
+            String::new(),
+            |service, caller| {
+                if !caller.credential().has(Role::Inspect) {
+                    return Err(Status::permission_denied(format!(
+                        "credential {:?} may not inspect",
+                        caller.credential().name
+                    )));
+                }
+                let tenants = service
+                    .engine
+                    .catalog()
+                    .tenants()
+                    .map_err(failure::from_catalog)?;
+                Ok(Response::new(proto::ListTenantsResponse {
+                    names: tenants
+                        .into_iter()
+                        .filter(|&(_, id)| Inner::<S>::covers(caller, id))
+                        .map(|(name, _)| name)
+                        .collect(),
+                }))
+            },
+        )
         .await
     }
 
@@ -825,37 +881,39 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         let (token, request) = auth::split(call);
         let kind = convert::record_kind(request.kind)?;
         let limit = request.limit.clamp(1, catalog::MAX_RECORDS_PAGE as u32) as usize;
-        audit(
+        let what = format!("kind={kind:?} after={:?}", request.after);
+        self.inspected(
+            token,
             "list_records",
-            &request.tenant,
-            format_args!("kind={kind:?} after={:?}", request.after),
-        );
-        self.blocking(token, move |service, caller| {
-            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
-            let after = (!request.after.is_empty()).then_some(request.after.as_str());
-            let records = service
-                .engine
-                .catalog()
-                .read(tenant)
-                .and_then(|reader| reader.records(kind, after, limit))
-                .map_err(failure::from_catalog)?;
-            let next = if records.len() == limit {
-                records.last().map(|r| r.id.clone()).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            Ok(Response::new(proto::ListRecordsResponse {
-                records: records
-                    .into_iter()
-                    .map(|r| proto::RecordSummary {
-                        id: r.id,
-                        label: r.label,
-                        detail: r.detail,
-                    })
-                    .collect(),
-                next,
-            }))
-        })
+            request.tenant.clone(),
+            what,
+            move |service, caller| {
+                let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
+                let after = (!request.after.is_empty()).then_some(request.after.as_str());
+                let records = service
+                    .engine
+                    .catalog()
+                    .read(tenant)
+                    .and_then(|reader| reader.records(kind, after, limit))
+                    .map_err(failure::from_catalog)?;
+                let next = if records.len() == limit {
+                    records.last().map(|r| r.id.clone()).unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                Ok(Response::new(proto::ListRecordsResponse {
+                    records: records
+                        .into_iter()
+                        .map(|r| proto::RecordSummary {
+                            id: r.id,
+                            label: r.label,
+                            detail: r.detail,
+                        })
+                        .collect(),
+                    next,
+                }))
+            },
+        )
         .await
     }
 
@@ -865,48 +923,50 @@ impl<S: Storage + 'static> Inspection for Service<S> {
     ) -> Result<Response<proto::GetRecordResponse>, Status> {
         let (token, request) = auth::split(call);
         let kind = convert::record_kind(request.kind)?;
-        audit(
+        let what = format!("kind={kind:?} id={:?}", request.id);
+        self.inspected(
+            token,
             "get_record",
-            &request.tenant,
-            format_args!("kind={kind:?} id={:?}", request.id),
-        );
-        self.blocking(token, move |service, caller| {
-            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
-            let reader = service
-                .engine
-                .catalog()
-                .read(tenant)
+            request.tenant.clone(),
+            what,
+            move |service, caller| {
+                let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
+                let reader = service
+                    .engine
+                    .catalog()
+                    .read(tenant)
+                    .map_err(failure::from_catalog)?;
+                let entries = reader
+                    .raw(kind, &request.id)
+                    .map_err(failure::from_catalog)?
+                    .ok_or_else(|| Status::not_found(format!("{kind:?} {:?}", request.id)))?;
+                // From the same snapshot as the keys.
+                let record = match kind {
+                    catalog::RecordKind::Product => reader
+                        .product(&request.id)
+                        .map(|r| r.map(convert::Record::Product)),
+                    catalog::RecordKind::Category => reader
+                        .category(&request.id)
+                        .map(|r| r.map(convert::Record::Category)),
+                    catalog::RecordKind::Attribute => reader
+                        .attribute(&request.id)
+                        .map(|r| r.map(convert::Record::Attribute)),
+                }
                 .map_err(failure::from_catalog)?;
-            let entries = reader
-                .raw(kind, &request.id)
-                .map_err(failure::from_catalog)?
-                .ok_or_else(|| Status::not_found(format!("{kind:?} {:?}", request.id)))?;
-            // From the same snapshot as the keys.
-            let record = match kind {
-                catalog::RecordKind::Product => reader
-                    .product(&request.id)
-                    .map(|r| r.map(convert::Record::Product)),
-                catalog::RecordKind::Category => reader
-                    .category(&request.id)
-                    .map(|r| r.map(convert::Record::Category)),
-                catalog::RecordKind::Attribute => reader
-                    .attribute(&request.id)
-                    .map(|r| r.map(convert::Record::Attribute)),
-            }
-            .map_err(failure::from_catalog)?;
-            Ok(Response::new(proto::GetRecordResponse {
-                record: record.map(convert::record),
-                entries: entries
-                    .into_iter()
-                    .map(|e| proto::RawEntry {
-                        key: e.key,
-                        key_bytes: e.key_bytes,
-                        value: e.value,
-                        value_size: u32::try_from(e.value_size).unwrap_or(u32::MAX),
-                    })
-                    .collect(),
-            }))
-        })
+                Ok(Response::new(proto::GetRecordResponse {
+                    record: record.map(convert::record),
+                    entries: entries
+                        .into_iter()
+                        .map(|e| proto::RawEntry {
+                            key: e.key,
+                            key_bytes: e.key_bytes,
+                            value: e.value,
+                            value_size: u32::try_from(e.value_size).unwrap_or(u32::MAX),
+                        })
+                        .collect(),
+                }))
+            },
+        )
         .await
     }
 
@@ -919,35 +979,41 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         let shape = request
             .shape
             .ok_or_else(|| Status::invalid_argument("no shape to explain"))?;
-        audit("explain_answer", &request.tenant, format_args!("{shape:?}"));
-        self.blocking(token, move |service, caller| {
-            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
-            let engine = &service.engine;
-            let explanation = match shape {
-                Asked::GetProduct(r) => engine.explain::<GetProduct>(tenant, &r.product),
-                Asked::ListCategoryPage(r) => engine.explain::<ListCategoryPage>(
-                    tenant,
-                    &PageParams {
-                        category: r.category,
-                        page: r.page,
-                        size: r.size,
-                    },
-                ),
-                Asked::RelatedBlock(r) => engine.explain::<RelatedBlock>(
-                    tenant,
-                    &RelatedParams {
-                        product: r.product,
-                        limit: r.limit,
-                    },
-                ),
-            }
-            .map_err(failure::from_shapes)?;
-            Ok(Response::new(proto::Explanation {
-                kept: explanation.kept,
-                version: convert::version(explanation.version, service.history(tenant)?),
-                tags: explanation.tags.iter().map(convert::tag).collect(),
-            }))
-        })
+        let what = format!("{shape:?}");
+        self.inspected(
+            token,
+            "explain_answer",
+            request.tenant.clone(),
+            what,
+            move |service, caller| {
+                let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
+                let engine = &service.engine;
+                let explanation = match shape {
+                    Asked::GetProduct(r) => engine.explain::<GetProduct>(tenant, &r.product),
+                    Asked::ListCategoryPage(r) => engine.explain::<ListCategoryPage>(
+                        tenant,
+                        &PageParams {
+                            category: r.category,
+                            page: r.page,
+                            size: r.size,
+                        },
+                    ),
+                    Asked::RelatedBlock(r) => engine.explain::<RelatedBlock>(
+                        tenant,
+                        &RelatedParams {
+                            product: r.product,
+                            limit: r.limit,
+                        },
+                    ),
+                }
+                .map_err(failure::from_shapes)?;
+                Ok(Response::new(proto::Explanation {
+                    kept: explanation.kept,
+                    version: convert::version(explanation.version, service.history(tenant)?),
+                    tags: explanation.tags.iter().map(convert::tag).collect(),
+                }))
+            },
+        )
         .await
     }
 
@@ -956,27 +1022,29 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         call: Call<proto::RecentClosuresRequest>,
     ) -> Result<Response<proto::RecentClosuresResponse>, Status> {
         let (token, request) = auth::split(call);
-        audit(
+        let what = format!("limit={}", request.limit);
+        self.inspected(
+            token,
             "recent_closures",
-            &request.tenant,
-            format_args!("limit={}", request.limit),
-        );
-        self.blocking(token, move |service, caller| {
-            let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
-            let history = service.history(tenant)?;
-            let limit = match request.limit {
-                0 => shapes::RECENT_CLOSURES,
-                limit => limit as usize,
-            };
-            Ok(Response::new(proto::RecentClosuresResponse {
-                closures: service
-                    .engine
-                    .recent_closures(tenant, limit)
-                    .iter()
-                    .map(|closure| convert::closure(closure, history))
-                    .collect(),
-            }))
-        })
+            request.tenant.clone(),
+            what,
+            move |service, caller| {
+                let tenant = service.managed(caller, Role::Inspect, &request.tenant)?;
+                let history = service.history(tenant)?;
+                let limit = match request.limit {
+                    0 => shapes::RECENT_CLOSURES,
+                    limit => limit as usize,
+                };
+                Ok(Response::new(proto::RecentClosuresResponse {
+                    closures: service
+                        .engine
+                        .recent_closures(tenant, limit)
+                        .iter()
+                        .map(|closure| convert::closure(closure, history))
+                        .collect(),
+                }))
+            },
+        )
         .await
     }
 
@@ -985,36 +1053,41 @@ impl<S: Storage + 'static> Inspection for Service<S> {
         call: Call<proto::GetStatsRequest>,
     ) -> Result<Response<proto::EngineStats>, Status> {
         let (token, request) = auth::split(call);
-        audit("get_stats", &request.tenant, "");
-        self.blocking(token, move |service, caller| {
-            // The engine's own counters add up every tenant's work: only a
-            // credential over every tenant sees them. A narrower one gets
-            // its tenant's share alone.
-            let everything = service.over_all(caller, Role::Inspect);
-            let tenant = match request.tenant.as_str() {
-                "" => {
-                    everything.clone()?;
-                    None
+        self.inspected(
+            token,
+            "get_stats",
+            request.tenant.clone(),
+            String::new(),
+            move |service, caller| {
+                // The engine's own counters add up every tenant's work: only a
+                // credential over every tenant sees them. A narrower one gets
+                // its tenant's share alone.
+                let everything = service.over_all(caller, Role::Inspect);
+                let tenant = match request.tenant.as_str() {
+                    "" => {
+                        everything.clone()?;
+                        None
+                    }
+                    name => Some(service.engine.tenant_stats(service.managed(
+                        caller,
+                        Role::Inspect,
+                        name,
+                    )?)),
+                };
+                if everything.is_err() {
+                    return Ok(Response::new(convert::stats(
+                        &shapes::Stats::default(),
+                        tenant,
+                        0,
+                    )));
                 }
-                name => Some(service.engine.tenant_stats(service.managed(
-                    caller,
-                    Role::Inspect,
-                    name,
-                )?)),
-            };
-            if everything.is_err() {
-                return Ok(Response::new(convert::stats(
-                    &shapes::Stats::default(),
+                Ok(Response::new(convert::stats(
+                    &service.engine.stats(),
                     tenant,
-                    0,
-                )));
-            }
-            Ok(Response::new(convert::stats(
-                &service.engine.stats(),
-                tenant,
-                service.config_version()?,
-            )))
-        })
+                    service.config_version()?,
+                )))
+            },
+        )
         .await
     }
 }

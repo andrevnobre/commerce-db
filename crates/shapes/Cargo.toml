@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 catalog = { path = "../catalog" }
+measure = { path = "../measure" }
 storage = { path = "../storage" }
 thiserror = "2.0.21"
 

@@ -144,6 +144,10 @@ func TestAgainstTheServer(t *testing.T) {
 	if err != nil || stats.Tenant == nil || stats.Closures == 0 {
 		t.Fatalf("stats %v, %v", stats, err)
 	}
+	// Every apply above took time to be visible, counted for the store.
+	if v := stats.Tenant.WriteToVisible; v == nil || v.Count == 0 || v.P99Ns > v.MaxNs {
+		t.Fatalf("write-to-visible %v", v)
+	}
 
 	// Settings apply at once; a suspended store is refused, then served.
 	one := uint64(1)

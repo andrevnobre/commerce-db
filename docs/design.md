@@ -2455,7 +2455,7 @@ queries ([§7](#inspection-replaces-the-ad-hoc-query)), as an
    when it is served.
 5. **Every call is logged** to standard error with the tenant and what was
    read, until credentials exist to name the caller and give inspection
-   its own role. The SDKs put it on a separate `Inspector`, so code that
+   its own role (both done since: see *The inspection audit*, below). The SDKs put it on a separate `Inspector`, so code that
    only reads shapes never sees it.
 
 ### The demo store
@@ -3016,6 +3016,54 @@ wrong role on one call, the scope or the "every tenant" check skipped,
 `NOT_FOUND` for a tenant outside the scope, a call that forgot the check
 — each fail it.
 
+### The inspection audit and write-to-visible per tenant
+
+Inspection is read-only, behind its own role, and audited
+([§7](#inspection-replaces-the-ad-hoc-query)); the role came with
+credentials ([§14](#credentials-and-roles)). Issue #84 adds the audit that
+names the caller and has the node report each tenant's write-to-visible
+latency itself. Four decisions:
+
+1. **The audit is a line on standard error,** one per Inspection call,
+   for the platform to collect and keep where the node cannot change it.
+   A file would make the server own rotation and disk space, beside the
+   data it audits; storage would make every inspection a write competing
+   with the tenant's own. The sink is a trait, so a test — or later a
+   provider — can take the entries instead.
+2. **An entry is written once the call is decided,** not before: the
+   credential's name (the service) and id (names repeat when a token is
+   rotated), the tenant, what was asked, and the outcome as a gRPC code.
+   Refused calls are audited too, and calls with no credential or an
+   unknown one as `caller=none`: a burst of those is what an audit is for.
+   The token is never written; every value a caller chose is quoted and
+   escaped, so a tenant name with a line break cannot forge an entry.
+3. **Inside the node, write-to-visible is the time to the ack.** The
+   closure runs before the acknowledgement
+   ([§14](#the-invalidation-closure)), so nothing reads the write stale
+   after it: from the moment the server received an `Apply` to its ack —
+   the wait for a blocking thread and the tenant's write lock, the durable
+   write, the closure — is the latency the node can see. The network
+   before the server, and the first read recomputing a dropped answer,
+   are outside it; the probe ([§17](#the-write-to-visible-probe)) stays
+   the black-box check that the inside number is not wrong. A retry's
+   replayed answer is not counted; imports are not either, since a chunk
+   of thousands is not a write a shopper waits for.
+4. **Kept per tenant in a coarse histogram, since the node started.** The
+   probe's histogram is 58 KiB, three times what a small tenant costs
+   ([§17](#the-neighbours-benchmark)); with 8 buckets per power of two
+   instead of 128, percentiles are within 12.5% in 3.9 KiB, made on the
+   tenant's first write. `GetStats` reports the count, p50 to p99.9 and
+   the maximum, and the non-empty buckets: they only grow, so a tool
+   subtracts two readings for what happened between them, as with
+   Prometheus counters, and the node keeps no clock or window.
+
+**The test that settles it** is the generated one of
+[§14](#credentials-and-roles), extended: of its 756 calls and the 44
+without a credential, every Inspection call leaves exactly one entry with
+its credential's name, tenant and outcome, and no other call leaves one.
+Auditing before the check, or recording every call as answered, each fail
+it.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3404,8 +3452,9 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How the term index switches analyzer versions without a window of
   missing results (#51; see *Text analysis* in
   [§14](#14-structures-above-the-storage-layer))
-- How write-to-visible latency is observed in production, so a provider can see
-  it per tenant rather than trust the benchmark
+- How a provider watches write-to-visible latency across nodes: each node
+  reports its tenants' since #84 ([§14](#the-inspection-audit-and-write-to-visible-per-tenant)),
+  but nothing yet scrapes it, alerts on it, or adds the network in front
   ([§5.1](#51-write-to-visible-latency-primary))
 - Whether writes should share a sync (group commit), now that the probe
   shows the sync capping one tenant at a few hundred writes a second on a

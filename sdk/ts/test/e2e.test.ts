@@ -99,6 +99,9 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     assert.ok(latest && latest.changed.some((t) => t.kind === "related"));
     const stats = await inspector.stats(tenant);
     assert.ok(stats.closures > 0 && stats.tenant !== undefined);
+    // Every apply above took time to be visible, counted for the store.
+    const visible = stats.tenant?.writeToVisible;
+    assert.ok(visible && visible.count > 0 && visible.p99Ms <= visible.maxMs);
 
     // Settings apply at once; a suspended store is refused, then served.
     const set = await conn.setTenantSettings(tenant, { maxAnswers: 1 });

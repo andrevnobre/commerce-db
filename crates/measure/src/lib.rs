@@ -7,7 +7,7 @@ mod rng;
 
 use std::time::Duration;
 
-pub use histogram::Histogram;
+pub use histogram::{Coarse, Distribution, Histogram};
 pub use rng::{Rng, Zipf};
 
 /// The quantiles every latency distribution is reported at, with their

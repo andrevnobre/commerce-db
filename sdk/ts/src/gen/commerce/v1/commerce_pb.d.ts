@@ -2976,6 +2976,16 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
    * @generated from field: uint64 remembered = 3;
    */
   remembered: bigint;
+
+  /**
+   * How long its writes took to be visible to every read, from when the
+   * node received each Apply to its acknowledgement — the closure runs
+   * before it, so nothing is seen stale after. Since the node started;
+   * absent before the tenant's first write. Imports are not counted.
+   *
+   * @generated from field: optional commerce.v1.Latency write_to_visible = 4;
+   */
+  writeToVisible?: Latency | undefined;
 };
 
 /**
@@ -2983,6 +2993,87 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
  * Use `create(TenantStatsSchema)` to create a new message.
  */
 export declare const TenantStatsSchema: GenMessage<TenantStats>;
+
+/**
+ * A distribution of durations, since the node started. Percentiles are
+ * within 12.5% of the truth. The buckets only grow: subtract two readings
+ * bucket by bucket for what happened between them.
+ *
+ * @generated from message commerce.v1.Latency
+ */
+export declare type Latency = Message<"commerce.v1.Latency"> & {
+  /**
+   * How many samples.
+   *
+   * @generated from field: uint64 count = 1;
+   */
+  count: bigint;
+
+  /**
+   * @generated from field: uint64 p50_ns = 2;
+   */
+  p50Ns: bigint;
+
+  /**
+   * @generated from field: uint64 p90_ns = 3;
+   */
+  p90Ns: bigint;
+
+  /**
+   * @generated from field: uint64 p99_ns = 4;
+   */
+  p99Ns: bigint;
+
+  /**
+   * @generated from field: uint64 p999_ns = 5;
+   */
+  p999Ns: bigint;
+
+  /**
+   * The largest, exactly.
+   *
+   * @generated from field: uint64 max_ns = 6;
+   */
+  maxNs: bigint;
+
+  /**
+   * The buckets holding a sample, smallest first.
+   *
+   * @generated from field: repeated commerce.v1.LatencyBucket buckets = 7;
+   */
+  buckets: LatencyBucket[];
+};
+
+/**
+ * Describes the message commerce.v1.Latency.
+ * Use `create(LatencySchema)` to create a new message.
+ */
+export declare const LatencySchema: GenMessage<Latency>;
+
+/**
+ * @generated from message commerce.v1.LatencyBucket
+ */
+export declare type LatencyBucket = Message<"commerce.v1.LatencyBucket"> & {
+  /**
+   * The largest duration the bucket holds.
+   *
+   * @generated from field: uint64 le_ns = 1;
+   */
+  leNs: bigint;
+
+  /**
+   * How many samples it holds.
+   *
+   * @generated from field: uint64 count = 2;
+   */
+  count: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.LatencyBucket.
+ * Use `create(LatencyBucketSchema)` to create a new message.
+ */
+export declare const LatencyBucketSchema: GenMessage<LatencyBucket>;
 
 /**
  * @generated from message commerce.v1.CreateCredentialRequest
@@ -3625,8 +3716,10 @@ export declare const Invalidations: GenService<{
  * the ad-hoc query"): which tenants and records exist, what a record looks
  * like as stored, what an answer is made from, and what recent writes
  * dropped. A closed set of questions, never a query language: no call
- * takes a key range or a predicate. Every call is logged. It will sit
- * behind its own role once credentials exist; storefronts never need it.
+ * takes a key range or a predicate. Every call is audited once decided —
+ * the credential's name and id, the tenant, what was asked, and the
+ * outcome — refused calls and calls without a credential too; the token
+ * never. Storefronts never need it.
  * Role: inspect, for the tenant named. ListTenants lists the tenants the
  * credential covers; GetStats without a tenant, which adds up every
  * tenant's work, needs a credential over every tenant.

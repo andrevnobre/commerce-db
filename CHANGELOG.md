@@ -36,6 +36,16 @@ SDKs without notice: nothing here is for production yet.
   `--allow-plaintext`: TLS belongs to a proxy. Both SDKs take a token
   (`WithToken`, `{ token }`), and the demo store sends
   `COMMERCEDB_TOKEN` (#83).
+- The inspection audit names its caller: one line on standard error per
+  Inspection call, written once the call is decided, with the
+  credential's name and id, the tenant, what was asked and the outcome —
+  refused calls and calls without a credential too, never the token. The
+  server's library takes another sink (`Service::audited`) (#84).
+- Write-to-visible per tenant, from the node itself: from when an `Apply`
+  arrives to its ack, kept per tenant since the server started, within
+  12.5%. `GetStats` reports it as `write_to_visible` — count, p50 to
+  p99.9, maximum and buckets — and both SDKs and the demo store's Inspect
+  page show it (#84).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every
