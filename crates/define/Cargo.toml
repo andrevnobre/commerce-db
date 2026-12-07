@@ -1,0 +1,18 @@
+[package]
+name = "define"
+version = "0.0.0"
+description = "The shape language: `DEFINE SHAPE` text parsed into a syntax tree, printed back, with errors that point"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = "1.12.0"

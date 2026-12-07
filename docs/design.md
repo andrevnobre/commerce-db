@@ -383,6 +383,42 @@ DEFINE SHAPE related_block (product_id, limit) AS
 Domain verbs (`IN CATEGORY`, `TRAVERSE`, `MATCHES`) rather than joins, because
 the engine must recognize the access pattern to derive dependencies from it.
 
+The grammar, as the parser reads it (#101). Keywords are case-insensitive;
+names are case-sensitive; `[ ]` is optional, `{ }` repeats, `|` is a
+choice:
+
+```
+shape      = 'DEFINE' 'SHAPE' name '(' [ name { ',' name } ] ')'
+             [ 'DESCRIPTION' string ] 'AS' body [ ';' ] ;
+body       = select | traverse ;
+select     = 'SELECT' fields 'FROM' name
+             [ 'WHERE' condition { 'AND' condition } ]
+             [ 'ORDER' 'BY' order { ',' order } ] [ size ] ;
+traverse   = 'TRAVERSE' name 'FROM' value
+             [ 'ORDER' 'BY' order { ',' order } ] [ size ] ;
+fields     = '*' | path { ',' path } ;
+condition  = name 'IN' 'CATEGORY' [ 'TREE' ] value
+           | name 'MATCHES' 'TEXT' value
+           | name 'MATCHES' value
+           | path '=' value
+           | path 'IN' ( '(' value { ',' value } ')' | parameter )
+           | path 'BETWEEN' value 'AND' value
+           | 'PURCHASABLE'
+           | '(' condition { 'AND' condition } ')' ;
+order      = ( path | name ) [ 'ASC' | 'DESC' ] ;
+size       = 'LIMIT' value | 'PAGE' value 'SIZE' value ;
+path       = name { '.' name } [ '[' value ']' ] ;
+value      = parameter | string | number | 'TRUE' | 'FALSE' ;
+parameter  = '$' name ;
+string     = "'" { any character, '' for a quote } "'" ;
+number     = [ '-' ] digit { digit } [ '.' digit { digit } ] ;
+```
+
+Comments run from `--` to the end of the line. What a shape may *mean* —
+which entities, fields, orders and sizes, and which parameters take which
+types — is the checker's, not the grammar's
+([§14](#the-shape-language)).
+
 ### Managing the SQL-familiarity risk
 
 The cost of SQL flavour is that it implies full SQL support, and every
@@ -3241,6 +3277,56 @@ allocator mattered as much, and nothing says they cost anything. The
 paragraphs above stand as what was believed at the time; the
 `F_FULLFSYNC` cost is real, but it is not what kept the ratio at 3.
 
+
+### The shape language
+
+Registered shapes are written as text ([§7](#the-registration-dsl)) and
+parsed into a syntax tree by the `define` crate (#101). The parser knows
+form only; meaning is the checker's (#102). Six decisions:
+
+1. **A hand-written recursive descent parser**, one function per rule
+   of the grammar, over a separate lexer. No parser library or
+   generator: the language is small (the parser is under 1,000 lines with its comments), and
+   its error messages are a feature ([§7](#managing-the-sql-familiarity-risk))
+   that a library's own style would get in the way of. It is also what
+   most compilers do, for the same reason.
+2. **The parser recognizes the SQL it refuses.** Joins (`JOIN`, `FROM a,
+   b`), `OR`, `NOT`, `GROUP BY`, `HAVING`, function calls such as
+   `COUNT(…)`, subqueries and `EXISTS`, `DISTINCT`, `UNION`/`INTERSECT`/
+   `EXCEPT`, `OFFSET`, comparisons other than `=`, `LIKE`, `IS NULL`,
+   arithmetic and `AS` are parsed into `Unsupported` nodes holding the
+   text as written, and the parser carries on. The checker turns each
+   into a refusal that names it and the alternative; stopping at it
+   would read as a typo. Skipping one counts parentheses rather than
+   recursing.
+3. **Lexical rules from SQL, where a SQL reader would look.** Keywords
+   in any case; names case-sensitive; strings in single quotes with `''`
+   for a quote; `--` comments; numbers kept as written, never as floats,
+   so `12.50` stays exact until the checker knows its unit. A keyword is
+   still a name after `$` or a dot and in the header, so `$limit` and
+   `product.size` are legal.
+4. **Parameters are declared by name only** — `(category, limit)`, as
+   in the design's examples — and their types follow from where they are
+   used, which the checker works out. Using an undeclared parameter, or
+   declaring one twice, is a parse error: that is form.
+5. **One error, pointing at the text.** The first error stops the
+   parser; it carries a byte span, shown as line and column (in
+   characters, not bytes) with the span underlined. Shapes are a few
+   lines long; reporting several errors is worth more in the checker,
+   where they are independent. A shape is at most 16 KiB, and
+   conditions nest at most 16 parentheses deep, so no text can make the
+   parser run long or overflow its stack.
+6. **A canonical printed form.** A tree prints back as text with
+   keywords upper-case and one clause per line, and parsing that gives
+   the same tree: spans take no part in equality. Introspection can show
+   a shape in that form whatever its author's layout.
+
+**Tests.** The design's examples and every condition parse to the
+expected trees; each kind of mistake gives its message at its place;
+each unsupported construct is named; 512 generated trees print and
+parse back equal; random text and random token soup never panic.
+Planting bugs — the printer dropping `TREE`, `OR` not recorded — fails
+them.
 
 ## 15. Behaviour under load
 
