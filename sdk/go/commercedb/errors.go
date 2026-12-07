@@ -3,6 +3,7 @@ package commercedb
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -25,6 +26,18 @@ type Error struct {
 	InsufficientStock *InsufficientStock
 	// TenantSuspended is set when the call's tenant is suspended.
 	TenantSuspended bool
+	// QuotaExceeded is set when the tenant is over a quota
+	// (ResourceExhausted).
+	QuotaExceeded *QuotaExceeded
+}
+
+// QuotaExceeded says which quota a call went over.
+type QuotaExceeded struct {
+	// Quota is pb.Quota_QUOTA_WRITE_RATE or pb.Quota_QUOTA_STORED_BYTES.
+	Quota pb.Quota
+	// RetryAfter is how long to wait before sending the same call again;
+	// 0 when waiting alone will not help.
+	RetryAfter time.Duration
 }
 
 // InsufficientStock is what an oversell found.
@@ -78,6 +91,12 @@ func convert(err error) error {
 		}
 		if d.GetTenantSuspended() != nil {
 			e.TenantSuspended = true
+		}
+		if q := d.GetQuotaExceeded(); q != nil {
+			e.QuotaExceeded = &QuotaExceeded{
+				Quota:      q.GetQuota(),
+				RetryAfter: time.Duration(q.GetRetryAfterMs()) * time.Millisecond,
+			}
 		}
 	}
 	return e

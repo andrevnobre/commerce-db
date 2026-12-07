@@ -12,6 +12,7 @@ import {
   Status as WireStatus,
   type GetRecordResponse,
   type Latency as WireLatency,
+  type TenantUsage as WireTenantUsage,
   type Tag as WireTag,
 } from "./gen/commerce/v1/commerce_pb.js";
 import type { AttributeKind, Attributes, Price, Status } from "./types.ts";
@@ -149,7 +150,24 @@ export interface EngineStats {
      * write; imports are not counted.
      */
     writeToVisible?: Latency;
+    /** What it uses of its quotas. */
+    usage: TenantUsage;
   };
+}
+
+/** What a tenant uses of its quotas. */
+export interface TenantUsage {
+  /** About how many bytes its data takes, older versions not yet compacted included; at most a second old. */
+  storedBytes: number;
+  /** Its quotas in effect; left out: no limit. */
+  maxStoredBytes?: number;
+  maxWriteRate?: number;
+  /** Operations it may write at once now; negative while it pays back a large request. */
+  writeTokens: number;
+  /** Since the server started. */
+  refusedForRate: number;
+  refusedForBytes: number;
+  importWaitedMs: number;
 }
 
 /** The answer to explain. */
@@ -345,6 +363,7 @@ export class Inspector {
           ...(s.tenant.writeToVisible && {
             writeToVisible: latency(s.tenant.writeToVisible),
           }),
+          usage: usageOut(s.tenant.usage),
         },
       }),
     };
@@ -360,5 +379,17 @@ function latency(l: WireLatency): Latency {
     p999Ms: ms(l.p999Ns),
     maxMs: ms(l.maxNs),
     buckets: l.buckets.map((b) => ({ leMs: ms(b.leNs), count: toNumber(b.count) })),
+  };
+}
+
+function usageOut(u: WireTenantUsage | undefined): TenantUsage {
+  return {
+    storedBytes: toNumber(u?.storedBytes ?? 0n),
+    ...(u?.maxStoredBytes !== undefined && { maxStoredBytes: toNumber(u.maxStoredBytes) }),
+    ...(u?.maxWriteRate !== undefined && { maxWriteRate: toNumber(u.maxWriteRate) }),
+    writeTokens: toNumber(u?.writeTokens ?? 0n),
+    refusedForRate: toNumber(u?.refusedForRate ?? 0n),
+    refusedForBytes: toNumber(u?.refusedForBytes ?? 0n),
+    importWaitedMs: toNumber(u?.importWaitedMs ?? 0n),
   };
 }

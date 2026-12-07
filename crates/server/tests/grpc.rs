@@ -918,7 +918,10 @@ async fn an_import_must_start_with_its_start() {
 fn settings(max_answers: Option<u64>) -> proto::SetTenantSettingsRequest {
     proto::SetTenantSettingsRequest {
         name: "acme".into(),
-        settings: Some(proto::TenantSettings { max_answers }),
+        settings: Some(proto::TenantSettings {
+            max_answers,
+            ..Default::default()
+        }),
     }
 }
 
@@ -1511,7 +1514,7 @@ async fn call(
             .admin
             .set_tenant_settings(proto::SetTenantSettingsRequest {
                 name: t(),
-                settings: Some(proto::TenantSettings { max_answers: None }),
+                settings: Some(proto::TenantSettings::default()),
             })
             .await
             .map(drop),
@@ -1977,4 +1980,196 @@ async fn inspection_reports_each_tenants_write_to_visible() {
         latency.count
     );
     assert!(latency.buckets.windows(2).all(|w| w[0].le_ns < w[1].le_ns));
+}
+
+/// Sets acme's quotas, every other setting at its default.
+async fn quotas(clients: &mut Clients, rate: Option<u64>, bytes: Option<u64>) {
+    clients
+        .admin
+        .set_tenant_settings(proto::SetTenantSettingsRequest {
+            name: "acme".into(),
+            settings: Some(proto::TenantSettings {
+                max_write_rate: rate,
+                max_stored_bytes: bytes,
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap();
+}
+
+/// The quota a refusal names, and how long it says to wait.
+fn quota_of(status: &tonic::Status) -> (proto::Quota, u64) {
+    assert_eq!(status.code(), Code::ResourceExhausted, "{status:?}");
+    match server::error_detail(status).and_then(|d| d.reason) {
+        Some(proto::error_detail::Reason::QuotaExceeded(q)) => {
+            assert_eq!(q.tenant, "acme");
+            (q.quota(), q.retry_after_ms)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn usage(clients: &mut Clients) -> proto::TenantUsage {
+    tenant_stats(clients).await.usage.unwrap()
+}
+
+/// A second tenant, "zeta", with no quota.
+async fn neighbour(clients: &mut Clients) {
+    clients
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "zeta".into(),
+        })
+        .await
+        .unwrap();
+}
+
+fn zeta_category(key: &str) -> proto::ApplyRequest {
+    proto::ApplyRequest {
+        tenant: "zeta".into(),
+        idempotency_key: key.into(),
+        ops: vec![op(Op::PutCategory(proto::CategoryInput {
+            external_id: key.into(),
+            name: key.to_uppercase(),
+            slug: key.into(),
+            parent: None,
+            rank: 0,
+        }))],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenant_over_its_write_rate_is_refused_and_its_neighbour_is_not() {
+    let (mut clients, _) = storefront().await;
+    neighbour(&mut clients).await;
+    quotas(&mut clients, Some(5), None).await;
+    for i in 0..5 {
+        clients
+            .writes
+            .apply(price_of("acme", &format!("rate-{i}"), "p1-M", 100 + i))
+            .await
+            .unwrap();
+    }
+    let refused = clients
+        .writes
+        .apply(price_of("acme", "rate-5", "p1-M", 105))
+        .await
+        .unwrap_err();
+    let (quota, wait) = quota_of(&refused);
+    assert_eq!(quota, proto::Quota::WriteRate);
+    assert!((1..=200).contains(&wait), "{wait} ms");
+    // The neighbour has no quota, and writes on.
+    for i in 0..20 {
+        clients
+            .writes
+            .apply(zeta_category(&format!("z{i}")))
+            .await
+            .unwrap();
+    }
+    // Waiting as told lets the write through.
+    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+    clients
+        .writes
+        .apply(price_of("acme", "rate-5", "p1-M", 105))
+        .await
+        .unwrap();
+    let usage = usage(&mut clients).await;
+    assert_eq!(usage.refused_for_rate, 1);
+    assert_eq!(usage.max_write_rate, Some(5));
+    assert!(usage.write_tokens <= 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_tenant_may_change_prices_and_delete_but_not_add() {
+    let (mut clients, _) = storefront().await;
+    neighbour(&mut clients).await;
+    let stored = usage(&mut clients).await.stored_bytes;
+    assert!(stored > 0);
+    quotas(&mut clients, None, Some(stored)).await;
+
+    let refused = clients
+        .writes
+        .apply(apply("full-1", vec![product("p9", 100)]))
+        .await
+        .unwrap_err();
+    assert_eq!(quota_of(&refused), (proto::Quota::StoredBytes, 0));
+    // One operation that adds data refuses the whole request.
+    let mixed = apply(
+        "full-2",
+        vec![
+            Op::SetPrice(proto::SetPrice {
+                sku: "p1-M".into(),
+                price: Some(brl(1)),
+            }),
+            product("p9", 100),
+        ],
+    );
+    quota_of(&clients.writes.apply(mixed).await.unwrap_err());
+    // Imports add data: refused at the first chunk.
+    let (_, status) = run_import(
+        &mut clients,
+        import_messages(
+            proto::ImportMode::Merge,
+            vec![vec![product("p9", 100)]],
+            None,
+        ),
+    )
+    .await;
+    quota_of(&status.unwrap());
+
+    // Changing a price and deleting still go.
+    clients
+        .writes
+        .apply(price_of("acme", "full-3", "p1-M", 990))
+        .await
+        .unwrap();
+    clients
+        .writes
+        .apply(apply(
+            "full-4",
+            vec![Op::DeleteProduct(proto::DeleteProduct {
+                product: "p2".into(),
+            })],
+        ))
+        .await
+        .unwrap();
+    // The neighbour adds freely.
+    clients.writes.apply(zeta_category("z1")).await.unwrap();
+
+    // More room, and it adds again.
+    quotas(&mut clients, None, Some(stored * 10)).await;
+    clients
+        .writes
+        .apply(apply("full-5", vec![product("p9", 100)]))
+        .await
+        .unwrap();
+    let usage = usage(&mut clients).await;
+    assert_eq!(usage.refused_for_bytes, 3);
+    assert_eq!(usage.max_stored_bytes, Some(stored * 10));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_waits_for_its_write_rate_instead_of_failing() {
+    let (mut clients, _) = storefront().await;
+    quotas(&mut clients, Some(50), None).await;
+    let chunk = |from: usize| {
+        (from..from + 50)
+            .map(|i| product(&format!("i{i}"), 100))
+            .collect()
+    };
+    let started = std::time::Instant::now();
+    let (answers, status) = run_import(
+        &mut clients,
+        import_messages(proto::ImportMode::Merge, vec![chunk(0), chunk(50)], None),
+    )
+    .await;
+    assert!(status.is_none(), "{status:?}");
+    assert_eq!(answers.len(), 3);
+    // The first chunk takes the full bucket; the second waits a second.
+    let took = started.elapsed();
+    assert!(took >= std::time::Duration::from_millis(900), "{took:?}");
+    let usage = usage(&mut clients).await;
+    assert!(usage.import_waited_ms >= 900, "{usage:?}");
+    assert_eq!(usage.refused_for_rate, 0);
 }

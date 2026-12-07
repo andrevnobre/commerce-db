@@ -725,7 +725,8 @@ Eviction must therefore be **budgeted per tenant**, not globally ranked.
 ### Quotas
 
 Per-tenant limits on write rate and stored bytes. Needed less for fairness than
-for the provider's own capacity planning and pricing.
+for the provider's own capacity planning and pricing. How they are counted and
+what a tenant at its limit may still do: [§14](#quotas-1).
 
 ## 10. Deployment topology
 
@@ -3063,6 +3064,48 @@ without a credential, every Inspection call leaves exactly one entry with
 its credential's name, tenant and outcome, and no other call leaves one.
 Auditing before the check, or recording every call as answered, each fail
 it.
+
+### Quotas
+
+A provider sells plans — so many writes a second, so many bytes — and
+needs a node to hold each tenant to its own ([§9](#quotas)). Issue #86
+adds both quotas as tenant settings, unset meaning no limit. Four
+decisions:
+
+1. **The write rate counts operations, in a token bucket per tenant.**
+   The bucket fills at the tenant's rate and holds one second of it. A
+   request of n operations takes n tokens: requests vary from one
+   operation to thousands, and bytes would price a description far above
+   a price change, which no plan could explain. A typed write over the
+   rate fails at once with `RESOURCE_EXHAUSTED` and how long to wait, so
+   its caller decides; an import chunk takes its tokens and waits for
+   them, since an import is patient ([§15](#bulk-import-is-a-separate-path)). A request
+   larger than the bucket goes once the bucket is full and leaves it in
+   debt, so no request is refused forever. Buckets live in memory: a
+   restart refills them, which costs at most a second of a tenant's rate.
+2. **Stored bytes are estimated by the storage, not counted by writes.**
+   A counter would need every write to read the old value's size, and
+   would count live data, not what the disk keeps. The storage answers
+   from what it already holds in memory: the memtables' versions in the
+   tenant's key range, and in each table the data blocks the index places
+   in it — older versions not yet compacted away included, since they
+   take room, and off by at most a block at each end of the range per
+   table, whatever the tenant's size. Checked against the live keys and
+   values on a compacted LSM: within two blocks per table plus 10%, the
+   10% being block encoding. The estimate is kept for a second, so a
+   tenant may go over by a second of writes.
+3. **A full tenant may still change values and remove data.** At or over
+   its quota, a request with any operation that may add data — product
+   and category upserts, attribute definitions and enum values, links,
+   imports — fails whole with `RESOURCE_EXHAUSTED`. Prices, stock,
+   availability, moves, renames, deletes and unlinks go through: a full
+   shop must still sell at the right price and make room.
+4. **Refusals say which quota, and inspection shows the use.** The status
+   carries a `QuotaExceeded` detail with the quota and a retry-after (0
+   for bytes, where waiting alone will not help); the SDKs surface it.
+   `GetStats` gives the tenant's stored bytes, its quotas, the tokens in
+   its bucket and how many calls each quota refused.
+
 
 ## 15. Behaviour under load
 

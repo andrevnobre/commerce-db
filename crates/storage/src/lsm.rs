@@ -1158,6 +1158,20 @@ impl Shared {
 impl Storage for LsmStorage {
     type Snapshot = LsmSnapshot;
 
+    /// The memtables' versions in `range`, and the table blocks that may
+    /// hold keys in it, from each table's index in memory: older versions
+    /// and deletions not yet compacted away count, as they take room. Off
+    /// by at most two blocks per table, those at the range's ends.
+    fn approximate_size(&self, range: &KeyRange) -> Result<u64> {
+        let version = self.shared.read_state()?.version.clone();
+        let memtables: u64 = version.memtables.iter().map(|m| m.size_of(range)).sum();
+        let tables: u64 = version
+            .tables()
+            .map(|table| table.table.approximate_size(range))
+            .sum();
+        Ok(memtables + tables)
+    }
+
     fn write(&self, batch: WriteBatch) -> Result<SeqNo> {
         self.write_with(batch, Priority::Normal)
     }

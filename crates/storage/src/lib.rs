@@ -121,6 +121,22 @@ pub trait Storage: Send + Sync {
     fn get(&self, key: &[u8]) -> Result<Option<Bytes>> {
         self.snapshot()?.get(key)
     }
+
+    /// About how many bytes the keys in `range` take: what a quota on
+    /// stored bytes counts. An implementation may count what it really
+    /// keeps — older versions not yet removed, its own encoding — and may
+    /// be off by its unit of storage at each end of the range; it must not
+    /// read the data to answer. The default reads it: the keys and values
+    /// of a fresh snapshot, exactly.
+    fn approximate_size(&self, range: &KeyRange) -> Result<u64> {
+        let snapshot = self.snapshot()?;
+        let mut size = 0u64;
+        for entry in snapshot.scan(range, Direction::Forward) {
+            let (key, value) = entry?;
+            size += (key.len() + value.len()) as u64;
+        }
+        Ok(size)
+    }
 }
 
 /// Who a write is for, so that a storage under pressure knows whom to slow

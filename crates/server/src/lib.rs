@@ -35,6 +35,7 @@ mod audit;
 mod auth;
 mod convert;
 mod failure;
+mod quota;
 
 pub use audit::{Audit, AuditEntry, Stderr};
 pub use failure::error_detail;
@@ -93,6 +94,8 @@ struct Inner<S> {
     credentials: auth::Credentials,
     /// Where Inspection calls are recorded: see [`audit`].
     audit: Arc<dyn Audit>,
+    /// What each tenant uses of its quotas: see [`quota`].
+    usages: quota::Usages,
 }
 
 /// What a call needs to know of its tenant.
@@ -103,6 +106,9 @@ pub(crate) struct Known {
     /// The config version of the tenant's last change: of two records of
     /// it, the later one wins.
     changed_at: u64,
+    /// Its quotas; `None`: no limit.
+    max_write_rate: Option<u64>,
+    max_stored_bytes: Option<u64>,
 }
 
 impl<S: Storage + 'static> Service<S> {
@@ -118,6 +124,7 @@ impl<S: Storage + 'static> Service<S> {
             tenants: Mutex::new(HashMap::new()),
             credentials: auth::Credentials::default(),
             audit,
+            usages: quota::Usages::default(),
         }))
     }
 
@@ -248,6 +255,8 @@ impl<S: Storage> Inner<S> {
             id: record.id,
             suspended: record.status == TenantStatus::Suspended,
             changed_at: record.changed_at,
+            max_write_rate: record.settings.max_write_rate,
+            max_stored_bytes: record.settings.max_stored_bytes,
         };
         // Under the lock, so budgets apply in the order records are taken.
         let answers = match record.settings.max_answers {
@@ -268,7 +277,93 @@ impl<S: Storage> Inner<S> {
                     .max_answers
                     .unwrap_or(self.engine.budget().answers_per_tenant as u64),
             ),
+            // No node default yet: unset is no limit.
+            ..settings
         }
+    }
+
+    /// Checks a write of `ops` to the tenant named `name` against its
+    /// quotas, after its credential: refused at its storage quota if any
+    /// operation may add data, and, for a typed write (`wait` false),
+    /// refused over its write rate. For an import chunk (`wait` true) the
+    /// operations are taken from the rate, and the time to wait before
+    /// applying them returned.
+    fn check_quotas(
+        &self,
+        name: &str,
+        tenant: TenantId,
+        ops: &[catalog::WriteOp],
+        wait: bool,
+    ) -> Result<std::time::Duration, Status> {
+        let known = self.known(name)?;
+        if let Some(quota) = known.max_stored_bytes
+            && ops.iter().any(catalog::WriteOp::may_add_data)
+        {
+            let stored = self.stored_bytes(tenant)?;
+            if stored >= quota {
+                quota::with(&self.usages, tenant, |usage| usage.refused_bytes += 1);
+                return Err(failure::over_quota(
+                    name,
+                    failure::Over::Bytes { stored, quota },
+                ));
+            }
+        }
+        let Some(rate) = known.max_write_rate else {
+            return Ok(std::time::Duration::ZERO);
+        };
+        let cost = ops.len() as u64;
+        let now = std::time::Instant::now();
+        quota::with(&self.usages, tenant, |usage| {
+            if wait {
+                let waited = usage.bucket(rate, now).reserve(cost, now);
+                usage.import_waited += waited;
+                return Ok(waited);
+            }
+            usage
+                .bucket(rate, now)
+                .try_take(cost, now)
+                .map_err(|wait| {
+                    usage.refused_rate += 1;
+                    failure::over_quota(name, failure::Over::Rate(wait))
+                })?;
+            Ok(std::time::Duration::ZERO)
+        })
+    }
+
+    /// `tenant`'s stored bytes, measured at most a second ago.
+    fn stored_bytes(&self, tenant: TenantId) -> Result<u64, Status> {
+        let now = std::time::Instant::now();
+        if let Some(bytes) = quota::with(&self.usages, tenant, |usage| usage.stored(now)) {
+            return Ok(bytes);
+        }
+        let bytes = self
+            .engine
+            .catalog()
+            .stored_bytes(tenant)
+            .map_err(failure::from_catalog)?;
+        quota::with(&self.usages, tenant, |usage| usage.measured(bytes, now));
+        Ok(bytes)
+    }
+
+    /// What the tenant named `name` uses of its quotas.
+    fn usage(&self, name: &str, tenant: TenantId) -> Result<proto::TenantUsage, Status> {
+        let known = self.known(name)?;
+        let stored_bytes = self.stored_bytes(tenant)?;
+        let now = std::time::Instant::now();
+        Ok(quota::with(&self.usages, tenant, |usage| {
+            proto::TenantUsage {
+                stored_bytes,
+                max_stored_bytes: known.max_stored_bytes,
+                max_write_rate: known.max_write_rate,
+                write_tokens: known
+                    .max_write_rate
+                    .map_or(0, |rate| usage.bucket(rate, now).tokens(now)),
+                refused_for_rate: usage.refused_rate,
+                refused_for_bytes: usage.refused_bytes,
+                import_waited_ms: u64::try_from(usage.import_waited.as_millis())
+                    .unwrap_or(u64::MAX),
+            }
+        }))
     }
 
     /// `record` as Admin answers it, at the node's current config version.
@@ -550,6 +645,19 @@ impl<S: Storage + 'static> Service<S> {
             let answer = match message.message {
                 Some(In::Chunk(chunk)) => {
                     let ops = convert::ops(chunk.ops)?;
+                    // The chunk's operations wait their turn at the
+                    // tenant's write rate, off the blocking pool.
+                    let (ops, wait) = self
+                        .blocking(token.clone(), {
+                            let name = name.clone();
+                            move |service, caller| {
+                                let tenant = service.tenant(caller, Role::Import, &name)?;
+                                let wait = service.check_quotas(&name, tenant, &ops, true)?;
+                                Ok((ops, wait))
+                            }
+                        })
+                        .await?;
+                    tokio::time::sleep(wait).await;
                     let name = name.clone();
                     let (back, applied) = self
                         .blocking(token.clone(), move |service, caller| {
@@ -643,6 +751,7 @@ impl<S: Storage + 'static> Writes for Service<S> {
         let ops = convert::ops(request.ops)?;
         self.blocking(token, move |service, caller| {
             let tenant = service.tenant(caller, Role::Write, &request.tenant)?;
+            service.check_quotas(&request.tenant, tenant, &ops, false)?;
             let ack = service
                 .engine
                 .apply_received(
@@ -1068,11 +1177,13 @@ impl<S: Storage + 'static> Inspection for Service<S> {
                         everything.clone()?;
                         None
                     }
-                    name => Some(service.engine.tenant_stats(service.managed(
-                        caller,
-                        Role::Inspect,
-                        name,
-                    )?)),
+                    name => {
+                        let tenant = service.managed(caller, Role::Inspect, name)?;
+                        Some((
+                            service.engine.tenant_stats(tenant),
+                            service.usage(name, tenant)?,
+                        ))
+                    }
                 };
                 if everything.is_err() {
                     return Ok(Response::new(convert::stats(

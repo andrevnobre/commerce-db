@@ -49,6 +49,17 @@ import { Version } from "./version.ts";
 export interface TenantSettings {
   /** Most answers the tenant may keep in memory, up to 1,000,000. */
   maxAnswers?: number;
+  /**
+   * Its write quota, in operations a second (1 to 1,000,000): an `apply`
+   * over it fails with `ResourceExhausted`, an import waits. Left out: no
+   * limit.
+   */
+  maxWriteRate?: number;
+  /**
+   * Its storage quota in bytes (1 to 2^50): at or over it, writes that may
+   * add data fail with `ResourceExhausted`. Left out: no limit.
+   */
+  maxStoredBytes?: number;
 }
 
 /** A tenant as the server holds it. */
@@ -160,8 +171,13 @@ export class Conn {
    * already has changes nothing, so it is retried like a read.
    */
   async setTenantSettings(name: string, settings: TenantSettings): Promise<Tenant> {
-    const maxAnswers = settings.maxAnswers === undefined ? undefined : BigInt(settings.maxAnswers);
-    return this.#tenant(() => this.#admin.setTenantSettings({ name, settings: { maxAnswers } }));
+    const big = (n: number | undefined) => (n === undefined ? undefined : BigInt(n));
+    const wire = {
+      maxAnswers: big(settings.maxAnswers),
+      maxWriteRate: big(settings.maxWriteRate),
+      maxStoredBytes: big(settings.maxStoredBytes),
+    };
+    return this.#tenant(() => this.#admin.setTenantSettings({ name, settings: wire }));
   }
 
   /** Refuses a tenant's storefront and write calls, keeping its data, until `resumeTenant`. */
@@ -182,8 +198,11 @@ export class Conn {
     } catch (error) {
       throw convert(error);
     }
-    const settings = (s: TenantInfo["settings"]): TenantSettings =>
-      s?.maxAnswers === undefined ? {} : { maxAnswers: toNumber(s.maxAnswers) };
+    const settings = (s: TenantInfo["settings"]): TenantSettings => ({
+      ...(s?.maxAnswers !== undefined && { maxAnswers: toNumber(s.maxAnswers) }),
+      ...(s?.maxWriteRate !== undefined && { maxWriteRate: toNumber(s.maxWriteRate) }),
+      ...(s?.maxStoredBytes !== undefined && { maxStoredBytes: toNumber(s.maxStoredBytes) }),
+    });
     return {
       name: info.name,
       suspended: info.status === TenantStatus.SUSPENDED,

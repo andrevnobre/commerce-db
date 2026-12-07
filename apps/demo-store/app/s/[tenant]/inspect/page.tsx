@@ -5,6 +5,8 @@ import { conn } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
+const kib = (bytes: number) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`);
+const quota = (limit: number | undefined, show: (n: number) => string) => (limit === undefined ? "no limit" : `limit ${show(limit)}`);
 const ms = (value: number) => (value < 1 ? `${(value * 1000).toFixed(0)} µs` : `${value.toFixed(2)} ms`);
 
 export default async function Inspect({ params }: { params: Promise<{ tenant: string }> }) {
@@ -43,6 +45,13 @@ export default async function Inspect({ params }: { params: Promise<{ tenant: st
             {stats.tenant?.kept ?? 0} / {stats.tenant?.budget ?? 0} answers
           </span>
           <span className="muted">{stats.tenant?.remembered ?? 0} tag changes remembered</span>
+        </div>
+        <div className="card">
+          <span className="muted">this store stores</span>
+          <span className="title">{kib(stats.tenant?.usage.storedBytes ?? 0)}</span>
+          <span className="muted">
+            {quota(stats.tenant?.usage.maxStoredBytes, kib)} · writes {quota(stats.tenant?.usage.maxWriteRate, (n) => `${n}/s`)}
+          </span>
         </div>
         <div className="card">
           <span className="muted">this store's writes visible in (p99)</span>

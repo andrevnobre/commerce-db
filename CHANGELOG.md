@@ -46,6 +46,16 @@ SDKs without notice: nothing here is for production yet.
   12.5%. `GetStats` reports it as `write_to_visible` — count, p50 to
   p99.9, maximum and buckets — and both SDKs and the demo store's Inspect
   page show it (#84).
+- Quotas per tenant: a write rate in operations a second and a storage
+  quota in bytes, as tenant settings (unset: no limit). An `Apply` over
+  the rate fails with `RESOURCE_EXHAUSTED` and a retry-after; an import
+  waits for its turn instead. At or over its storage quota, a tenant's
+  writes that may add data fail; price, stock and availability changes,
+  moves, renames and deletes still go through. Stored bytes come from a
+  new `Storage::approximate_size`, which the LSM answers from its table
+  indexes and memtables without reading data. `GetStats` reports each
+  tenant's usage; the SDKs expose the settings and a `QuotaExceeded`
+  error detail (#86).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every
