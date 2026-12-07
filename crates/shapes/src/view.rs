@@ -87,7 +87,7 @@ pub(crate) fn visible(product: &Product) -> bool {
     product.status == Status::Active
 }
 
-fn purchasable(variant: &Variant) -> bool {
+pub(crate) fn purchasable(variant: &Variant) -> bool {
     variant.available && variant.stock > 0 && variant.price.is_some()
 }
 

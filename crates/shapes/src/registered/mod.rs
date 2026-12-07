@@ -18,6 +18,7 @@
 
 mod check;
 mod refusals;
+mod run;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -26,6 +27,7 @@ use catalog::AttributeKind;
 use define::{Position, Span};
 
 pub use check::check;
+pub use run::{Call, Cell, Input, Rows, call_fresh};
 
 /// Most rows a registered shape answers with.
 pub const MAX_ROWS: u32 = 100;
@@ -264,7 +266,7 @@ pub enum Sort {
 /// How many rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Size {
-    /// The first `n`.
+    /// The first `n`. The answer doesn't say whether there are more.
     Limit(Arg),
     /// Page `page`, from 0, of `size` rows.
     Page {
