@@ -215,10 +215,11 @@ impl NeighboursReport {
         };
         let c = &self.config;
         format!(
-            "{{\"tenants\":{},\"probed\":{},\"seconds\":{},\"alone\":{},\"beside\":{}}}",
+            "{{\"tenants\":{},\"probed\":{},\"seconds\":{},\"split\":{},\"alone\":{},\"beside\":{}}}",
             c.tenants,
             c.probed,
             c.seconds,
+            c.split,
             side(&self.alone),
             side(&self.beside)
         )
@@ -237,8 +238,16 @@ impl fmt::Display for NeighboursReport {
         writeln!(
             f,
             "beside: a big tenant of {} products importing {} more, {} price changes/s, \
-             {} readers",
-            c.big.products, c.big.import, c.big.rate, c.big.readers
+             {} readers{}",
+            c.big.products,
+            c.big.import,
+            c.big.rate,
+            c.big.readers,
+            if c.split {
+                ", on a storage of its own"
+            } else {
+                ""
+            }
         )?;
         writeln!(
             f,

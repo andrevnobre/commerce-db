@@ -44,6 +44,15 @@ pub struct Neighbours {
     /// The big tenant's catalog, writes, readers and import. `writes` is
     /// set from `rate` and `seconds`.
     pub big: Config,
+    /// Whether the big tenant gets a storage of its own — its own log,
+    /// memtables and compaction, in a sibling directory — on the same
+    /// machine and in the same process: what separating tenants into cells
+    /// would buy without separating machines (`docs/design.md` §12,
+    /// *Blast radius*).
+    pub split: bool,
+    /// Where the big tenant's own storage goes when split, such as another
+    /// disk; next to the other run's by default. Must be new or empty.
+    pub big_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for Neighbours {
@@ -68,6 +77,8 @@ impl Default for Neighbours {
                 import: 20_000,
                 ..Config::default()
             },
+            split: false,
+            big_dir: None,
         }
     }
 }
@@ -252,9 +263,25 @@ fn side(
         }
         _ => None,
     };
+    // The big tenant's own engine on its own storage, when split.
+    let own = if with_big && config.split {
+        let path = config.big_dir.clone().unwrap_or_else(|| {
+            let mut path = dir.as_os_str().to_owned();
+            path.push("-big");
+            path.into()
+        });
+        let storage = LsmStorage::open(&path).map_err(catalog::Error::from)?;
+        Some(Engine::with_budget(
+            Catalog::new(storage),
+            config.small.budget,
+        ))
+    } else {
+        None
+    };
+    let big_engine = own.as_ref().unwrap_or(&engine);
     let big = if with_big {
-        let big = prepare(&engine, "big", &config.big_tenant())?;
-        settle(&engine)?;
+        let big = prepare(big_engine, "big", &config.big_tenant())?;
+        settle(big_engine)?;
         Some(big)
     } else {
         None
@@ -279,7 +306,7 @@ fn side(
             Ok(peaks)
         });
         let big_config = &big_config;
-        let big = big.map(|tenant| scope.spawn(move || measure(engine, tenant, big_config)));
+        let big = big.map(|tenant| scope.spawn(move || measure(big_engine, tenant, big_config)));
         let probes: Vec<_> = small
             .iter()
             .zip(&configs)
