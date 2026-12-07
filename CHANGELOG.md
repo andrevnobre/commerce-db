@@ -6,6 +6,16 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+### Fixed
+- The neighbours benchmark slowed itself: its counting allocator added
+  to shared counters on every allocation of every thread, and the
+  threads queued on them. The probe and the storage benchmark now count
+  the heap only while loading (`measure::heap`, replacing `stats_alloc`).
+  Measured again, small tenants' write p99 beside a big tenant is 1.7
+  times alone (median of three runs), within M4's target of 2× that
+  v0.4.0 reported as not met; 1.1 with `--split`. The benchmark's big
+  tenant now imports 200,000 products, enough to last the run (#88).
+
 ## v0.4.0 — 2026-12-07
 
 M4: many stores on one engine. Each tenant has its own settings,

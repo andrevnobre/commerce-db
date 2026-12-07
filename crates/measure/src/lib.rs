@@ -1,7 +1,9 @@
 //! Measuring tools shared by the write-to-visible probe and the storage
 //! benchmark: a histogram for latency percentiles, seeded randomness so a
-//! run can be repeated exactly, and durations printed in a readable unit.
+//! run can be repeated exactly, durations printed in a readable unit, and
+//! an allocator that counts the heap only while asked to ([`heap`]).
 
+pub mod heap;
 mod histogram;
 mod rng;
 

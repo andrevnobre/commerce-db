@@ -69,9 +69,11 @@ fn the_same_seed_records_the_same_batches() {
 
 #[test]
 fn a_run_measures_every_part() {
-    static HEAP: AtomicU64 = AtomicU64::new(0);
     let config = Config {
-        heap: Some(|| HEAP.fetch_add(1000, Ordering::SeqCst)),
+        heap: Some(measure::heap::Meter {
+            start: || {},
+            stop: || 1000,
+        }),
         ..small()
     };
     let recording = record(&config).unwrap();

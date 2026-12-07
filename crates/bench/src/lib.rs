@@ -54,10 +54,9 @@ pub struct Config {
     pub scan_len: usize,
     /// Seeds the catalog and the keys read.
     pub seed: u64,
-    /// Bytes the process holds on the heap, if the caller can tell —
-    /// a counting allocator installed by the binary. Without it, memory is
-    /// not reported.
-    pub heap: Option<fn() -> u64>,
+    /// Measures what opening the storage adds to the heap, if the binary
+    /// installed a counting allocator. Without it, memory is not reported.
+    pub heap: Option<measure::heap::Meter>,
 }
 
 impl Default for Config {
@@ -290,15 +289,14 @@ pub fn run<S: Subject>(recording: &Recording, dir: &Path, config: &Config) -> Re
     let disk_written = files(dir)?.values().sum();
     let mut written = written_first.map(|count| count());
 
-    let heap_before = config.heap.map(|heap| heap());
+    if let Some(heap) = config.heap {
+        (heap.start)();
+    }
     let start = Instant::now();
     let storage = S::open(dir)?;
     let reopen = start.elapsed();
+    let open_heap = config.heap.map(|heap| (heap.stop)());
     let written_second = storage.written();
-    let open_heap = config
-        .heap
-        .zip(heap_before)
-        .map(|(heap, before)| heap().saturating_sub(before));
 
     let mut rng = Rng::new(config.seed ^ 0x5EED);
     let reads = Reads::measure(&storage, recording, config, &mut rng)?;
