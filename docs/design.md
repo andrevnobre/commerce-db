@@ -934,8 +934,14 @@ cores — and fairness inside a node only shares those out better
 same process took the small tenants' write p99 from 3.3 to 2.5 times
 alone on macOS, and steadier
 ([benchmarks](benchmarks.md#the-big-tenant-on-a-storage-of-its-own-2026-12-07)):
-the log was part of it, the drive and the cores the rest. Separate disks
-and machines are to be measured before cells are designed.
+on Linux it took 2.5 to 2.2 on EBS gp3, and putting the big tenant's
+storage on another disk changed nothing more
+([benchmarks](benchmarks.md#the-big-tenant-on-a-storage-of-its-own-2026-12-07)).
+With only the process and its cores in common, the small tenants' median
+write still doubled. So cells that isolate performance must be separate
+machines, not separate storages in one process; and inside a node, the
+lever left is the CPU a tenant's reads may take, which no quota bounds
+yet ([§14](#quotas-1)).
 
 ## 13. Storage engine
 
