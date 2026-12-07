@@ -539,8 +539,11 @@ fn keys_born_and_deleted_in_the_memtable_leave_nothing() {
 /// Background threads, level 0 compacted at 2 tables; typed writes slow
 /// down at 3 and stop at 4, bulk ones at 2 and 3.
 fn pressured(dir: &TempDir, stall_timeout: Duration) -> LsmStorage {
-    open_with(
-        dir,
+    open_with(dir, pressured_options(stall_timeout))
+}
+
+fn pressured_options(stall_timeout: Duration) -> LsmOptions {
+    {
         LsmOptions {
             l0_trigger: 2,
             normal: Thresholds {
@@ -560,8 +563,8 @@ fn pressured(dir: &TempDir, stall_timeout: Duration) -> LsmStorage {
             max_delay: Duration::from_millis(1),
             stall_timeout,
             ..tiny(true)
-        },
-    )
+        }
+    }
 }
 
 /// Stops the compaction thread and flushes `tables` tables into level 0.
@@ -723,4 +726,96 @@ fn approximate_size_follows_each_range_within_a_block_per_end_per_table() {
     assert!(after <= before, "{after} vs {before}");
     // A range nothing is in is empty, but for the blocks at its edge.
     assert!(storage.approximate_size(&range(b'9')).unwrap() <= 2 * 1024 * tables_now);
+}
+
+/// Group commit (#88): typed writes from many threads at once are logged
+/// in groups, each write gets its own sequence number, every one is
+/// visible once acknowledged, and all of them are there after a reopen.
+#[test]
+fn concurrent_typed_writes_commit_in_groups_and_survive_a_reopen() {
+    let dir = TempDir::new().unwrap();
+    let options = LsmOptions {
+        background: true,
+        ..LsmOptions::default()
+    };
+    let storage = open_with(&dir, options);
+    let seqs = std::sync::Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for t in 0..8 {
+            let (storage, seqs) = (&storage, &seqs);
+            scope.spawn(move || {
+                for i in 0..50 {
+                    let key = format!("t{t}/k{i:03}");
+                    let seq = storage.put(key.clone(), format!("v{i}")).unwrap();
+                    // Visible as soon as it is acknowledged.
+                    assert_eq!(
+                        storage.get(key.as_bytes()).unwrap().unwrap(),
+                        format!("v{i}")
+                    );
+                    seqs.lock().unwrap().push(seq);
+                }
+            });
+        }
+        // A bulk writer alongside: it goes alone, and never joins a group.
+        let storage = &storage;
+        scope.spawn(move || {
+            for chunk in 0..5 {
+                let mut batch = WriteBatch::new();
+                for i in 0..200 {
+                    batch
+                        .put(format!("bulk/{chunk}/{i:03}"), vec![b'x'; 200])
+                        .unwrap();
+                }
+                storage.write_with(batch, Priority::Bulk).unwrap();
+            }
+        });
+    });
+    let mut seqs = seqs.into_inner().unwrap();
+    seqs.sort();
+    seqs.dedup();
+    assert_eq!(seqs.len(), 400, "every write has its own sequence number");
+    drop(storage);
+    let reopened = open_with(&dir, options);
+    let all = all(&reopened);
+    assert_eq!(all.len(), 400 + 5 * 200);
+}
+
+/// Fair backpressure (#88): under a slowdown, a writer is delayed in
+/// proportion to its share of the recent writes, and a write already
+/// admitted is not delayed again; a stop holds every writer alike.
+#[test]
+fn a_slowdown_delays_a_writer_by_its_share_and_a_stop_holds_everyone() {
+    let dir = TempDir::new().unwrap();
+    let storage = LsmStorage::open_with(
+        &Dir::real(dir.path()),
+        LsmOptions {
+            max_delay: Duration::from_millis(200),
+            ..pressured_options(Duration::from_millis(300))
+        },
+    )
+    .unwrap();
+    fill_level_0(&storage, 3);
+    let timed = |share: f64| {
+        let started = std::time::Instant::now();
+        storage.admit_share(Priority::Normal, share).unwrap();
+        started.elapsed()
+    };
+    // At 3 tables the slowdown is half way: 100 ms at a full share.
+    let full = timed(1.0);
+    let small = timed(0.01);
+    assert!(full >= Duration::from_millis(90), "{full:?}");
+    assert!(small < Duration::from_millis(10), "{small:?}");
+    let started = std::time::Instant::now();
+    let mut batch = WriteBatch::new();
+    batch.put("admitted", "1").unwrap();
+    storage.write_admitted(batch, Priority::Normal).unwrap();
+    assert!(started.elapsed() < Duration::from_millis(50));
+    // At the stop, a writer with no share at all still waits, and gives up.
+    storage.put("fill/extra", "x").unwrap();
+    storage.flush().unwrap();
+    assert!(matches!(
+        storage.admit_share(Priority::Normal, 0.0),
+        Err(Error::Busy(_))
+    ));
+    resume_compaction(&storage);
 }

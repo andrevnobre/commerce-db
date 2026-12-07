@@ -68,6 +68,15 @@ SDKs without notice: nothing here is for production yet.
 - The latency histograms grow to the highest bucket they record: a
   tenant's write-to-visible distribution takes about 1.8 KiB instead of
   3.9 (#87).
+- Fair writes: typed writes to the LSM share a sync (group commit), each
+  write waiting in order for the group that logs it; bulk batches go
+  alone. Beside a big tenant read by four threads, small tenants' write
+  p99 fell from six times their p99 alone to about two; with the big
+  tenant also importing, the neighbours benchmark gives 1.9 to 4.1 (median
+  3.3), so M4's target of 2× is not met yet. Under a slowdown, a tenant is
+  delayed by its share of the recent bytes written, which the catalog
+  keeps per tenant; the stop thresholds hold everyone alike. New
+  `Storage::admit_share` and `Storage::write_admitted` (#88).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

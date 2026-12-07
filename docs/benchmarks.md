@@ -467,6 +467,32 @@ cargo run --release -p probe -- neighbours --seconds 15 --answer-memory 8
   counter. It now grows to the highest bucket used, and the same run
   measured 19.8 KiB.
 
+### Neighbours after group commit, 2026-12-07 (#88)
+
+The #81 benchmark, default settings, three runs of the same command
+after group commit and fair backpressure (#88). Same machine.
+
+| run | ack p99 alone | ack p99 beside | × | page × | listing × |
+|---|---|---|---|---|---|
+| 1 | 37.2 ms | 71.8 ms | 1.9 | 2.0 | 2.6 |
+| 2 | 27.4 ms | 90.7 ms | 3.3 | 3.4 | 4.1 |
+| 3 | 31.2 ms | 126.4 ms | 4.1 | 5.3 | 4.6 |
+
+- **The median ratio is 3.3: M4's target of 2× is not met.** Before #88,
+  runs gave 2.4 to 4.4 (#81) and 3.1 (#87).
+- **Without the big tenant's import** (10 s, 100 small tenants), the
+  ratio fell from 6.0 to 1.9: group commit removed the queue of syncs the
+  big tenant's readers made worse. Without its readers it was 1.6 before
+  any change; without both, 1.0.
+- **What remains is the sync.** Timed inside the log beside the import,
+  a group's sync took 3 to 34 ms; alone, 5 to 10. On macOS a sync is
+  `F_FULLFSYNC`, which empties the drive's cache of everything the
+  import's flushes and compactions left there. Syncing tables every MiB
+  as they are written gave 3.0 to 3.2 and was not kept.
+- Still no write delayed, stopped or refused with `Busy`, and no stale
+  read. The big tenant's own ack p99 stays near a minute, behind its own
+  import at its tenant lock.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

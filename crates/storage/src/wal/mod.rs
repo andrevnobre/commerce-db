@@ -289,42 +289,82 @@ impl Wal {
     /// retried. A failed sync is [`Error::Failed`], and so is every append
     /// after it: the log must be reopened.
     pub fn append(&mut self, batch: &WriteBatch) -> Result<(SeqNo, Position)> {
+        self.append_group(&[batch])?
+            .pop()
+            .expect("one result per batch")
+    }
+
+    /// Appends each of `batches` with the next sequence numbers, in order,
+    /// and syncs once for all of them: group commit. Returns once every
+    /// batch written is durable, with a result per batch.
+    ///
+    /// A batch whose write fails — empty, or a full disk — gets its error
+    /// and takes no sequence number; the others still go. A failed sync
+    /// fails the whole call with [`Error::Failed`], and every append after
+    /// it: none of the group may be taken as durable.
+    pub fn append_group(
+        &mut self,
+        batches: &[&WriteBatch],
+    ) -> Result<Vec<Result<(SeqNo, Position)>>> {
         self.check()?;
-        if batch.is_empty() {
-            return Err(Error::InvalidInput("cannot log an empty batch".into()));
+        let mut results = Vec::with_capacity(batches.len());
+        // Bytes written and not yet synced.
+        let mut unsynced = false;
+        for batch in batches {
+            if batch.is_empty() {
+                results.push(Err(Error::InvalidInput("cannot log an empty batch".into())));
+                continue;
+            }
+            let seq = self.last_seq.next();
+            record::encode(seq, batch.ops(), &mut self.buf);
+            let len = self.buf.len() as u64;
+            let has_records = self.active_len > segment::HEADER_LEN as u64;
+            if has_records && self.active_len + len > self.segment_size {
+                // The segment being closed must hold its records durably
+                // first: recovery reads segments in order.
+                if unsynced {
+                    self.sync()?;
+                    unsynced = false;
+                }
+                self.roll(seq)?;
+            }
+            let offset = self.active_len;
+            let written = fault::write_all(
+                Point::WalWrite,
+                &mut Appender(self.active.clone()),
+                &self.buf,
+            );
+            if let Err(error) = written {
+                let error = self.undo_write(error);
+                self.check()?;
+                results.push(Err(error));
+                continue;
+            }
+            unsynced = true;
+            self.active_len += len;
+            self.written += len;
+            self.last_seq = seq;
+            results.push(Ok((
+                seq,
+                Position {
+                    segment: SegmentId::Log(self.active_first),
+                    offset,
+                },
+            )));
         }
+        if unsynced {
+            self.sync()?;
+        }
+        Ok(results)
+    }
 
-        let seq = self.last_seq.next();
-        record::encode(seq, batch.ops(), &mut self.buf);
-        let len = self.buf.len() as u64;
-        let has_records = self.active_len > segment::HEADER_LEN as u64;
-        if has_records && self.active_len + len > self.segment_size {
-            self.roll(seq)?;
-        }
-
-        let offset = self.active_len;
-        let written = fault::write_all(
-            Point::WalWrite,
-            &mut Appender(self.active.clone()),
-            &self.buf,
-        );
-        if let Err(error) = written {
-            return Err(self.undo_write(error));
-        }
+    /// Syncs the active segment; a failure fails the log.
+    fn sync(&mut self) -> Result<()> {
         let synced = fault::inject(Point::WalSync).and_then(|()| self.active.sync());
         if let Err(error) = synced {
             return Err(self.fail(format!("sync failed: {error}")));
         }
-        self.active_len += len;
-        self.written += len;
-        self.last_seq = seq;
-        Ok((
-            seq,
-            Position {
-                segment: SegmentId::Log(self.active_first),
-                offset,
-            },
-        ))
+        Ok(())
     }
 
     /// Closes the active segment and starts a new one at `first`. The old

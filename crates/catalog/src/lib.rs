@@ -38,6 +38,7 @@ mod products;
 mod ranges;
 mod record;
 mod search;
+mod shares;
 mod stored;
 mod tags;
 mod tenants;
