@@ -23,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use catalog::{Catalog, TenantId};
+use measure::heap::Meter;
 use shapes::Engine;
 use storage::{LsmStats, LsmStorage};
 
@@ -74,7 +75,9 @@ impl Default for Neighbours {
                 rate: 50.0,
                 readers: 4,
                 seed: 1_000_003,
-                import: 20_000,
+                // Long enough to run through the whole measurement (#88): at
+                // about 5,000 products/s, 20,000 ended in 4 s of 30.
+                import: 200_000,
                 ..Config::default()
             },
             split: false,
@@ -212,12 +215,13 @@ impl NeighboursReport {
 
 /// Runs the small tenants alone in a storage at `alone`, then beside the
 /// big tenant in one at `beside`; both directories must be new or empty.
-/// `heap` tells the bytes the process holds, if the binary can.
+/// `heap` measures what loading the small tenants adds to the heap, if
+/// the binary counts it; it is closed before anything is timed.
 pub fn run_neighbours(
     alone: &Path,
     beside: &Path,
     config: &Neighbours,
-    heap: Option<fn() -> u64>,
+    heap: Option<Meter>,
 ) -> Result<NeighboursReport> {
     config.check()?;
     let alone = side(alone, config, false, heap)?;
@@ -229,12 +233,7 @@ pub fn run_neighbours(
     })
 }
 
-fn side(
-    dir: &Path,
-    config: &Neighbours,
-    with_big: bool,
-    heap: Option<fn() -> u64>,
-) -> Result<Side> {
+fn side(dir: &Path, config: &Neighbours, with_big: bool, heap: Option<Meter>) -> Result<Side> {
     let storage = LsmStorage::open(dir).map_err(catalog::Error::from)?;
     let engine = Engine::with_budget(Catalog::new(storage), config.small.budget);
     let lsm = |engine: &Engine<LsmStorage>| {
@@ -247,17 +246,23 @@ fn side(
     let held = |stats: &LsmStats| stats.memtable_bytes + stats.table_memory + stats.cache.size;
 
     let started = Instant::now();
-    let heap_before = match heap {
-        Some(heap) => Some((heap(), held(&lsm(&engine)?))),
+    // The heap is counted while the small tenants load and nothing else
+    // runs: counting under the timed threads made them queue on the
+    // counters (#88).
+    let held_before = match heap {
+        Some(heap) => {
+            (heap.start)();
+            Some(held(&lsm(&engine)?))
+        }
         None => None,
     };
     let small: Vec<TenantId> = (0..config.tenants)
         .map(|i| prepare(&engine, &format!("small-{i}"), &config.small_tenant(i)))
         .collect::<Result<_>>()?;
     settle(&engine)?;
-    let heap_per_tenant = match (heap, heap_before) {
-        (Some(heap), Some((heap_before, held_before))) => {
-            let grew = heap().saturating_sub(heap_before) as f64;
+    let heap_per_tenant = match (heap, held_before) {
+        (Some(heap), Some(held_before)) => {
+            let grew = (heap.stop)() as f64;
             let storage = held(&lsm(&engine)?).saturating_sub(held_before) as f64;
             Some((grew - storage).max(0.0) / config.tenants as f64)
         }

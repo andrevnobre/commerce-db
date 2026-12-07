@@ -11,33 +11,22 @@
 //! be empty and is kept. Build with `--release`: a debug build measures the
 //! compiler's checks.
 
-use std::alloc::System;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
 
 use bench::{Config, Subject, record, run};
-use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
+use measure::heap::{Counting, Meter};
 use storage::{LogStorage, LsmStorage};
 
-/// Counts every allocation, so the report can say how much memory the open
-/// storage holds.
+/// Counts the heap while asked to: only while the storage opens, so the
+/// report can say how much memory the open storage holds.
 #[global_allocator]
-static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+static GLOBAL: Counting = Counting;
 
 const USAGE: &str = "usage: bench [--storage log|lsm] [--products N] [--per-category N] \
                      [--updates N] [--reads N] [--scans N] [--scan-len N] [--seed N] \
                      [--dir PATH] [--json]";
-
-/// Bytes allocated and not yet freed. `stats_alloc` already counts what a
-/// reallocation grows or shrinks in `bytes_allocated` and
-/// `bytes_deallocated`; `bytes_reallocated` is the same change again, and
-/// adding it counted every growth twice (found in #81).
-fn heap() -> u64 {
-    let stats = GLOBAL.stats();
-    let live = stats.bytes_allocated as i128 - stats.bytes_deallocated as i128;
-    u64::try_from(live).unwrap_or(0)
-}
 
 fn main() -> ExitCode {
     match main_with(std::env::args().skip(1).collect()) {
@@ -51,7 +40,7 @@ fn main() -> ExitCode {
 
 fn main_with(args: Vec<String>) -> Result<(), String> {
     let mut config = Config {
-        heap: Some(heap),
+        heap: Some(Meter::COUNTING),
         ..Config::default()
     };
     let mut dir = None;

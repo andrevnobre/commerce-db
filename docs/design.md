@@ -926,22 +926,20 @@ are addressed through indirection, never by a client-visible mapping to a
 node.** If a client can learn that tenant X lives on node Y, moving tenants
 into cells later breaks clients.
 
-M4 added a second reason to want cells: performance, not only failures.
-Beside a big tenant that imports and is read hard, small tenants' writes
-pay for everything they share with it — the log's sync, the drive, the
-cores — and fairness inside a node only shares those out better
-([§14](#fair-writes)). Giving the big tenant a storage of its own in the
-same process took the small tenants' write p99 from 3.3 to 2.5 times
-alone on macOS, and steadier
-([benchmarks](benchmarks.md#the-big-tenant-on-a-storage-of-its-own-2026-12-07)):
-on Linux it took 2.5 to 2.2 on EBS gp3, and putting the big tenant's
-storage on another disk changed nothing more
-([benchmarks](benchmarks.md#the-big-tenant-on-a-storage-of-its-own-2026-12-07)).
-With only the process and its cores in common, the small tenants' median
-write still doubled. So cells that isolate performance must be separate
-machines, not separate storages in one process; and inside a node, the
-lever left is the CPU a tenant's reads may take, which no quota bounds
-yet ([§14](#quotas-1)).
+M4 asked whether cells are also needed for performance, not only for
+failures. The first answer, measured at the end of M4, was yes, and on
+separate machines: beside a big tenant that imports and is read hard,
+small tenants' writes stayed over twice as slow even with the big
+tenant on a storage and a disk of its own. That answer came from numbers
+the benchmark itself inflated — its counting allocator made every thread
+queue on shared counters — and is withdrawn
+([benchmarks](benchmarks.md#the-measuring-mistake-2026-12-07-88)).
+Measured again, small tenants' write p99 beside the big tenant is 1.7
+times alone sharing one storage, and 1.1 with the big tenant on a
+storage of its own in the same process. So inside a node, separating a
+big tenant's storage is enough to isolate its performance; cells on
+separate machines remain a question of failures and size, not of
+fairness.
 
 ## 13. Storage engine
 
@@ -3227,6 +3225,22 @@ small tenants' p99 beside the big one at 29–38 ms. Over 2× there too, and
 not from a tail: the median moves as much as the p99, so every write pays
 something beside the big tenant — the next thing to find.
 
+**Correction (#88, in M5).** The next thing found was the benchmark. Its
+counting allocator (`stats_alloc`, from #81) added to the same atomic
+counters on every allocation of every thread, and under the big tenant's
+import and readers every thread queued on them. A run with the big
+tenant's readers removed altogether was still 2.3 — so no limit on reads
+would have helped — and a run with the system allocator was 0.9. The
+probe now counts the heap only while loading (`measure::heap`). Measured
+again, the median of three runs is 1.7 beside an import of 200,000
+products, and **M4's target of 2× is met**; what remains in the tail is
+writes waiting at level 0's stop threshold while the import fills it
+([benchmarks](benchmarks.md#the-measuring-mistake-2026-12-07-88)). Group
+commit and fair backpressure stay: they were measured before the
+allocator mattered as much, and nothing says they cost anything. The
+paragraphs above stand as what was believed at the time; the
+`F_FULLFSYNC` cost is real, but it is not what kept the ratio at 3.
+
 
 ## 15. Behaviour under load
 
@@ -3538,7 +3552,9 @@ measures how unfair they are before anything changes. Five decisions:
    probe now also times every read it makes.
 2. **1,000 small tenants of 50 products, 4 of them probed at 20 price
    changes a second; one big tenant of 20,000 products, importing 20,000
-   more, taking 50 price changes a second and read by 4 threads.** Every
+   more, taking 50 price changes a second and read by 4 threads.** (Since
+   #88 it imports 200,000: with the benchmark no longer slowing itself,
+   20,000 ended a few seconds into the run.) Every
    small tenant is loaded, so the storage and the engine hold a thousand
    of them; only a few are probed, because each probe is six threads and
    a probe that waits for a core measures the scheduler. The first full
@@ -3561,7 +3577,13 @@ measures how unfair they are before anything changes. Five decisions:
    benchmark (#63) counted every reallocation's growth twice: `stats_alloc`
    already folds it into bytes allocated and freed. Fixed in both
    binaries; the memory numbers published in M3 were re-measured
-   ([benchmarks](benchmarks.md)).
+   ([benchmarks](benchmarks.md)). Counting every allocation of every
+   thread turned out to slow the run it measured — the threads queued on
+   the counters — and inflated every neighbours ratio of M4; since #88
+   the heap is counted only while the small tenants load, when nothing
+   else runs ([benchmarks](benchmarks.md#the-measuring-mistake-2026-12-07-88)).
+   A benchmark that times threads should not count their allocations at
+   the same time.
 5. **The target stays "within 2×", judged on the median of three runs.**
    Measured beside the big tenant, the small tenants' p99s are 2.4 to 4.6
    times their p99s alone, with no busy refusals, a block cache at 99.9 %
@@ -3635,11 +3657,15 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How the closure reaches answers held elsewhere — replicas, an edge
   cache, a provider's CDN through the invalidation stream — where they do
   not die with the process ([§14](#the-invalidation-closure))
-- What a small tenant's write still pays beside a big tenant that imports
-  and is read hard: 2.5 to 3.4 times its p99 alone, on Linux with the
-  median moving as much as the p99 (#88, [§14](#fair-writes)); and
-  whether the answer weights should be checked against the allocator
+- Whether a tenant's reads need a bound on the CPU they take: nothing
+  measured asks for one once the benchmark stopped slowing itself (#88,
+  [§14](#fair-writes)), but a node truly out of cores was never tested;
+  and whether the answer weights should be checked against the allocator
   ([§14](#fair-memory))
+- Whether a big tenant should get a storage of its own inside a node:
+  it took small tenants' write p99 from 1.7 to 1.1 times alone, at the
+  cost of a second log, memtables and compaction
+  ([benchmarks](benchmarks.md#the-measuring-mistake-2026-12-07-88))
 - How the invalidation stream resumes after a version: how many recent
   closures are kept, and when a subscriber gets a reset instead
   ([§14](#the-wire-protocol))

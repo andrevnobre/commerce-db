@@ -384,6 +384,10 @@ Every write was seen on every surface in every run.
 
 ### Neighbours, 2026-12-06 (#81)
 
+> **Inflated by the benchmark itself** — measured with an allocator that
+> made every thread queue on shared counters; the ratios here are not the
+> engine's. See [The measuring mistake](#the-measuring-mistake-2026-12-07-88).
+
 The M4 baseline ([design](design.md#the-neighbours-benchmark)): 1,000
 small tenants of 50 products, 4 of them probed at 20 price changes a
 second for 30 s, alone and then beside a big tenant of 20,000 products
@@ -439,6 +443,10 @@ What the shared storage did, both runs alike:
 
 ### Neighbours under an answer cap, 2026-12-07 (#87)
 
+> **Inflated by the benchmark itself** — measured with an allocator that
+> made every thread queue on shared counters; the ratios here are not the
+> engine's. See [The measuring mistake](#the-measuring-mistake-2026-12-07-88).
+
 The same benchmark with every tenant's answers capped at 8 MiB together,
 so the big tenant's four readers fill the cap within seconds, run for
 15 s a side. Same machine.
@@ -469,6 +477,10 @@ cargo run --release -p probe -- neighbours --seconds 15 --answer-memory 8
 
 ### Neighbours after group commit, 2026-12-07 (#88)
 
+> **Inflated by the benchmark itself** — measured with an allocator that
+> made every thread queue on shared counters; the ratios here are not the
+> engine's. See [The measuring mistake](#the-measuring-mistake-2026-12-07-88).
+
 The #81 benchmark, default settings, three runs of the same command
 after group commit and fair backpressure (#88). Same machine.
 
@@ -495,6 +507,10 @@ after group commit and fair backpressure (#88). Same machine.
 
 ### Neighbours on Linux, 2026-12-07 (#88)
 
+> **Inflated by the benchmark itself** — measured with an allocator that
+> made every thread queue on shared counters; the ratios here are not the
+> engine's. See [The measuring mistake](#the-measuring-mistake-2026-12-07-88).
+
 The same command on a temporary AWS `c7gd.4xlarge` (16 Graviton vCPUs,
 Ubuntu 24.04, ext4), three runs on its local NVMe SSD and three on an
 EBS gp3 volume — a durable network disk, what most deployments use. A
@@ -520,6 +536,10 @@ cache.
   with `Busy`, and no read was stale.
 
 ### The big tenant on a storage of its own, 2026-12-07
+
+> **Inflated by the benchmark itself** — measured with an allocator that
+> made every thread queue on shared counters; the ratios here are not the
+> engine's. See [The measuring mistake](#the-measuring-mistake-2026-12-07-88).
 
 Would cells help ([design](design.md#blast-radius-deferred--with-one-decision-taken-now))?
 The same benchmark with the big tenant on a storage of its own — its own
@@ -569,6 +589,79 @@ only the process and its cores.
   machines** — or, inside a node, a limit on the CPU a tenant's reads may
   take, which nothing bounds today. Separate storages in one process are
   not enough.
+
+### The measuring mistake, 2026-12-07 (#88)
+
+Every neighbours number above was measured with `stats_alloc` as the
+probe's global allocator, installed by #81 to report the heap per
+tenant. It adds to the same few atomic counters on every allocation and
+every free, from every thread, so under many busy threads the counters'
+cache line moves between cores on each one and the threads queue for it.
+The big tenant's import and readers allocate a lot; every small tenant's
+write waited in that queue too. Since #88 the probe and the storage
+benchmark count the heap only while loading, when nothing else runs
+(`measure::heap`), and never while anything is timed.
+
+How it was found: before building a limit on a tenant's reads, the
+benchmark was run with the big tenant's readers at 4, 2, 1 and 0 — a
+limit can do no better than no reads. Three runs each, old allocator:
+
+| big tenant's readers | write p99 × (three runs) | median |
+|---|---|---|
+| 4 | 2.4, 2.9, 2.9 | 2.9 |
+| 2 | 2.5, 2.6, 2.4 | 2.5 |
+| 1 | 2.4, 2.3, 2.5 | 2.4 |
+| 0 | 2.3, 2.3, 2.0 | 2.3 |
+
+Still over 2× with no readers at all. With the system allocator and the
+same command, the ratio was 0.9, 0.9 and 1.0, the big tenant's import
+ran at 5,300–5,800 products/s instead of about 250, and its own
+acknowledgement p99 fell from about a minute to 18–20 ms. At that speed
+the import of 20,000 products ended 4 s into a 30 s run, so the
+benchmark now imports 200,000 by default, which lasts the whole run.
+
+The default benchmark after the fix, three runs. Same machine (Apple M3
+Pro, 36 GB, internal SSD, macOS 26.7.3).
+
+```sh
+cargo run --release -p probe -- neighbours
+```
+
+| run | ack p99 alone | ack p99 beside | × | read × | page × | listing × | search × |
+|---|---|---|---|---|---|---|---|
+| 1 | 25.2 ms | 69.2 ms | 2.8 | 1.8 | 2.7 | 2.5 | 2.6 |
+| 2 | 25.2 ms | 41.7 ms | 1.7 | 1.8 | 1.6 | 1.6 | 1.6 |
+| 3 | 25.0 ms | 31.9 ms | 1.3 | 2.0 | 1.3 | 1.2 | 1.2 |
+
+- **The median write ratio is 1.7: M4's target of 2× is met**, beside
+  an import of 200,000 products (5,250–5,340 products/s, 200 MiB
+  logged in 38 s) and four readers. Reads stay within it (1.8; their
+  p99 goes from about 28 to 52 µs). No write was refused with `Busy`.
+- **What is left is level 0.** In every run about 28 writes waited at
+  level 0's stop threshold while the import filled it; that is the tail
+  of run 1. With the big tenant on a storage of its own, no write
+  stopped:
+
+```sh
+cargo run --release -p probe -- neighbours --split
+```
+
+| run | ack p99 alone | ack p99 beside | × | page × | listing × |
+|---|---|---|---|---|---|
+| 1 | 24.5 ms | 27.9 ms | 1.1 | 1.1 | 1.1 |
+| 2 | 25.0 ms | 27.4 ms | 1.1 | 1.1 | 1.0 |
+| 3 | 24.1 ms | 26.7 ms | 1.1 | 1.1 | 1.1 |
+
+- **A storage of its own isolates the big tenant almost fully** in one
+  process: 1.1 in every run. The conclusion drawn above — that only
+  separate machines would — came from the inflated numbers.
+- **A small tenant still costs 20 KiB of heap.** The heap is counted the
+  same way, only no longer during the timed run.
+- The storage benchmark's numbers (M3) do not move: it times one thread
+  at a time, so there was no queue. Re-run with the fix: heap held
+  1.4 MiB (LSM) and 61.2 MiB (log), point reads 1.2 µs, writes 2.9 ms at
+  the median, the import 1,890 products/s.
+- The Linux numbers above were not re-measured.
 
 ## Table format
 

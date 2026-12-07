@@ -19,29 +19,19 @@
 //! `PATH/beside` — or in a new directory under the system's temporary
 //! directory, removed afterwards.
 
-use std::alloc::System;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
 
+use measure::heap::{Counting, Meter};
 use probe::{Config, Neighbours, run, run_neighbours};
-use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
 use storage::{LsmStorage, MemoryStorage};
 
-/// Counts every allocation, so the neighbours benchmark can say what a
-/// tenant costs.
+/// Counts the heap while asked to, so the neighbours benchmark can say
+/// what a tenant costs: only while the small tenants load, never while
+/// anything is timed (#88).
 #[global_allocator]
-static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
-
-/// Bytes allocated and not yet freed. `stats_alloc` already counts what a
-/// reallocation grows or shrinks in `bytes_allocated` and
-/// `bytes_deallocated`; `bytes_reallocated` is the same change again, and
-/// adding it counted every growth twice (found in #81).
-fn heap() -> u64 {
-    let stats = GLOBAL.stats();
-    let live = stats.bytes_allocated as i128 - stats.bytes_deallocated as i128;
-    u64::try_from(live).unwrap_or(0)
-}
+static GLOBAL: Counting = Counting;
 
 const NEIGHBOURS_USAGE: &str = "usage: probe neighbours [--tenants N] [--probed N] [--seconds X] \
                                 [--small-products N] [--small-rate X] [--big-products N] \
@@ -173,7 +163,7 @@ fn neighbours(args: Vec<String>) -> Result<(), String> {
         &root.join("alone"),
         &root.join("beside"),
         &config,
-        Some(heap),
+        Some(Meter::COUNTING),
     );
     if temporary {
         let _ = std::fs::remove_dir_all(&root);
