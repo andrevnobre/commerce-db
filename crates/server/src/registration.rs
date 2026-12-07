@@ -192,8 +192,7 @@ fn inputs(
             (ParamKind::Bool, Kind::Boolean(b)) => Input::Bool(b),
             (ParamKind::TextList, Kind::TextList(list)) => Input::TextList(list.values),
             (ParamKind::Filters, Kind::Filters(list)) => Input::Filters(
-                convert::filters(list.filters)
-                    .map_err(|status| status.with_parameter(name))?,
+                convert::filters(list.filters).map_err(|status| status.with_parameter(name))?,
             ),
             (kind, _) => {
                 return Err(Status::invalid_argument(format!(
