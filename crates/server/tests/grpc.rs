@@ -1346,6 +1346,7 @@ fn rules() -> Vec<(&'static str, Rule)> {
         ("Storefront/RelatedBlock", Tenant(Read)),
         ("Storefront/FacetCounts", Tenant(Read)),
         ("Storefront/SearchProducts", Tenant(Read)),
+        ("Storefront/Call", Tenant(Read)),
         ("Writes/Apply", Tenant(Write)),
         ("Writes/Import", Tenant(Import)),
         ("Invalidations/Subscribe", Tenant(Read)),
@@ -1426,6 +1427,19 @@ async fn call(
             })
             .await
             .map(drop),
+        ("Storefront/Call", _) => match clients
+            .storefront
+            .call(proto::CallRequest {
+                tenant: t(),
+                shape: "never_registered".into(),
+                ..Default::default()
+            })
+            .await
+        {
+            // Allowed, and nothing to call.
+            Err(status) if status.code() == Code::NotFound => Ok(()),
+            result => result.map(drop),
+        },
         ("Writes/Apply", _) => {
             let mut request = apply(&format!("auth-{n}"), vec![product("p1", 1990)]);
             request.tenant = t();
@@ -1700,7 +1714,7 @@ async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
             }
         }
     }
-    assert_eq!(checked, 882, "every rule × credential × tenant");
+    assert_eq!(checked, 924, "every rule × credential × tenant");
 
     // Without a credential, or with an unknown one, nothing goes through.
     for token in [None, Some("not-a-token-this-server-ever-made-0000")] {
@@ -2383,4 +2397,147 @@ async fn a_refused_shape_says_where_why_and_instead() {
     );
     assert!(detail.problems[1].why.contains("index"));
     assert!(detail.problems[1].instead.contains("IN"));
+}
+
+fn text(value: &str) -> proto::Value {
+    proto::Value {
+        kind: Some(proto::value::Kind::Text(value.into())),
+    }
+}
+
+fn integer(value: i64) -> proto::Value {
+    proto::Value {
+        kind: Some(proto::value::Kind::Integer(value)),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registered_shape_is_called_with_typed_values() {
+    let (mut clients, _) = storefront().await;
+    clients
+        .shapes
+        .register_shape(proto::RegisterShapeRequest {
+            tenant: "acme".into(),
+            text: "DEFINE SHAPE listing (category, page) AS
+                     SELECT product.id, product.price, product.purchasable FROM product
+                     WHERE product IN CATEGORY $category
+                     PAGE $page SIZE 1"
+                .into(),
+        })
+        .await
+        .unwrap();
+    let call = |params: Vec<(&str, proto::Value)>| proto::CallRequest {
+        tenant: "acme".into(),
+        shape: "listing".into(),
+        params: params
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+        at_least: Vec::new(),
+    };
+    let answer = clients
+        .storefront
+        .call(call(vec![
+            ("category", text("camisetas")),
+            ("page", integer(0)),
+        ]))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(answer.found && answer.has_next);
+    assert!(answer.shape_version > 0);
+    let names: Vec<_> = answer.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "price", "purchasable"]);
+    assert_eq!(
+        answer.rows[0].cells,
+        [
+            proto::Cell {
+                value: Some(proto::cell::Value::Text("p1".into()))
+            },
+            proto::Cell {
+                value: Some(proto::cell::Value::Money(proto::Price {
+                    amount_minor: 1990,
+                    currency: "BRL".into()
+                }))
+            },
+            proto::Cell {
+                value: Some(proto::cell::Value::Boolean(true))
+            },
+        ]
+    );
+
+    // A missing category is not an error: nothing found.
+    let missing = clients
+        .storefront
+        .call(call(vec![("category", text("nope")), ("page", integer(0))]))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!missing.found && missing.rows.is_empty());
+
+    // Values are checked by name and type.
+    for (params, expected) in [
+        (
+            vec![("category", text("camisetas"))],
+            "parameter page is missing",
+        ),
+        (
+            vec![("category", integer(1)), ("page", integer(0))],
+            "parameter category: expected text, got integer",
+        ),
+        (
+            vec![
+                ("category", text("camisetas")),
+                ("page", integer(0)),
+                ("size", integer(3)),
+            ],
+            "shape listing has no parameter size",
+        ),
+        (
+            vec![("category", text("camisetas")), ("page", integer(-1))],
+            "the page must be 0 or more",
+        ),
+    ] {
+        let refused = clients.storefront.call(call(params)).await.unwrap_err();
+        assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+        assert!(refused.message().contains(expected), "{refused:?}");
+    }
+
+    // Read-your-writes: a call at the ack's version sees the write.
+    let ack = clients
+        .writes
+        .apply(apply(
+            "hide-p1",
+            vec![Op::SetPrice(proto::SetPrice {
+                sku: "p1-M".into(),
+                price: Some(proto::Price {
+                    amount_minor: 990,
+                    currency: "BRL".into(),
+                }),
+            })],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    let mut request = call(vec![("category", text("camisetas")), ("page", integer(0))]);
+    request.at_least = ack.version;
+    let after = clients.storefront.call(request).await.unwrap().into_inner();
+    assert_eq!(
+        after.rows[0].cells[1].value,
+        Some(proto::cell::Value::Money(proto::Price {
+            amount_minor: 990,
+            currency: "BRL".into()
+        }))
+    );
+
+    let unknown = clients
+        .storefront
+        .call(proto::CallRequest {
+            tenant: "acme".into(),
+            shape: "nope".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), Code::NotFound);
 }

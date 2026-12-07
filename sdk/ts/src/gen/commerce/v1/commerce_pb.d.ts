@@ -34,6 +34,264 @@ import type { Message } from "@bufbuild/protobuf";
 export declare const file_commerce_v1_commerce: GenFile;
 
 /**
+ * @generated from message commerce.v1.CallRequest
+ */
+export declare type CallRequest = Message<"commerce.v1.CallRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * The registered shape's name.
+   *
+   * @generated from field: string shape = 2;
+   */
+  shape: string;
+
+  /**
+   * Every parameter of the shape, by name.
+   *
+   * @generated from field: map<string, commerce.v1.Value> params = 3;
+   */
+  params: { [key: string]: Value };
+
+  /**
+   * @generated from field: bytes at_least = 4;
+   */
+  atLeast: Uint8Array;
+};
+
+/**
+ * Describes the message commerce.v1.CallRequest.
+ * Use `create(CallRequestSchema)` to create a new message.
+ */
+export declare const CallRequestSchema: GenMessage<CallRequest>;
+
+/**
+ * A value for a parameter, of its type (ShapeParam.type).
+ *
+ * @generated from message commerce.v1.Value
+ */
+export declare type Value = Message<"commerce.v1.Value"> & {
+  /**
+   * @generated from oneof commerce.v1.Value.kind
+   */
+  kind: {
+    /**
+     * @generated from field: string text = 1;
+     */
+    value: string;
+    case: "text";
+  } | {
+    /**
+     * A size or page, minor units of a price, or an integer attribute's
+     * scaled value (75 for 0.75 at scale 2).
+     *
+     * @generated from field: sint64 integer = 2;
+     */
+    value: bigint;
+    case: "integer";
+  } | {
+    /**
+     * @generated from field: bool boolean = 3;
+     */
+    value: boolean;
+    case: "boolean";
+  } | {
+    /**
+     * @generated from field: commerce.v1.TextList text_list = 4;
+     */
+    value: TextList;
+    case: "textList";
+  } | {
+    /**
+     * Filters a shopper ticked, as FacetCounts takes them.
+     *
+     * @generated from field: commerce.v1.FilterList filters = 5;
+     */
+    value: FilterList;
+    case: "filters";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.Value.
+ * Use `create(ValueSchema)` to create a new message.
+ */
+export declare const ValueSchema: GenMessage<Value>;
+
+/**
+ * @generated from message commerce.v1.TextList
+ */
+export declare type TextList = Message<"commerce.v1.TextList"> & {
+  /**
+   * @generated from field: repeated string values = 1;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message commerce.v1.TextList.
+ * Use `create(TextListSchema)` to create a new message.
+ */
+export declare const TextListSchema: GenMessage<TextList>;
+
+/**
+ * @generated from message commerce.v1.FilterList
+ */
+export declare type FilterList = Message<"commerce.v1.FilterList"> & {
+  /**
+   * @generated from field: repeated commerce.v1.Filter filters = 1;
+   */
+  filters: Filter[];
+};
+
+/**
+ * Describes the message commerce.v1.FilterList.
+ * Use `create(FilterListSchema)` to create a new message.
+ */
+export declare const FilterListSchema: GenMessage<FilterList>;
+
+/**
+ * @generated from message commerce.v1.CallResponse
+ */
+export declare type CallResponse = Message<"commerce.v1.CallResponse"> & {
+  /**
+   * False when what the shape starts from doesn't exist: the product or
+   * the category it names, or a product not shown.
+   *
+   * @generated from field: bool found = 1;
+   */
+  found: boolean;
+
+  /**
+   * @generated from field: repeated commerce.v1.Row rows = 2;
+   */
+  rows: Row[];
+
+  /**
+   * Whether a later page has rows; always false for a shape with LIMIT.
+   *
+   * @generated from field: bool has_next = 3;
+   */
+  hasNext: boolean;
+
+  /**
+   * @generated from field: bytes version = 4;
+   */
+  version: Uint8Array;
+
+  /**
+   * The shape's columns, which each row follows.
+   *
+   * @generated from field: repeated commerce.v1.ShapeColumn columns = 5;
+   */
+  columns: ShapeColumn[];
+
+  /**
+   * The registration answered.
+   *
+   * @generated from field: uint64 shape_version = 6;
+   */
+  shapeVersion: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.CallResponse.
+ * Use `create(CallResponseSchema)` to create a new message.
+ */
+export declare const CallResponseSchema: GenMessage<CallResponse>;
+
+/**
+ * @generated from message commerce.v1.Row
+ */
+export declare type Row = Message<"commerce.v1.Row"> & {
+  /**
+   * @generated from field: repeated commerce.v1.Cell cells = 1;
+   */
+  cells: Cell[];
+};
+
+/**
+ * Describes the message commerce.v1.Row.
+ * Use `create(RowSchema)` to create a new message.
+ */
+export declare const RowSchema: GenMessage<Row>;
+
+/**
+ * One value of a row. None set: the product has no value there, such as
+ * an attribute it doesn't carry or a price it doesn't have.
+ *
+ * @generated from message commerce.v1.Cell
+ */
+export declare type Cell = Message<"commerce.v1.Cell"> & {
+  /**
+   * @generated from oneof commerce.v1.Cell.value
+   */
+  value: {
+    /**
+     * @generated from field: string text = 1;
+     */
+    value: string;
+    case: "text";
+  } | {
+    /**
+     * @generated from field: commerce.v1.TextList text_list = 2;
+     */
+    value: TextList;
+    case: "textList";
+  } | {
+    /**
+     * @generated from field: commerce.v1.Decimal decimal = 3;
+     */
+    value: Decimal;
+    case: "decimal";
+  } | {
+    /**
+     * @generated from field: bool boolean = 4;
+     */
+    value: boolean;
+    case: "boolean";
+  } | {
+    /**
+     * @generated from field: commerce.v1.Price money = 5;
+     */
+    value: Price;
+    case: "money";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message commerce.v1.Cell.
+ * Use `create(CellSchema)` to create a new message.
+ */
+export declare const CellSchema: GenMessage<Cell>;
+
+/**
+ * units / 10^scale, exactly.
+ *
+ * @generated from message commerce.v1.Decimal
+ */
+export declare type Decimal = Message<"commerce.v1.Decimal"> & {
+  /**
+   * @generated from field: sint64 units = 1;
+   */
+  units: bigint;
+
+  /**
+   * @generated from field: uint32 scale = 2;
+   */
+  scale: number;
+};
+
+/**
+ * Describes the message commerce.v1.Decimal.
+ * Use `create(DecimalSchema)` to create a new message.
+ */
+export declare const DecimalSchema: GenMessage<Decimal>;
+
+/**
  * @generated from message commerce.v1.GetProductRequest
  */
 export declare type GetProductRequest = Message<"commerce.v1.GetProductRequest"> & {
@@ -4171,7 +4429,8 @@ export enum ColumnType {
 export declare const ColumnTypeSchema: GenEnum<ColumnType>;
 
 /**
- * The built-in read shapes, one method each.
+ * The built-in read shapes, one method each, and Call for the shapes a
+ * provider registered (Shapes.RegisterShape).
  * Role: read, for the tenant named.
  *
  * @generated from service commerce.v1.Storefront
@@ -4232,6 +4491,22 @@ export declare const Storefront: GenService<{
     methodKind: "unary";
     input: typeof SearchProductsRequestSchema;
     output: typeof SearchProductsResponseSchema;
+  },
+  /**
+   * Answers a registered shape: rows of its columns, in order. Kept
+   * answers are dropped by the writes that change them, as for the
+   * built-in shapes; a shape whose answers are not kept is computed from
+   * the indexes on every call. NOT_FOUND for a shape the tenant hasn't
+   * registered; INVALID_ARGUMENT naming the parameter when one is
+   * missing, unknown or of the wrong type; FAILED_PRECONDITION with a
+   * ShapeRefused detail for a shape that no longer compiles.
+   *
+   * @generated from rpc commerce.v1.Storefront.Call
+   */
+  call: {
+    methodKind: "unary";
+    input: typeof CallRequestSchema;
+    output: typeof CallResponseSchema;
   },
 }>;
 

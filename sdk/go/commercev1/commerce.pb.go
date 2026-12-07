@@ -544,6 +544,616 @@ func (ColumnType) EnumDescriptor() ([]byte, []int) {
 	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{8}
 }
 
+type CallRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tenant string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// The registered shape's name.
+	Shape string `protobuf:"bytes,2,opt,name=shape,proto3" json:"shape,omitempty"`
+	// Every parameter of the shape, by name.
+	Params        map[string]*Value `protobuf:"bytes,3,rep,name=params,proto3" json:"params,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	AtLeast       []byte            `protobuf:"bytes,4,opt,name=at_least,json=atLeast,proto3" json:"at_least,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallRequest) Reset() {
+	*x = CallRequest{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallRequest) ProtoMessage() {}
+
+func (x *CallRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallRequest.ProtoReflect.Descriptor instead.
+func (*CallRequest) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *CallRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *CallRequest) GetShape() string {
+	if x != nil {
+		return x.Shape
+	}
+	return ""
+}
+
+func (x *CallRequest) GetParams() map[string]*Value {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+func (x *CallRequest) GetAtLeast() []byte {
+	if x != nil {
+		return x.AtLeast
+	}
+	return nil
+}
+
+// A value for a parameter, of its type (ShapeParam.type).
+type Value struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*Value_Text
+	//	*Value_Integer
+	//	*Value_Boolean
+	//	*Value_TextList
+	//	*Value_Filters
+	Kind          isValue_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Value) Reset() {
+	*x = Value{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Value) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Value) ProtoMessage() {}
+
+func (x *Value) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Value.ProtoReflect.Descriptor instead.
+func (*Value) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Value) GetKind() isValue_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *Value) GetText() string {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_Text); ok {
+			return x.Text
+		}
+	}
+	return ""
+}
+
+func (x *Value) GetInteger() int64 {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_Integer); ok {
+			return x.Integer
+		}
+	}
+	return 0
+}
+
+func (x *Value) GetBoolean() bool {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_Boolean); ok {
+			return x.Boolean
+		}
+	}
+	return false
+}
+
+func (x *Value) GetTextList() *TextList {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_TextList); ok {
+			return x.TextList
+		}
+	}
+	return nil
+}
+
+func (x *Value) GetFilters() *FilterList {
+	if x != nil {
+		if x, ok := x.Kind.(*Value_Filters); ok {
+			return x.Filters
+		}
+	}
+	return nil
+}
+
+type isValue_Kind interface {
+	isValue_Kind()
+}
+
+type Value_Text struct {
+	Text string `protobuf:"bytes,1,opt,name=text,proto3,oneof"`
+}
+
+type Value_Integer struct {
+	// A size or page, minor units of a price, or an integer attribute's
+	// scaled value (75 for 0.75 at scale 2).
+	Integer int64 `protobuf:"zigzag64,2,opt,name=integer,proto3,oneof"`
+}
+
+type Value_Boolean struct {
+	Boolean bool `protobuf:"varint,3,opt,name=boolean,proto3,oneof"`
+}
+
+type Value_TextList struct {
+	TextList *TextList `protobuf:"bytes,4,opt,name=text_list,json=textList,proto3,oneof"`
+}
+
+type Value_Filters struct {
+	// Filters a shopper ticked, as FacetCounts takes them.
+	Filters *FilterList `protobuf:"bytes,5,opt,name=filters,proto3,oneof"`
+}
+
+func (*Value_Text) isValue_Kind() {}
+
+func (*Value_Integer) isValue_Kind() {}
+
+func (*Value_Boolean) isValue_Kind() {}
+
+func (*Value_TextList) isValue_Kind() {}
+
+func (*Value_Filters) isValue_Kind() {}
+
+type TextList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []string               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TextList) Reset() {
+	*x = TextList{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TextList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TextList) ProtoMessage() {}
+
+func (x *TextList) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TextList.ProtoReflect.Descriptor instead.
+func (*TextList) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *TextList) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type FilterList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Filters       []*Filter              `protobuf:"bytes,1,rep,name=filters,proto3" json:"filters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilterList) Reset() {
+	*x = FilterList{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilterList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilterList) ProtoMessage() {}
+
+func (x *FilterList) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilterList.ProtoReflect.Descriptor instead.
+func (*FilterList) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *FilterList) GetFilters() []*Filter {
+	if x != nil {
+		return x.Filters
+	}
+	return nil
+}
+
+type CallResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when what the shape starts from doesn't exist: the product or
+	// the category it names, or a product not shown.
+	Found bool   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Rows  []*Row `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	// Whether a later page has rows; always false for a shape with LIMIT.
+	HasNext bool   `protobuf:"varint,3,opt,name=has_next,json=hasNext,proto3" json:"has_next,omitempty"`
+	Version []byte `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
+	// The shape's columns, which each row follows.
+	Columns []*ShapeColumn `protobuf:"bytes,5,rep,name=columns,proto3" json:"columns,omitempty"`
+	// The registration answered.
+	ShapeVersion  uint64 `protobuf:"varint,6,opt,name=shape_version,json=shapeVersion,proto3" json:"shape_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallResponse) Reset() {
+	*x = CallResponse{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallResponse) ProtoMessage() {}
+
+func (x *CallResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallResponse.ProtoReflect.Descriptor instead.
+func (*CallResponse) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CallResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *CallResponse) GetRows() []*Row {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+func (x *CallResponse) GetHasNext() bool {
+	if x != nil {
+		return x.HasNext
+	}
+	return false
+}
+
+func (x *CallResponse) GetVersion() []byte {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
+func (x *CallResponse) GetColumns() []*ShapeColumn {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *CallResponse) GetShapeVersion() uint64 {
+	if x != nil {
+		return x.ShapeVersion
+	}
+	return 0
+}
+
+type Row struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cells         []*Cell                `protobuf:"bytes,1,rep,name=cells,proto3" json:"cells,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Row) Reset() {
+	*x = Row{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Row) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Row) ProtoMessage() {}
+
+func (x *Row) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Row.ProtoReflect.Descriptor instead.
+func (*Row) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Row) GetCells() []*Cell {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
+}
+
+// One value of a row. None set: the product has no value there, such as
+// an attribute it doesn't carry or a price it doesn't have.
+type Cell struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Value:
+	//
+	//	*Cell_Text
+	//	*Cell_TextList
+	//	*Cell_Decimal
+	//	*Cell_Boolean
+	//	*Cell_Money
+	Value         isCell_Value `protobuf_oneof:"value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Cell) Reset() {
+	*x = Cell{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Cell) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Cell) ProtoMessage() {}
+
+func (x *Cell) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Cell.ProtoReflect.Descriptor instead.
+func (*Cell) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Cell) GetValue() isCell_Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *Cell) GetText() string {
+	if x != nil {
+		if x, ok := x.Value.(*Cell_Text); ok {
+			return x.Text
+		}
+	}
+	return ""
+}
+
+func (x *Cell) GetTextList() *TextList {
+	if x != nil {
+		if x, ok := x.Value.(*Cell_TextList); ok {
+			return x.TextList
+		}
+	}
+	return nil
+}
+
+func (x *Cell) GetDecimal() *Decimal {
+	if x != nil {
+		if x, ok := x.Value.(*Cell_Decimal); ok {
+			return x.Decimal
+		}
+	}
+	return nil
+}
+
+func (x *Cell) GetBoolean() bool {
+	if x != nil {
+		if x, ok := x.Value.(*Cell_Boolean); ok {
+			return x.Boolean
+		}
+	}
+	return false
+}
+
+func (x *Cell) GetMoney() *Price {
+	if x != nil {
+		if x, ok := x.Value.(*Cell_Money); ok {
+			return x.Money
+		}
+	}
+	return nil
+}
+
+type isCell_Value interface {
+	isCell_Value()
+}
+
+type Cell_Text struct {
+	Text string `protobuf:"bytes,1,opt,name=text,proto3,oneof"`
+}
+
+type Cell_TextList struct {
+	TextList *TextList `protobuf:"bytes,2,opt,name=text_list,json=textList,proto3,oneof"`
+}
+
+type Cell_Decimal struct {
+	Decimal *Decimal `protobuf:"bytes,3,opt,name=decimal,proto3,oneof"`
+}
+
+type Cell_Boolean struct {
+	Boolean bool `protobuf:"varint,4,opt,name=boolean,proto3,oneof"`
+}
+
+type Cell_Money struct {
+	Money *Price `protobuf:"bytes,5,opt,name=money,proto3,oneof"`
+}
+
+func (*Cell_Text) isCell_Value() {}
+
+func (*Cell_TextList) isCell_Value() {}
+
+func (*Cell_Decimal) isCell_Value() {}
+
+func (*Cell_Boolean) isCell_Value() {}
+
+func (*Cell_Money) isCell_Value() {}
+
+// units / 10^scale, exactly.
+type Decimal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Units         int64                  `protobuf:"zigzag64,1,opt,name=units,proto3" json:"units,omitempty"`
+	Scale         uint32                 `protobuf:"varint,2,opt,name=scale,proto3" json:"scale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Decimal) Reset() {
+	*x = Decimal{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Decimal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Decimal) ProtoMessage() {}
+
+func (x *Decimal) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Decimal.ProtoReflect.Descriptor instead.
+func (*Decimal) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Decimal) GetUnits() int64 {
+	if x != nil {
+		return x.Units
+	}
+	return 0
+}
+
+func (x *Decimal) GetScale() uint32 {
+	if x != nil {
+		return x.Scale
+	}
+	return 0
+}
+
 type GetProductRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Tenant string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
@@ -557,7 +1167,7 @@ type GetProductRequest struct {
 
 func (x *GetProductRequest) Reset() {
 	*x = GetProductRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[0]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -569,7 +1179,7 @@ func (x *GetProductRequest) String() string {
 func (*GetProductRequest) ProtoMessage() {}
 
 func (x *GetProductRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[0]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -582,7 +1192,7 @@ func (x *GetProductRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProductRequest.ProtoReflect.Descriptor instead.
 func (*GetProductRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{0}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetProductRequest) GetTenant() string {
@@ -617,7 +1227,7 @@ type GetProductResponse struct {
 
 func (x *GetProductResponse) Reset() {
 	*x = GetProductResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[1]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -629,7 +1239,7 @@ func (x *GetProductResponse) String() string {
 func (*GetProductResponse) ProtoMessage() {}
 
 func (x *GetProductResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[1]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -642,7 +1252,7 @@ func (x *GetProductResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProductResponse.ProtoReflect.Descriptor instead.
 func (*GetProductResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{1}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetProductResponse) GetProduct() *ProductView {
@@ -674,7 +1284,7 @@ type ListCategoryPageRequest struct {
 
 func (x *ListCategoryPageRequest) Reset() {
 	*x = ListCategoryPageRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[2]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -686,7 +1296,7 @@ func (x *ListCategoryPageRequest) String() string {
 func (*ListCategoryPageRequest) ProtoMessage() {}
 
 func (x *ListCategoryPageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[2]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -699,7 +1309,7 @@ func (x *ListCategoryPageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCategoryPageRequest.ProtoReflect.Descriptor instead.
 func (*ListCategoryPageRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{2}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListCategoryPageRequest) GetTenant() string {
@@ -748,7 +1358,7 @@ type ListCategoryPageResponse struct {
 
 func (x *ListCategoryPageResponse) Reset() {
 	*x = ListCategoryPageResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[3]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -760,7 +1370,7 @@ func (x *ListCategoryPageResponse) String() string {
 func (*ListCategoryPageResponse) ProtoMessage() {}
 
 func (x *ListCategoryPageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[3]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -773,7 +1383,7 @@ func (x *ListCategoryPageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCategoryPageResponse.ProtoReflect.Descriptor instead.
 func (*ListCategoryPageResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{3}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListCategoryPageResponse) GetPage() *CategoryPage {
@@ -803,7 +1413,7 @@ type RelatedBlockRequest struct {
 
 func (x *RelatedBlockRequest) Reset() {
 	*x = RelatedBlockRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[4]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -815,7 +1425,7 @@ func (x *RelatedBlockRequest) String() string {
 func (*RelatedBlockRequest) ProtoMessage() {}
 
 func (x *RelatedBlockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[4]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -828,7 +1438,7 @@ func (x *RelatedBlockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelatedBlockRequest.ProtoReflect.Descriptor instead.
 func (*RelatedBlockRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{4}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RelatedBlockRequest) GetTenant() string {
@@ -870,7 +1480,7 @@ type RelatedBlockResponse struct {
 
 func (x *RelatedBlockResponse) Reset() {
 	*x = RelatedBlockResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[5]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -882,7 +1492,7 @@ func (x *RelatedBlockResponse) String() string {
 func (*RelatedBlockResponse) ProtoMessage() {}
 
 func (x *RelatedBlockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[5]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -895,7 +1505,7 @@ func (x *RelatedBlockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelatedBlockResponse.ProtoReflect.Descriptor instead.
 func (*RelatedBlockResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{5}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RelatedBlockResponse) GetRelated() *RelatedProducts {
@@ -921,7 +1531,7 @@ type RelatedProducts struct {
 
 func (x *RelatedProducts) Reset() {
 	*x = RelatedProducts{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[6]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -933,7 +1543,7 @@ func (x *RelatedProducts) String() string {
 func (*RelatedProducts) ProtoMessage() {}
 
 func (x *RelatedProducts) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[6]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -946,7 +1556,7 @@ func (x *RelatedProducts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelatedProducts.ProtoReflect.Descriptor instead.
 func (*RelatedProducts) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{6}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RelatedProducts) GetProducts() []*ProductCard {
@@ -976,7 +1586,7 @@ type FacetCountsRequest struct {
 
 func (x *FacetCountsRequest) Reset() {
 	*x = FacetCountsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[7]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -988,7 +1598,7 @@ func (x *FacetCountsRequest) String() string {
 func (*FacetCountsRequest) ProtoMessage() {}
 
 func (x *FacetCountsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[7]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1001,7 +1611,7 @@ func (x *FacetCountsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FacetCountsRequest.ProtoReflect.Descriptor instead.
 func (*FacetCountsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{7}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FacetCountsRequest) GetTenant() string {
@@ -1057,7 +1667,7 @@ type FacetCountsResponse struct {
 
 func (x *FacetCountsResponse) Reset() {
 	*x = FacetCountsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[8]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1069,7 +1679,7 @@ func (x *FacetCountsResponse) String() string {
 func (*FacetCountsResponse) ProtoMessage() {}
 
 func (x *FacetCountsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[8]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1082,7 +1692,7 @@ func (x *FacetCountsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FacetCountsResponse.ProtoReflect.Descriptor instead.
 func (*FacetCountsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{8}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *FacetCountsResponse) GetResult() *FacetCountsResult {
@@ -1111,7 +1721,7 @@ type FacetCountsResult struct {
 
 func (x *FacetCountsResult) Reset() {
 	*x = FacetCountsResult{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[9]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1123,7 +1733,7 @@ func (x *FacetCountsResult) String() string {
 func (*FacetCountsResult) ProtoMessage() {}
 
 func (x *FacetCountsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[9]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1136,7 +1746,7 @@ func (x *FacetCountsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FacetCountsResult.ProtoReflect.Descriptor instead.
 func (*FacetCountsResult) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{9}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FacetCountsResult) GetTotal() uint64 {
@@ -1179,7 +1789,7 @@ type SearchProductsRequest struct {
 
 func (x *SearchProductsRequest) Reset() {
 	*x = SearchProductsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[10]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1191,7 +1801,7 @@ func (x *SearchProductsRequest) String() string {
 func (*SearchProductsRequest) ProtoMessage() {}
 
 func (x *SearchProductsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[10]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1204,7 +1814,7 @@ func (x *SearchProductsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchProductsRequest.ProtoReflect.Descriptor instead.
 func (*SearchProductsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{10}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SearchProductsRequest) GetTenant() string {
@@ -1288,7 +1898,7 @@ type SearchProductsResponse struct {
 
 func (x *SearchProductsResponse) Reset() {
 	*x = SearchProductsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[11]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1300,7 +1910,7 @@ func (x *SearchProductsResponse) String() string {
 func (*SearchProductsResponse) ProtoMessage() {}
 
 func (x *SearchProductsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[11]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1313,7 +1923,7 @@ func (x *SearchProductsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchProductsResponse.ProtoReflect.Descriptor instead.
 func (*SearchProductsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{11}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SearchProductsResponse) GetPage() *SearchPage {
@@ -1346,7 +1956,7 @@ type SearchPage struct {
 
 func (x *SearchPage) Reset() {
 	*x = SearchPage{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[12]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1358,7 +1968,7 @@ func (x *SearchPage) String() string {
 func (*SearchPage) ProtoMessage() {}
 
 func (x *SearchPage) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[12]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1371,7 +1981,7 @@ func (x *SearchPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchPage.ProtoReflect.Descriptor instead.
 func (*SearchPage) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{12}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SearchPage) GetTotal() uint64 {
@@ -1419,7 +2029,7 @@ type Filter struct {
 
 func (x *Filter) Reset() {
 	*x = Filter{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[13]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1431,7 +2041,7 @@ func (x *Filter) String() string {
 func (*Filter) ProtoMessage() {}
 
 func (x *Filter) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[13]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1444,7 +2054,7 @@ func (x *Filter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Filter.ProtoReflect.Descriptor instead.
 func (*Filter) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{13}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Filter) GetFilter() isFilter_Filter {
@@ -1515,7 +2125,7 @@ type ValuesFilter struct {
 
 func (x *ValuesFilter) Reset() {
 	*x = ValuesFilter{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[14]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +2137,7 @@ func (x *ValuesFilter) String() string {
 func (*ValuesFilter) ProtoMessage() {}
 
 func (x *ValuesFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[14]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +2150,7 @@ func (x *ValuesFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesFilter.ProtoReflect.Descriptor instead.
 func (*ValuesFilter) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{14}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ValuesFilter) GetAttribute() string {
@@ -1568,7 +2178,7 @@ type IntegerRange struct {
 
 func (x *IntegerRange) Reset() {
 	*x = IntegerRange{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[15]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +2190,7 @@ func (x *IntegerRange) String() string {
 func (*IntegerRange) ProtoMessage() {}
 
 func (x *IntegerRange) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[15]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +2203,7 @@ func (x *IntegerRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegerRange.ProtoReflect.Descriptor instead.
 func (*IntegerRange) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{15}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *IntegerRange) GetAttribute() string {
@@ -1628,7 +2238,7 @@ type PriceRange struct {
 
 func (x *PriceRange) Reset() {
 	*x = PriceRange{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[16]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1640,7 +2250,7 @@ func (x *PriceRange) String() string {
 func (*PriceRange) ProtoMessage() {}
 
 func (x *PriceRange) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[16]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1653,7 +2263,7 @@ func (x *PriceRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceRange.ProtoReflect.Descriptor instead.
 func (*PriceRange) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{16}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PriceRange) GetCurrency() string {
@@ -1692,7 +2302,7 @@ type Facet struct {
 
 func (x *Facet) Reset() {
 	*x = Facet{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[17]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +2314,7 @@ func (x *Facet) String() string {
 func (*Facet) ProtoMessage() {}
 
 func (x *Facet) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[17]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +2327,7 @@ func (x *Facet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Facet.ProtoReflect.Descriptor instead.
 func (*Facet) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{17}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Facet) GetFacet() isFacet_Facet {
@@ -1788,7 +2398,7 @@ type ValuesFacet struct {
 
 func (x *ValuesFacet) Reset() {
 	*x = ValuesFacet{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[18]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1800,7 +2410,7 @@ func (x *ValuesFacet) String() string {
 func (*ValuesFacet) ProtoMessage() {}
 
 func (x *ValuesFacet) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[18]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1813,7 +2423,7 @@ func (x *ValuesFacet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesFacet.ProtoReflect.Descriptor instead.
 func (*ValuesFacet) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{18}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ValuesFacet) GetAttribute() string {
@@ -1835,7 +2445,7 @@ type IntegerBands struct {
 
 func (x *IntegerBands) Reset() {
 	*x = IntegerBands{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[19]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1847,7 +2457,7 @@ func (x *IntegerBands) String() string {
 func (*IntegerBands) ProtoMessage() {}
 
 func (x *IntegerBands) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[19]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1860,7 +2470,7 @@ func (x *IntegerBands) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegerBands.ProtoReflect.Descriptor instead.
 func (*IntegerBands) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{19}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *IntegerBands) GetAttribute() string {
@@ -1887,7 +2497,7 @@ type PriceBands struct {
 
 func (x *PriceBands) Reset() {
 	*x = PriceBands{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[20]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +2509,7 @@ func (x *PriceBands) String() string {
 func (*PriceBands) ProtoMessage() {}
 
 func (x *PriceBands) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[20]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1912,7 +2522,7 @@ func (x *PriceBands) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceBands.ProtoReflect.Descriptor instead.
 func (*PriceBands) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{20}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *PriceBands) GetCurrency() string {
@@ -1940,7 +2550,7 @@ type FacetResult struct {
 
 func (x *FacetResult) Reset() {
 	*x = FacetResult{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[21]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1952,7 +2562,7 @@ func (x *FacetResult) String() string {
 func (*FacetResult) ProtoMessage() {}
 
 func (x *FacetResult) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[21]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1965,7 +2575,7 @@ func (x *FacetResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FacetResult.ProtoReflect.Descriptor instead.
 func (*FacetResult) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{21}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FacetResult) GetCounts() []*FacetCount {
@@ -1991,7 +2601,7 @@ type FacetCount struct {
 
 func (x *FacetCount) Reset() {
 	*x = FacetCount{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[22]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2003,7 +2613,7 @@ func (x *FacetCount) String() string {
 func (*FacetCount) ProtoMessage() {}
 
 func (x *FacetCount) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[22]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2016,7 +2626,7 @@ func (x *FacetCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FacetCount.ProtoReflect.Descriptor instead.
 func (*FacetCount) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{22}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *FacetCount) GetValue() isFacetCount_Value {
@@ -2094,7 +2704,7 @@ type IntegerBand struct {
 
 func (x *IntegerBand) Reset() {
 	*x = IntegerBand{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[23]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2106,7 +2716,7 @@ func (x *IntegerBand) String() string {
 func (*IntegerBand) ProtoMessage() {}
 
 func (x *IntegerBand) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[23]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2119,7 +2729,7 @@ func (x *IntegerBand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegerBand.ProtoReflect.Descriptor instead.
 func (*IntegerBand) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{23}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *IntegerBand) GetMin() int64 {
@@ -2146,7 +2756,7 @@ type PriceBand struct {
 
 func (x *PriceBand) Reset() {
 	*x = PriceBand{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[24]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2158,7 +2768,7 @@ func (x *PriceBand) String() string {
 func (*PriceBand) ProtoMessage() {}
 
 func (x *PriceBand) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[24]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2171,7 +2781,7 @@ func (x *PriceBand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceBand.ProtoReflect.Descriptor instead.
 func (*PriceBand) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{24}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *PriceBand) GetMin() uint64 {
@@ -2206,7 +2816,7 @@ type Sort struct {
 
 func (x *Sort) Reset() {
 	*x = Sort{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[25]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2218,7 +2828,7 @@ func (x *Sort) String() string {
 func (*Sort) ProtoMessage() {}
 
 func (x *Sort) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[25]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2231,7 +2841,7 @@ func (x *Sort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sort.ProtoReflect.Descriptor instead.
 func (*Sort) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{25}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Sort) GetSort() isSort_Sort {
@@ -2333,7 +2943,7 @@ type Relevance struct {
 
 func (x *Relevance) Reset() {
 	*x = Relevance{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[26]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2345,7 +2955,7 @@ func (x *Relevance) String() string {
 func (*Relevance) ProtoMessage() {}
 
 func (x *Relevance) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[26]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2358,7 +2968,7 @@ func (x *Relevance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relevance.ProtoReflect.Descriptor instead.
 func (*Relevance) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{26}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{34}
 }
 
 type Newest struct {
@@ -2369,7 +2979,7 @@ type Newest struct {
 
 func (x *Newest) Reset() {
 	*x = Newest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[27]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2381,7 +2991,7 @@ func (x *Newest) String() string {
 func (*Newest) ProtoMessage() {}
 
 func (x *Newest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[27]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2394,7 +3004,7 @@ func (x *Newest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Newest.ProtoReflect.Descriptor instead.
 func (*Newest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{27}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{35}
 }
 
 type PriceLowest struct {
@@ -2406,7 +3016,7 @@ type PriceLowest struct {
 
 func (x *PriceLowest) Reset() {
 	*x = PriceLowest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[28]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2418,7 +3028,7 @@ func (x *PriceLowest) String() string {
 func (*PriceLowest) ProtoMessage() {}
 
 func (x *PriceLowest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[28]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2431,7 +3041,7 @@ func (x *PriceLowest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceLowest.ProtoReflect.Descriptor instead.
 func (*PriceLowest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{28}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PriceLowest) GetCurrency() string {
@@ -2450,7 +3060,7 @@ type PriceHighest struct {
 
 func (x *PriceHighest) Reset() {
 	*x = PriceHighest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[29]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2462,7 +3072,7 @@ func (x *PriceHighest) String() string {
 func (*PriceHighest) ProtoMessage() {}
 
 func (x *PriceHighest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[29]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2475,7 +3085,7 @@ func (x *PriceHighest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PriceHighest.ProtoReflect.Descriptor instead.
 func (*PriceHighest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{29}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *PriceHighest) GetCurrency() string {
@@ -2493,7 +3103,7 @@ type CategoryRank struct {
 
 func (x *CategoryRank) Reset() {
 	*x = CategoryRank{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[30]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2505,7 +3115,7 @@ func (x *CategoryRank) String() string {
 func (*CategoryRank) ProtoMessage() {}
 
 func (x *CategoryRank) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[30]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2518,7 +3128,7 @@ func (x *CategoryRank) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryRank.ProtoReflect.Descriptor instead.
 func (*CategoryRank) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{30}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{38}
 }
 
 type ProductView struct {
@@ -2540,7 +3150,7 @@ type ProductView struct {
 
 func (x *ProductView) Reset() {
 	*x = ProductView{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[31]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2552,7 +3162,7 @@ func (x *ProductView) String() string {
 func (*ProductView) ProtoMessage() {}
 
 func (x *ProductView) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[31]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2565,7 +3175,7 @@ func (x *ProductView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProductView.ProtoReflect.Descriptor instead.
 func (*ProductView) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{31}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ProductView) GetId() string {
@@ -2640,7 +3250,7 @@ type VariantView struct {
 
 func (x *VariantView) Reset() {
 	*x = VariantView{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[32]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2652,7 +3262,7 @@ func (x *VariantView) String() string {
 func (*VariantView) ProtoMessage() {}
 
 func (x *VariantView) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[32]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2665,7 +3275,7 @@ func (x *VariantView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VariantView.ProtoReflect.Descriptor instead.
 func (*VariantView) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{32}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *VariantView) GetSku() string {
@@ -2722,7 +3332,7 @@ type ProductCard struct {
 
 func (x *ProductCard) Reset() {
 	*x = ProductCard{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[33]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2734,7 +3344,7 @@ func (x *ProductCard) String() string {
 func (*ProductCard) ProtoMessage() {}
 
 func (x *ProductCard) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[33]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2747,7 +3357,7 @@ func (x *ProductCard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProductCard.ProtoReflect.Descriptor instead.
 func (*ProductCard) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{33}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ProductCard) GetId() string {
@@ -2790,7 +3400,7 @@ type CategoryPage struct {
 
 func (x *CategoryPage) Reset() {
 	*x = CategoryPage{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[34]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2802,7 +3412,7 @@ func (x *CategoryPage) String() string {
 func (*CategoryPage) ProtoMessage() {}
 
 func (x *CategoryPage) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[34]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2815,7 +3425,7 @@ func (x *CategoryPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryPage.ProtoReflect.Descriptor instead.
 func (*CategoryPage) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{34}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CategoryPage) GetBreadcrumb() []*CategoryRef {
@@ -2848,7 +3458,7 @@ type Breadcrumb struct {
 
 func (x *Breadcrumb) Reset() {
 	*x = Breadcrumb{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[35]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2860,7 +3470,7 @@ func (x *Breadcrumb) String() string {
 func (*Breadcrumb) ProtoMessage() {}
 
 func (x *Breadcrumb) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[35]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2873,7 +3483,7 @@ func (x *Breadcrumb) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Breadcrumb.ProtoReflect.Descriptor instead.
 func (*Breadcrumb) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{35}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *Breadcrumb) GetCategories() []*CategoryRef {
@@ -2894,7 +3504,7 @@ type CategoryRef struct {
 
 func (x *CategoryRef) Reset() {
 	*x = CategoryRef{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[36]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2906,7 +3516,7 @@ func (x *CategoryRef) String() string {
 func (*CategoryRef) ProtoMessage() {}
 
 func (x *CategoryRef) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[36]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2919,7 +3529,7 @@ func (x *CategoryRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryRef.ProtoReflect.Descriptor instead.
 func (*CategoryRef) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{36}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *CategoryRef) GetId() string {
@@ -2955,7 +3565,7 @@ type Price struct {
 
 func (x *Price) Reset() {
 	*x = Price{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[37]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2967,7 +3577,7 @@ func (x *Price) String() string {
 func (*Price) ProtoMessage() {}
 
 func (x *Price) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[37]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2980,7 +3590,7 @@ func (x *Price) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Price.ProtoReflect.Descriptor instead.
 func (*Price) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{37}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *Price) GetAmountMinor() uint64 {
@@ -3013,7 +3623,7 @@ type AttributeValue struct {
 
 func (x *AttributeValue) Reset() {
 	*x = AttributeValue{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[38]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3025,7 +3635,7 @@ func (x *AttributeValue) String() string {
 func (*AttributeValue) ProtoMessage() {}
 
 func (x *AttributeValue) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[38]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3038,7 +3648,7 @@ func (x *AttributeValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeValue.ProtoReflect.Descriptor instead.
 func (*AttributeValue) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{38}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *AttributeValue) GetValue() isAttributeValue_Value {
@@ -3139,7 +3749,7 @@ type EnumSet struct {
 
 func (x *EnumSet) Reset() {
 	*x = EnumSet{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[39]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3151,7 +3761,7 @@ func (x *EnumSet) String() string {
 func (*EnumSet) ProtoMessage() {}
 
 func (x *EnumSet) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[39]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3164,7 +3774,7 @@ func (x *EnumSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnumSet.ProtoReflect.Descriptor instead.
 func (*EnumSet) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{39}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *EnumSet) GetValues() []string {
@@ -3188,7 +3798,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[40]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3200,7 +3810,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[40]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3213,7 +3823,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{40}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ImportRequest) GetMessage() isImportRequest_Message {
@@ -3285,7 +3895,7 @@ type ImportStart struct {
 
 func (x *ImportStart) Reset() {
 	*x = ImportStart{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[41]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3297,7 +3907,7 @@ func (x *ImportStart) String() string {
 func (*ImportStart) ProtoMessage() {}
 
 func (x *ImportStart) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[41]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3310,7 +3920,7 @@ func (x *ImportStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportStart.ProtoReflect.Descriptor instead.
 func (*ImportStart) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{41}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ImportStart) GetTenant() string {
@@ -3344,7 +3954,7 @@ type ImportChunk struct {
 
 func (x *ImportChunk) Reset() {
 	*x = ImportChunk{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[42]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3356,7 +3966,7 @@ func (x *ImportChunk) String() string {
 func (*ImportChunk) ProtoMessage() {}
 
 func (x *ImportChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[42]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3369,7 +3979,7 @@ func (x *ImportChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportChunk.ProtoReflect.Descriptor instead.
 func (*ImportChunk) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{42}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ImportChunk) GetOps() []*WriteOp {
@@ -3391,7 +4001,7 @@ type ImportFinish struct {
 
 func (x *ImportFinish) Reset() {
 	*x = ImportFinish{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[43]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3403,7 +4013,7 @@ func (x *ImportFinish) String() string {
 func (*ImportFinish) ProtoMessage() {}
 
 func (x *ImportFinish) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[43]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3416,7 +4026,7 @@ func (x *ImportFinish) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportFinish.ProtoReflect.Descriptor instead.
 func (*ImportFinish) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{43}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ImportFinish) GetProducts() uint64 {
@@ -3439,7 +4049,7 @@ type ImportResponse struct {
 
 func (x *ImportResponse) Reset() {
 	*x = ImportResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[44]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3451,7 +4061,7 @@ func (x *ImportResponse) String() string {
 func (*ImportResponse) ProtoMessage() {}
 
 func (x *ImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[44]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3464,7 +4074,7 @@ func (x *ImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
 func (*ImportResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{44}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ImportResponse) GetMessage() isImportResponse_Message {
@@ -3519,7 +4129,7 @@ type ChunkAck struct {
 
 func (x *ChunkAck) Reset() {
 	*x = ChunkAck{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[45]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3531,7 +4141,7 @@ func (x *ChunkAck) String() string {
 func (*ChunkAck) ProtoMessage() {}
 
 func (x *ChunkAck) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[45]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3544,7 +4154,7 @@ func (x *ChunkAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChunkAck.ProtoReflect.Descriptor instead.
 func (*ChunkAck) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{45}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ChunkAck) GetChunk() uint64 {
@@ -3576,7 +4186,7 @@ type ImportDone struct {
 
 func (x *ImportDone) Reset() {
 	*x = ImportDone{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[46]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3588,7 +4198,7 @@ func (x *ImportDone) String() string {
 func (*ImportDone) ProtoMessage() {}
 
 func (x *ImportDone) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[46]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3601,7 +4211,7 @@ func (x *ImportDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportDone.ProtoReflect.Descriptor instead.
 func (*ImportDone) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{46}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ImportDone) GetChunks() uint64 {
@@ -3645,7 +4255,7 @@ type ApplyRequest struct {
 
 func (x *ApplyRequest) Reset() {
 	*x = ApplyRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[47]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3657,7 +4267,7 @@ func (x *ApplyRequest) String() string {
 func (*ApplyRequest) ProtoMessage() {}
 
 func (x *ApplyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[47]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3670,7 +4280,7 @@ func (x *ApplyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyRequest.ProtoReflect.Descriptor instead.
 func (*ApplyRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{47}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ApplyRequest) GetTenant() string {
@@ -3720,7 +4330,7 @@ type WriteOp struct {
 
 func (x *WriteOp) Reset() {
 	*x = WriteOp{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[48]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3732,7 +4342,7 @@ func (x *WriteOp) String() string {
 func (*WriteOp) ProtoMessage() {}
 
 func (x *WriteOp) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[48]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3745,7 +4355,7 @@ func (x *WriteOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteOp.ProtoReflect.Descriptor instead.
 func (*WriteOp) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{48}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *WriteOp) GetOp() isWriteOp_Op {
@@ -3999,7 +4609,7 @@ type ProductInput struct {
 
 func (x *ProductInput) Reset() {
 	*x = ProductInput{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[49]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4011,7 +4621,7 @@ func (x *ProductInput) String() string {
 func (*ProductInput) ProtoMessage() {}
 
 func (x *ProductInput) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[49]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4024,7 +4634,7 @@ func (x *ProductInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProductInput.ProtoReflect.Descriptor instead.
 func (*ProductInput) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{49}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ProductInput) GetExternalId() string {
@@ -4081,7 +4691,7 @@ type VariantInput struct {
 
 func (x *VariantInput) Reset() {
 	*x = VariantInput{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[50]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4093,7 +4703,7 @@ func (x *VariantInput) String() string {
 func (*VariantInput) ProtoMessage() {}
 
 func (x *VariantInput) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[50]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4106,7 +4716,7 @@ func (x *VariantInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VariantInput.ProtoReflect.Descriptor instead.
 func (*VariantInput) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{50}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *VariantInput) GetExternalId() string {
@@ -4139,7 +4749,7 @@ type DeleteProduct struct {
 
 func (x *DeleteProduct) Reset() {
 	*x = DeleteProduct{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[51]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4151,7 +4761,7 @@ func (x *DeleteProduct) String() string {
 func (*DeleteProduct) ProtoMessage() {}
 
 func (x *DeleteProduct) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[51]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4164,7 +4774,7 @@ func (x *DeleteProduct) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteProduct.ProtoReflect.Descriptor instead.
 func (*DeleteProduct) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{51}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *DeleteProduct) GetProduct() string {
@@ -4184,7 +4794,7 @@ type SetPrice struct {
 
 func (x *SetPrice) Reset() {
 	*x = SetPrice{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[52]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4196,7 +4806,7 @@ func (x *SetPrice) String() string {
 func (*SetPrice) ProtoMessage() {}
 
 func (x *SetPrice) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[52]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4209,7 +4819,7 @@ func (x *SetPrice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPrice.ProtoReflect.Descriptor instead.
 func (*SetPrice) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{52}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SetPrice) GetSku() string {
@@ -4240,7 +4850,7 @@ type AdjustStock struct {
 
 func (x *AdjustStock) Reset() {
 	*x = AdjustStock{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[53]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4252,7 +4862,7 @@ func (x *AdjustStock) String() string {
 func (*AdjustStock) ProtoMessage() {}
 
 func (x *AdjustStock) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[53]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4265,7 +4875,7 @@ func (x *AdjustStock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdjustStock.ProtoReflect.Descriptor instead.
 func (*AdjustStock) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{53}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *AdjustStock) GetSku() string {
@@ -4299,7 +4909,7 @@ type SetAvailability struct {
 
 func (x *SetAvailability) Reset() {
 	*x = SetAvailability{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[54]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4311,7 +4921,7 @@ func (x *SetAvailability) String() string {
 func (*SetAvailability) ProtoMessage() {}
 
 func (x *SetAvailability) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[54]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4324,7 +4934,7 @@ func (x *SetAvailability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAvailability.ProtoReflect.Descriptor instead.
 func (*SetAvailability) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{54}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *SetAvailability) GetSku() string {
@@ -4355,7 +4965,7 @@ type CategoryInput struct {
 
 func (x *CategoryInput) Reset() {
 	*x = CategoryInput{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[55]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4367,7 +4977,7 @@ func (x *CategoryInput) String() string {
 func (*CategoryInput) ProtoMessage() {}
 
 func (x *CategoryInput) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[55]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4380,7 +4990,7 @@ func (x *CategoryInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryInput.ProtoReflect.Descriptor instead.
 func (*CategoryInput) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{55}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *CategoryInput) GetExternalId() string {
@@ -4429,7 +5039,7 @@ type MoveCategory struct {
 
 func (x *MoveCategory) Reset() {
 	*x = MoveCategory{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[56]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4441,7 +5051,7 @@ func (x *MoveCategory) String() string {
 func (*MoveCategory) ProtoMessage() {}
 
 func (x *MoveCategory) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[56]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4454,7 +5064,7 @@ func (x *MoveCategory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveCategory.ProtoReflect.Descriptor instead.
 func (*MoveCategory) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{56}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *MoveCategory) GetCategory() string {
@@ -4480,7 +5090,7 @@ type DeleteCategory struct {
 
 func (x *DeleteCategory) Reset() {
 	*x = DeleteCategory{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[57]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4492,7 +5102,7 @@ func (x *DeleteCategory) String() string {
 func (*DeleteCategory) ProtoMessage() {}
 
 func (x *DeleteCategory) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[57]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4505,7 +5115,7 @@ func (x *DeleteCategory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCategory.ProtoReflect.Descriptor instead.
 func (*DeleteCategory) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{57}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DeleteCategory) GetCategory() string {
@@ -4527,7 +5137,7 @@ type DefineAttribute struct {
 
 func (x *DefineAttribute) Reset() {
 	*x = DefineAttribute{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[58]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4539,7 +5149,7 @@ func (x *DefineAttribute) String() string {
 func (*DefineAttribute) ProtoMessage() {}
 
 func (x *DefineAttribute) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[58]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4552,7 +5162,7 @@ func (x *DefineAttribute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DefineAttribute.ProtoReflect.Descriptor instead.
 func (*DefineAttribute) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{58}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *DefineAttribute) GetName() string {
@@ -4586,7 +5196,7 @@ type AddEnumValue struct {
 
 func (x *AddEnumValue) Reset() {
 	*x = AddEnumValue{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[59]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4598,7 +5208,7 @@ func (x *AddEnumValue) String() string {
 func (*AddEnumValue) ProtoMessage() {}
 
 func (x *AddEnumValue) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[59]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4611,7 +5221,7 @@ func (x *AddEnumValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddEnumValue.ProtoReflect.Descriptor instead.
 func (*AddEnumValue) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{59}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *AddEnumValue) GetAttribute() string {
@@ -4639,7 +5249,7 @@ type RenameEnumValue struct {
 
 func (x *RenameEnumValue) Reset() {
 	*x = RenameEnumValue{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[60]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4651,7 +5261,7 @@ func (x *RenameEnumValue) String() string {
 func (*RenameEnumValue) ProtoMessage() {}
 
 func (x *RenameEnumValue) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[60]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4664,7 +5274,7 @@ func (x *RenameEnumValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameEnumValue.ProtoReflect.Descriptor instead.
 func (*RenameEnumValue) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{60}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *RenameEnumValue) GetAttribute() string {
@@ -4701,7 +5311,7 @@ type LinkCategory struct {
 
 func (x *LinkCategory) Reset() {
 	*x = LinkCategory{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[61]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4713,7 +5323,7 @@ func (x *LinkCategory) String() string {
 func (*LinkCategory) ProtoMessage() {}
 
 func (x *LinkCategory) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[61]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4726,7 +5336,7 @@ func (x *LinkCategory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkCategory.ProtoReflect.Descriptor instead.
 func (*LinkCategory) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{61}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *LinkCategory) GetProduct() string {
@@ -4761,7 +5371,7 @@ type UnlinkCategory struct {
 
 func (x *UnlinkCategory) Reset() {
 	*x = UnlinkCategory{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[62]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4773,7 +5383,7 @@ func (x *UnlinkCategory) String() string {
 func (*UnlinkCategory) ProtoMessage() {}
 
 func (x *UnlinkCategory) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[62]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4786,7 +5396,7 @@ func (x *UnlinkCategory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkCategory.ProtoReflect.Descriptor instead.
 func (*UnlinkCategory) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{62}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *UnlinkCategory) GetProduct() string {
@@ -4815,7 +5425,7 @@ type LinkRelated struct {
 
 func (x *LinkRelated) Reset() {
 	*x = LinkRelated{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[63]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4827,7 +5437,7 @@ func (x *LinkRelated) String() string {
 func (*LinkRelated) ProtoMessage() {}
 
 func (x *LinkRelated) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[63]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4840,7 +5450,7 @@ func (x *LinkRelated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkRelated.ProtoReflect.Descriptor instead.
 func (*LinkRelated) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{63}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *LinkRelated) GetProduct() string {
@@ -4875,7 +5485,7 @@ type UnlinkRelated struct {
 
 func (x *UnlinkRelated) Reset() {
 	*x = UnlinkRelated{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[64]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4887,7 +5497,7 @@ func (x *UnlinkRelated) String() string {
 func (*UnlinkRelated) ProtoMessage() {}
 
 func (x *UnlinkRelated) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[64]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4900,7 +5510,7 @@ func (x *UnlinkRelated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkRelated.ProtoReflect.Descriptor instead.
 func (*UnlinkRelated) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{64}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *UnlinkRelated) GetProduct() string {
@@ -4931,7 +5541,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[65]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4943,7 +5553,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[65]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4956,7 +5566,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{65}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *Ack) GetResults() []*OpResult {
@@ -4996,7 +5606,7 @@ type OpResult struct {
 
 func (x *OpResult) Reset() {
 	*x = OpResult{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[66]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5008,7 +5618,7 @@ func (x *OpResult) String() string {
 func (*OpResult) ProtoMessage() {}
 
 func (x *OpResult) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[66]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5021,7 +5631,7 @@ func (x *OpResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpResult.ProtoReflect.Descriptor instead.
 func (*OpResult) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{66}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *OpResult) GetResult() isOpResult_Result {
@@ -5123,7 +5733,7 @@ type Done struct {
 
 func (x *Done) Reset() {
 	*x = Done{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[67]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5135,7 +5745,7 @@ func (x *Done) String() string {
 func (*Done) ProtoMessage() {}
 
 func (x *Done) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[67]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5148,7 +5758,7 @@ func (x *Done) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Done.ProtoReflect.Descriptor instead.
 func (*Done) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{67}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{75}
 }
 
 // Sent in a failed call's status details: the details are a
@@ -5173,7 +5783,7 @@ type ErrorDetail struct {
 
 func (x *ErrorDetail) Reset() {
 	*x = ErrorDetail{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[68]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5185,7 +5795,7 @@ func (x *ErrorDetail) String() string {
 func (*ErrorDetail) ProtoMessage() {}
 
 func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[68]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5198,7 +5808,7 @@ func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorDetail.ProtoReflect.Descriptor instead.
 func (*ErrorDetail) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{68}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ErrorDetail) GetOpIndex() uint32 {
@@ -5290,7 +5900,7 @@ type ShapeRefused struct {
 
 func (x *ShapeRefused) Reset() {
 	*x = ShapeRefused{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5302,7 +5912,7 @@ func (x *ShapeRefused) String() string {
 func (*ShapeRefused) ProtoMessage() {}
 
 func (x *ShapeRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[69]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5315,7 +5925,7 @@ func (x *ShapeRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeRefused.ProtoReflect.Descriptor instead.
 func (*ShapeRefused) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{69}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ShapeRefused) GetProblems() []*ShapeProblem {
@@ -5344,7 +5954,7 @@ type ShapeProblem struct {
 
 func (x *ShapeProblem) Reset() {
 	*x = ShapeProblem{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5356,7 +5966,7 @@ func (x *ShapeProblem) String() string {
 func (*ShapeProblem) ProtoMessage() {}
 
 func (x *ShapeProblem) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[70]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5369,7 +5979,7 @@ func (x *ShapeProblem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeProblem.ProtoReflect.Descriptor instead.
 func (*ShapeProblem) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{70}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *ShapeProblem) GetMessage() string {
@@ -5440,7 +6050,7 @@ type QuotaExceeded struct {
 
 func (x *QuotaExceeded) Reset() {
 	*x = QuotaExceeded{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5452,7 +6062,7 @@ func (x *QuotaExceeded) String() string {
 func (*QuotaExceeded) ProtoMessage() {}
 
 func (x *QuotaExceeded) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[71]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5465,7 +6075,7 @@ func (x *QuotaExceeded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuotaExceeded.ProtoReflect.Descriptor instead.
 func (*QuotaExceeded) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{71}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *QuotaExceeded) GetTenant() string {
@@ -5500,7 +6110,7 @@ type TenantSuspended struct {
 
 func (x *TenantSuspended) Reset() {
 	*x = TenantSuspended{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5512,7 +6122,7 @@ func (x *TenantSuspended) String() string {
 func (*TenantSuspended) ProtoMessage() {}
 
 func (x *TenantSuspended) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[72]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5525,7 +6135,7 @@ func (x *TenantSuspended) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantSuspended.ProtoReflect.Descriptor instead.
 func (*TenantSuspended) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{72}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *TenantSuspended) GetTenant() string {
@@ -5546,7 +6156,7 @@ type InsufficientStock struct {
 
 func (x *InsufficientStock) Reset() {
 	*x = InsufficientStock{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5558,7 +6168,7 @@ func (x *InsufficientStock) String() string {
 func (*InsufficientStock) ProtoMessage() {}
 
 func (x *InsufficientStock) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[73]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5571,7 +6181,7 @@ func (x *InsufficientStock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InsufficientStock.ProtoReflect.Descriptor instead.
 func (*InsufficientStock) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{73}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *InsufficientStock) GetSku() string {
@@ -5599,7 +6209,7 @@ type SubscribeRequest struct {
 
 func (x *SubscribeRequest) Reset() {
 	*x = SubscribeRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5611,7 +6221,7 @@ func (x *SubscribeRequest) String() string {
 func (*SubscribeRequest) ProtoMessage() {}
 
 func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[74]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5624,7 +6234,7 @@ func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{74}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SubscribeRequest) GetTenant() string {
@@ -5657,7 +6267,7 @@ type Invalidation struct {
 
 func (x *Invalidation) Reset() {
 	*x = Invalidation{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5669,7 +6279,7 @@ func (x *Invalidation) String() string {
 func (*Invalidation) ProtoMessage() {}
 
 func (x *Invalidation) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[75]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5682,7 +6292,7 @@ func (x *Invalidation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invalidation.ProtoReflect.Descriptor instead.
 func (*Invalidation) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{75}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *Invalidation) GetVersion() []byte {
@@ -5725,7 +6335,7 @@ type Tag struct {
 
 func (x *Tag) Reset() {
 	*x = Tag{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5737,7 +6347,7 @@ func (x *Tag) String() string {
 func (*Tag) ProtoMessage() {}
 
 func (x *Tag) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[76]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5750,7 +6360,7 @@ func (x *Tag) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tag.ProtoReflect.Descriptor instead.
 func (*Tag) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{76}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *Tag) GetKind() isTag_Kind {
@@ -5885,7 +6495,7 @@ type ListTenantsRequest struct {
 
 func (x *ListTenantsRequest) Reset() {
 	*x = ListTenantsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5897,7 +6507,7 @@ func (x *ListTenantsRequest) String() string {
 func (*ListTenantsRequest) ProtoMessage() {}
 
 func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[77]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5910,7 +6520,7 @@ func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{77}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{85}
 }
 
 type ListTenantsResponse struct {
@@ -5922,7 +6532,7 @@ type ListTenantsResponse struct {
 
 func (x *ListTenantsResponse) Reset() {
 	*x = ListTenantsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5934,7 +6544,7 @@ func (x *ListTenantsResponse) String() string {
 func (*ListTenantsResponse) ProtoMessage() {}
 
 func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[78]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5947,7 +6557,7 @@ func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{78}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ListTenantsResponse) GetNames() []string {
@@ -5971,7 +6581,7 @@ type ListRecordsRequest struct {
 
 func (x *ListRecordsRequest) Reset() {
 	*x = ListRecordsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5983,7 +6593,7 @@ func (x *ListRecordsRequest) String() string {
 func (*ListRecordsRequest) ProtoMessage() {}
 
 func (x *ListRecordsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[79]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5996,7 +6606,7 @@ func (x *ListRecordsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecordsRequest.ProtoReflect.Descriptor instead.
 func (*ListRecordsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{79}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ListRecordsRequest) GetTenant() string {
@@ -6038,7 +6648,7 @@ type ListRecordsResponse struct {
 
 func (x *ListRecordsResponse) Reset() {
 	*x = ListRecordsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6050,7 +6660,7 @@ func (x *ListRecordsResponse) String() string {
 func (*ListRecordsResponse) ProtoMessage() {}
 
 func (x *ListRecordsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[80]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6063,7 +6673,7 @@ func (x *ListRecordsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecordsResponse.ProtoReflect.Descriptor instead.
 func (*ListRecordsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{80}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ListRecordsResponse) GetRecords() []*RecordSummary {
@@ -6094,7 +6704,7 @@ type RecordSummary struct {
 
 func (x *RecordSummary) Reset() {
 	*x = RecordSummary{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6106,7 +6716,7 @@ func (x *RecordSummary) String() string {
 func (*RecordSummary) ProtoMessage() {}
 
 func (x *RecordSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[81]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6119,7 +6729,7 @@ func (x *RecordSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordSummary.ProtoReflect.Descriptor instead.
 func (*RecordSummary) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{81}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *RecordSummary) GetId() string {
@@ -6154,7 +6764,7 @@ type GetRecordRequest struct {
 
 func (x *GetRecordRequest) Reset() {
 	*x = GetRecordRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6166,7 +6776,7 @@ func (x *GetRecordRequest) String() string {
 func (*GetRecordRequest) ProtoMessage() {}
 
 func (x *GetRecordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[82]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6179,7 +6789,7 @@ func (x *GetRecordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRecordRequest.ProtoReflect.Descriptor instead.
 func (*GetRecordRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{82}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GetRecordRequest) GetTenant() string {
@@ -6223,7 +6833,7 @@ type GetRecordResponse struct {
 
 func (x *GetRecordResponse) Reset() {
 	*x = GetRecordResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6235,7 +6845,7 @@ func (x *GetRecordResponse) String() string {
 func (*GetRecordResponse) ProtoMessage() {}
 
 func (x *GetRecordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[83]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6248,7 +6858,7 @@ func (x *GetRecordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRecordResponse.ProtoReflect.Descriptor instead.
 func (*GetRecordResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{83}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *GetRecordResponse) GetEntries() []*RawEntry {
@@ -6332,7 +6942,7 @@ type ProductRecord struct {
 
 func (x *ProductRecord) Reset() {
 	*x = ProductRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6344,7 +6954,7 @@ func (x *ProductRecord) String() string {
 func (*ProductRecord) ProtoMessage() {}
 
 func (x *ProductRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[84]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6357,7 +6967,7 @@ func (x *ProductRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProductRecord.ProtoReflect.Descriptor instead.
 func (*ProductRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{84}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ProductRecord) GetId() string {
@@ -6430,7 +7040,7 @@ type VariantRecord struct {
 
 func (x *VariantRecord) Reset() {
 	*x = VariantRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6442,7 +7052,7 @@ func (x *VariantRecord) String() string {
 func (*VariantRecord) ProtoMessage() {}
 
 func (x *VariantRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[85]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6455,7 +7065,7 @@ func (x *VariantRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VariantRecord.ProtoReflect.Descriptor instead.
 func (*VariantRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{85}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *VariantRecord) GetSku() string {
@@ -6503,7 +7113,7 @@ type Membership struct {
 
 func (x *Membership) Reset() {
 	*x = Membership{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6515,7 +7125,7 @@ func (x *Membership) String() string {
 func (*Membership) ProtoMessage() {}
 
 func (x *Membership) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[86]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6528,7 +7138,7 @@ func (x *Membership) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Membership.ProtoReflect.Descriptor instead.
 func (*Membership) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{86}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *Membership) GetCategory() string {
@@ -6561,7 +7171,7 @@ type CategoryRecord struct {
 
 func (x *CategoryRecord) Reset() {
 	*x = CategoryRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6573,7 +7183,7 @@ func (x *CategoryRecord) String() string {
 func (*CategoryRecord) ProtoMessage() {}
 
 func (x *CategoryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[87]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6586,7 +7196,7 @@ func (x *CategoryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryRecord.ProtoReflect.Descriptor instead.
 func (*CategoryRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{87}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *CategoryRecord) GetId() string {
@@ -6645,7 +7255,7 @@ type AttributeRecord struct {
 
 func (x *AttributeRecord) Reset() {
 	*x = AttributeRecord{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6657,7 +7267,7 @@ func (x *AttributeRecord) String() string {
 func (*AttributeRecord) ProtoMessage() {}
 
 func (x *AttributeRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[88]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6670,7 +7280,7 @@ func (x *AttributeRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributeRecord.ProtoReflect.Descriptor instead.
 func (*AttributeRecord) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{88}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *AttributeRecord) GetName() string {
@@ -6715,7 +7325,7 @@ type RawEntry struct {
 
 func (x *RawEntry) Reset() {
 	*x = RawEntry{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6727,7 +7337,7 @@ func (x *RawEntry) String() string {
 func (*RawEntry) ProtoMessage() {}
 
 func (x *RawEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[89]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6740,7 +7350,7 @@ func (x *RawEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawEntry.ProtoReflect.Descriptor instead.
 func (*RawEntry) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{89}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *RawEntry) GetKey() string {
@@ -6789,7 +7399,7 @@ type ExplainAnswerRequest struct {
 
 func (x *ExplainAnswerRequest) Reset() {
 	*x = ExplainAnswerRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6801,7 +7411,7 @@ func (x *ExplainAnswerRequest) String() string {
 func (*ExplainAnswerRequest) ProtoMessage() {}
 
 func (x *ExplainAnswerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[90]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6814,7 +7424,7 @@ func (x *ExplainAnswerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainAnswerRequest.ProtoReflect.Descriptor instead.
 func (*ExplainAnswerRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{90}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ExplainAnswerRequest) GetTenant() string {
@@ -6894,7 +7504,7 @@ type Explanation struct {
 
 func (x *Explanation) Reset() {
 	*x = Explanation{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6906,7 +7516,7 @@ func (x *Explanation) String() string {
 func (*Explanation) ProtoMessage() {}
 
 func (x *Explanation) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[91]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6919,7 +7529,7 @@ func (x *Explanation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Explanation.ProtoReflect.Descriptor instead.
 func (*Explanation) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{91}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *Explanation) GetKept() bool {
@@ -6954,7 +7564,7 @@ type RecentClosuresRequest struct {
 
 func (x *RecentClosuresRequest) Reset() {
 	*x = RecentClosuresRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6966,7 +7576,7 @@ func (x *RecentClosuresRequest) String() string {
 func (*RecentClosuresRequest) ProtoMessage() {}
 
 func (x *RecentClosuresRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[92]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6979,7 +7589,7 @@ func (x *RecentClosuresRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentClosuresRequest.ProtoReflect.Descriptor instead.
 func (*RecentClosuresRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{92}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *RecentClosuresRequest) GetTenant() string {
@@ -7005,7 +7615,7 @@ type RecentClosuresResponse struct {
 
 func (x *RecentClosuresResponse) Reset() {
 	*x = RecentClosuresResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7017,7 +7627,7 @@ func (x *RecentClosuresResponse) String() string {
 func (*RecentClosuresResponse) ProtoMessage() {}
 
 func (x *RecentClosuresResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[93]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7030,7 +7640,7 @@ func (x *RecentClosuresResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentClosuresResponse.ProtoReflect.Descriptor instead.
 func (*RecentClosuresResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{93}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *RecentClosuresResponse) GetClosures() []*Closure {
@@ -7058,7 +7668,7 @@ type Closure struct {
 
 func (x *Closure) Reset() {
 	*x = Closure{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7070,7 +7680,7 @@ func (x *Closure) String() string {
 func (*Closure) ProtoMessage() {}
 
 func (x *Closure) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[94]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7083,7 +7693,7 @@ func (x *Closure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Closure.ProtoReflect.Descriptor instead.
 func (*Closure) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{94}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *Closure) GetVersion() []byte {
@@ -7131,7 +7741,7 @@ type GetStatsRequest struct {
 
 func (x *GetStatsRequest) Reset() {
 	*x = GetStatsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7143,7 +7753,7 @@ func (x *GetStatsRequest) String() string {
 func (*GetStatsRequest) ProtoMessage() {}
 
 func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[95]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7156,7 +7766,7 @@ func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{95}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *GetStatsRequest) GetTenant() string {
@@ -7207,7 +7817,7 @@ type EngineStats struct {
 
 func (x *EngineStats) Reset() {
 	*x = EngineStats{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7219,7 +7829,7 @@ func (x *EngineStats) String() string {
 func (*EngineStats) ProtoMessage() {}
 
 func (x *EngineStats) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[96]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7232,7 +7842,7 @@ func (x *EngineStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EngineStats.ProtoReflect.Descriptor instead.
 func (*EngineStats) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{96}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *EngineStats) GetHits() uint64 {
@@ -7378,7 +7988,7 @@ type TenantStats struct {
 
 func (x *TenantStats) Reset() {
 	*x = TenantStats{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7390,7 +8000,7 @@ func (x *TenantStats) String() string {
 func (*TenantStats) ProtoMessage() {}
 
 func (x *TenantStats) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[97]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7403,7 +8013,7 @@ func (x *TenantStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantStats.ProtoReflect.Descriptor instead.
 func (*TenantStats) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{97}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *TenantStats) GetKept() uint64 {
@@ -7478,7 +8088,7 @@ type TenantUsage struct {
 
 func (x *TenantUsage) Reset() {
 	*x = TenantUsage{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7490,7 +8100,7 @@ func (x *TenantUsage) String() string {
 func (*TenantUsage) ProtoMessage() {}
 
 func (x *TenantUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[98]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7503,7 +8113,7 @@ func (x *TenantUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantUsage.ProtoReflect.Descriptor instead.
 func (*TenantUsage) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{98}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *TenantUsage) GetStoredBytes() uint64 {
@@ -7576,7 +8186,7 @@ type Latency struct {
 
 func (x *Latency) Reset() {
 	*x = Latency{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7588,7 +8198,7 @@ func (x *Latency) String() string {
 func (*Latency) ProtoMessage() {}
 
 func (x *Latency) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[99]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7601,7 +8211,7 @@ func (x *Latency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Latency.ProtoReflect.Descriptor instead.
 func (*Latency) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{99}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *Latency) GetCount() uint64 {
@@ -7665,7 +8275,7 @@ type LatencyBucket struct {
 
 func (x *LatencyBucket) Reset() {
 	*x = LatencyBucket{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7677,7 +8287,7 @@ func (x *LatencyBucket) String() string {
 func (*LatencyBucket) ProtoMessage() {}
 
 func (x *LatencyBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[100]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7690,7 +8300,7 @@ func (x *LatencyBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatencyBucket.ProtoReflect.Descriptor instead.
 func (*LatencyBucket) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{100}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *LatencyBucket) GetLeNs() uint64 {
@@ -7723,7 +8333,7 @@ type CreateCredentialRequest struct {
 
 func (x *CreateCredentialRequest) Reset() {
 	*x = CreateCredentialRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7735,7 +8345,7 @@ func (x *CreateCredentialRequest) String() string {
 func (*CreateCredentialRequest) ProtoMessage() {}
 
 func (x *CreateCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[101]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7748,7 +8358,7 @@ func (x *CreateCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCredentialRequest.ProtoReflect.Descriptor instead.
 func (*CreateCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{101}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *CreateCredentialRequest) GetName() string {
@@ -7790,7 +8400,7 @@ type CreateCredentialResponse struct {
 
 func (x *CreateCredentialResponse) Reset() {
 	*x = CreateCredentialResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[102]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7802,7 +8412,7 @@ func (x *CreateCredentialResponse) String() string {
 func (*CreateCredentialResponse) ProtoMessage() {}
 
 func (x *CreateCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[102]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7815,7 +8425,7 @@ func (x *CreateCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCredentialResponse.ProtoReflect.Descriptor instead.
 func (*CreateCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{102}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *CreateCredentialResponse) GetCredential() *Credential {
@@ -7840,7 +8450,7 @@ type ListCredentialsRequest struct {
 
 func (x *ListCredentialsRequest) Reset() {
 	*x = ListCredentialsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[103]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7852,7 +8462,7 @@ func (x *ListCredentialsRequest) String() string {
 func (*ListCredentialsRequest) ProtoMessage() {}
 
 func (x *ListCredentialsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[103]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7865,7 +8475,7 @@ func (x *ListCredentialsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCredentialsRequest.ProtoReflect.Descriptor instead.
 func (*ListCredentialsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{103}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{111}
 }
 
 type ListCredentialsResponse struct {
@@ -7877,7 +8487,7 @@ type ListCredentialsResponse struct {
 
 func (x *ListCredentialsResponse) Reset() {
 	*x = ListCredentialsResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[104]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7889,7 +8499,7 @@ func (x *ListCredentialsResponse) String() string {
 func (*ListCredentialsResponse) ProtoMessage() {}
 
 func (x *ListCredentialsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[104]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7902,7 +8512,7 @@ func (x *ListCredentialsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCredentialsResponse.ProtoReflect.Descriptor instead.
 func (*ListCredentialsResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{104}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ListCredentialsResponse) GetCredentials() []*Credential {
@@ -7921,7 +8531,7 @@ type RevokeCredentialRequest struct {
 
 func (x *RevokeCredentialRequest) Reset() {
 	*x = RevokeCredentialRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[105]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7933,7 +8543,7 @@ func (x *RevokeCredentialRequest) String() string {
 func (*RevokeCredentialRequest) ProtoMessage() {}
 
 func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[105]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7946,7 +8556,7 @@ func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RevokeCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{105}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *RevokeCredentialRequest) GetId() string {
@@ -7971,7 +8581,7 @@ type Credential struct {
 
 func (x *Credential) Reset() {
 	*x = Credential{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[106]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7983,7 +8593,7 @@ func (x *Credential) String() string {
 func (*Credential) ProtoMessage() {}
 
 func (x *Credential) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[106]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7996,7 +8606,7 @@ func (x *Credential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Credential.ProtoReflect.Descriptor instead.
 func (*Credential) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{106}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *Credential) GetId() string {
@@ -8050,7 +8660,7 @@ type CreateTenantRequest struct {
 
 func (x *CreateTenantRequest) Reset() {
 	*x = CreateTenantRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[107]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8062,7 +8672,7 @@ func (x *CreateTenantRequest) String() string {
 func (*CreateTenantRequest) ProtoMessage() {}
 
 func (x *CreateTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[107]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8075,7 +8685,7 @@ func (x *CreateTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantRequest.ProtoReflect.Descriptor instead.
 func (*CreateTenantRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{107}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *CreateTenantRequest) GetName() string {
@@ -8095,7 +8705,7 @@ type CreateTenantResponse struct {
 
 func (x *CreateTenantResponse) Reset() {
 	*x = CreateTenantResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[108]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8107,7 +8717,7 @@ func (x *CreateTenantResponse) String() string {
 func (*CreateTenantResponse) ProtoMessage() {}
 
 func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[108]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8120,7 +8730,7 @@ func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantResponse.ProtoReflect.Descriptor instead.
 func (*CreateTenantResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{108}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *CreateTenantResponse) GetConfigVersion() uint64 {
@@ -8139,7 +8749,7 @@ type GetTenantRequest struct {
 
 func (x *GetTenantRequest) Reset() {
 	*x = GetTenantRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[109]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8151,7 +8761,7 @@ func (x *GetTenantRequest) String() string {
 func (*GetTenantRequest) ProtoMessage() {}
 
 func (x *GetTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[109]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8164,7 +8774,7 @@ func (x *GetTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTenantRequest.ProtoReflect.Descriptor instead.
 func (*GetTenantRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{109}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *GetTenantRequest) GetName() string {
@@ -8184,7 +8794,7 @@ type SetTenantSettingsRequest struct {
 
 func (x *SetTenantSettingsRequest) Reset() {
 	*x = SetTenantSettingsRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[110]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8196,7 +8806,7 @@ func (x *SetTenantSettingsRequest) String() string {
 func (*SetTenantSettingsRequest) ProtoMessage() {}
 
 func (x *SetTenantSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[110]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8209,7 +8819,7 @@ func (x *SetTenantSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTenantSettingsRequest.ProtoReflect.Descriptor instead.
 func (*SetTenantSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{110}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *SetTenantSettingsRequest) GetName() string {
@@ -8236,7 +8846,7 @@ type SetTenantStatusRequest struct {
 
 func (x *SetTenantStatusRequest) Reset() {
 	*x = SetTenantStatusRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[111]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8248,7 +8858,7 @@ func (x *SetTenantStatusRequest) String() string {
 func (*SetTenantStatusRequest) ProtoMessage() {}
 
 func (x *SetTenantStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[111]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8261,7 +8871,7 @@ func (x *SetTenantStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTenantStatusRequest.ProtoReflect.Descriptor instead.
 func (*SetTenantStatusRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{111}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *SetTenantStatusRequest) GetName() string {
@@ -8304,7 +8914,7 @@ type TenantSettings struct {
 
 func (x *TenantSettings) Reset() {
 	*x = TenantSettings{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[112]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8316,7 +8926,7 @@ func (x *TenantSettings) String() string {
 func (*TenantSettings) ProtoMessage() {}
 
 func (x *TenantSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[112]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8329,7 +8939,7 @@ func (x *TenantSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantSettings.ProtoReflect.Descriptor instead.
 func (*TenantSettings) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{112}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *TenantSettings) GetMaxAnswers() uint64 {
@@ -8379,7 +8989,7 @@ type TenantInfo struct {
 
 func (x *TenantInfo) Reset() {
 	*x = TenantInfo{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[113]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8391,7 +9001,7 @@ func (x *TenantInfo) String() string {
 func (*TenantInfo) ProtoMessage() {}
 
 func (x *TenantInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[113]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8404,7 +9014,7 @@ func (x *TenantInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantInfo.ProtoReflect.Descriptor instead.
 func (*TenantInfo) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{113}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *TenantInfo) GetName() string {
@@ -8460,7 +9070,7 @@ type ValidateShapeRequest struct {
 
 func (x *ValidateShapeRequest) Reset() {
 	*x = ValidateShapeRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[114]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8472,7 +9082,7 @@ func (x *ValidateShapeRequest) String() string {
 func (*ValidateShapeRequest) ProtoMessage() {}
 
 func (x *ValidateShapeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[114]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8485,7 +9095,7 @@ func (x *ValidateShapeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateShapeRequest.ProtoReflect.Descriptor instead.
 func (*ValidateShapeRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{114}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ValidateShapeRequest) GetTenant() string {
@@ -8513,7 +9123,7 @@ type RegisterShapeRequest struct {
 
 func (x *RegisterShapeRequest) Reset() {
 	*x = RegisterShapeRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[115]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8525,7 +9135,7 @@ func (x *RegisterShapeRequest) String() string {
 func (*RegisterShapeRequest) ProtoMessage() {}
 
 func (x *RegisterShapeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[115]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8538,7 +9148,7 @@ func (x *RegisterShapeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterShapeRequest.ProtoReflect.Descriptor instead.
 func (*RegisterShapeRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{115}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *RegisterShapeRequest) GetTenant() string {
@@ -8565,7 +9175,7 @@ type DropShapeRequest struct {
 
 func (x *DropShapeRequest) Reset() {
 	*x = DropShapeRequest{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[116]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8577,7 +9187,7 @@ func (x *DropShapeRequest) String() string {
 func (*DropShapeRequest) ProtoMessage() {}
 
 func (x *DropShapeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[116]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8590,7 +9200,7 @@ func (x *DropShapeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropShapeRequest.ProtoReflect.Descriptor instead.
 func (*DropShapeRequest) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{116}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *DropShapeRequest) GetTenant() string {
@@ -8615,7 +9225,7 @@ type DropShapeResponse struct {
 
 func (x *DropShapeResponse) Reset() {
 	*x = DropShapeResponse{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[117]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8627,7 +9237,7 @@ func (x *DropShapeResponse) String() string {
 func (*DropShapeResponse) ProtoMessage() {}
 
 func (x *DropShapeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[117]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8640,7 +9250,7 @@ func (x *DropShapeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropShapeResponse.ProtoReflect.Descriptor instead.
 func (*DropShapeResponse) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{117}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{125}
 }
 
 // A shape, as checked or registered.
@@ -8672,7 +9282,7 @@ type ShapeInfo struct {
 
 func (x *ShapeInfo) Reset() {
 	*x = ShapeInfo{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[118]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8684,7 +9294,7 @@ func (x *ShapeInfo) String() string {
 func (*ShapeInfo) ProtoMessage() {}
 
 func (x *ShapeInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[118]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8697,7 +9307,7 @@ func (x *ShapeInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeInfo.ProtoReflect.Descriptor instead.
 func (*ShapeInfo) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{118}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *ShapeInfo) GetName() string {
@@ -8773,7 +9383,7 @@ type ShapeParam struct {
 
 func (x *ShapeParam) Reset() {
 	*x = ShapeParam{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[119]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8785,7 +9395,7 @@ func (x *ShapeParam) String() string {
 func (*ShapeParam) ProtoMessage() {}
 
 func (x *ShapeParam) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[119]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8798,7 +9408,7 @@ func (x *ShapeParam) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeParam.ProtoReflect.Descriptor instead.
 func (*ShapeParam) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{119}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ShapeParam) GetName() string {
@@ -8827,7 +9437,7 @@ type ShapeColumn struct {
 
 func (x *ShapeColumn) Reset() {
 	*x = ShapeColumn{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[120]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8839,7 +9449,7 @@ func (x *ShapeColumn) String() string {
 func (*ShapeColumn) ProtoMessage() {}
 
 func (x *ShapeColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[120]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8852,7 +9462,7 @@ func (x *ShapeColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeColumn.ProtoReflect.Descriptor instead.
 func (*ShapeColumn) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{120}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *ShapeColumn) GetName() string {
@@ -8880,7 +9490,46 @@ var File_commerce_v1_commerce_proto protoreflect.FileDescriptor
 
 const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\n" +
-	"\x1acommerce/v1/commerce.proto\x12\vcommerce.v1\"`\n" +
+	"\x1acommerce/v1/commerce.proto\x12\vcommerce.v1\"\xe3\x01\n" +
+	"\vCallRequest\x12\x16\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x14\n" +
+	"\x05shape\x18\x02 \x01(\tR\x05shape\x12<\n" +
+	"\x06params\x18\x03 \x03(\v2$.commerce.v1.CallRequest.ParamsEntryR\x06params\x12\x19\n" +
+	"\bat_least\x18\x04 \x01(\fR\aatLeast\x1aM\n" +
+	"\vParamsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12(\n" +
+	"\x05value\x18\x02 \x01(\v2\x12.commerce.v1.ValueR\x05value:\x028\x01\"\xc8\x01\n" +
+	"\x05Value\x12\x14\n" +
+	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x12\x1a\n" +
+	"\ainteger\x18\x02 \x01(\x12H\x00R\ainteger\x12\x1a\n" +
+	"\aboolean\x18\x03 \x01(\bH\x00R\aboolean\x124\n" +
+	"\ttext_list\x18\x04 \x01(\v2\x15.commerce.v1.TextListH\x00R\btextList\x123\n" +
+	"\afilters\x18\x05 \x01(\v2\x17.commerce.v1.FilterListH\x00R\afiltersB\x06\n" +
+	"\x04kind\"\"\n" +
+	"\bTextList\x12\x16\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\";\n" +
+	"\n" +
+	"FilterList\x12-\n" +
+	"\afilters\x18\x01 \x03(\v2\x13.commerce.v1.FilterR\afilters\"\xd8\x01\n" +
+	"\fCallResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12$\n" +
+	"\x04rows\x18\x02 \x03(\v2\x10.commerce.v1.RowR\x04rows\x12\x19\n" +
+	"\bhas_next\x18\x03 \x01(\bR\ahasNext\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\fR\aversion\x122\n" +
+	"\acolumns\x18\x05 \x03(\v2\x18.commerce.v1.ShapeColumnR\acolumns\x12#\n" +
+	"\rshape_version\x18\x06 \x01(\x04R\fshapeVersion\".\n" +
+	"\x03Row\x12'\n" +
+	"\x05cells\x18\x01 \x03(\v2\x11.commerce.v1.CellR\x05cells\"\xd5\x01\n" +
+	"\x04Cell\x12\x14\n" +
+	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x124\n" +
+	"\ttext_list\x18\x02 \x01(\v2\x15.commerce.v1.TextListH\x00R\btextList\x120\n" +
+	"\adecimal\x18\x03 \x01(\v2\x14.commerce.v1.DecimalH\x00R\adecimal\x12\x1a\n" +
+	"\aboolean\x18\x04 \x01(\bH\x00R\aboolean\x12*\n" +
+	"\x05money\x18\x05 \x01(\v2\x12.commerce.v1.PriceH\x00R\x05moneyB\a\n" +
+	"\x05value\"5\n" +
+	"\aDecimal\x12\x14\n" +
+	"\x05units\x18\x01 \x01(\x12R\x05units\x12\x14\n" +
+	"\x05scale\x18\x02 \x01(\rR\x05scale\"`\n" +
 	"\x11GetProductRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x18\n" +
 	"\aproduct\x18\x02 \x01(\tR\aproduct\x12\x19\n" +
@@ -9560,7 +10209,7 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\x15COLUMN_TYPE_TEXT_LIST\x10\x02\x12\x17\n" +
 	"\x13COLUMN_TYPE_DECIMAL\x10\x03\x12\x14\n" +
 	"\x10COLUMN_TYPE_BOOL\x10\x04\x12\x15\n" +
-	"\x11COLUMN_TYPE_MONEY\x10\x052\xbe\x03\n" +
+	"\x11COLUMN_TYPE_MONEY\x10\x052\xfb\x03\n" +
 	"\n" +
 	"Storefront\x12M\n" +
 	"\n" +
@@ -9568,7 +10217,8 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\x10ListCategoryPage\x12$.commerce.v1.ListCategoryPageRequest\x1a%.commerce.v1.ListCategoryPageResponse\x12S\n" +
 	"\fRelatedBlock\x12 .commerce.v1.RelatedBlockRequest\x1a!.commerce.v1.RelatedBlockResponse\x12P\n" +
 	"\vFacetCounts\x12\x1f.commerce.v1.FacetCountsRequest\x1a .commerce.v1.FacetCountsResponse\x12Y\n" +
-	"\x0eSearchProducts\x12\".commerce.v1.SearchProductsRequest\x1a#.commerce.v1.SearchProductsResponse2\x85\x01\n" +
+	"\x0eSearchProducts\x12\".commerce.v1.SearchProductsRequest\x1a#.commerce.v1.SearchProductsResponse\x12;\n" +
+	"\x04Call\x12\x18.commerce.v1.CallRequest\x1a\x19.commerce.v1.CallResponse2\x85\x01\n" +
 	"\x06Writes\x124\n" +
 	"\x05Apply\x12\x19.commerce.v1.ApplyRequest\x1a\x10.commerce.v1.Ack\x12E\n" +
 	"\x06Import\x12\x1a.commerce.v1.ImportRequest\x1a\x1b.commerce.v1.ImportResponse(\x010\x012X\n" +
@@ -9608,7 +10258,7 @@ func file_commerce_v1_commerce_proto_rawDescGZIP() []byte {
 }
 
 var file_commerce_v1_commerce_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 127)
+var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 136)
 var file_commerce_v1_commerce_proto_goTypes = []any{
 	(ImportMode)(0),                  // 0: commerce.v1.ImportMode
 	(Status)(0),                      // 1: commerce.v1.Status
@@ -9619,312 +10269,334 @@ var file_commerce_v1_commerce_proto_goTypes = []any{
 	(TenantStatus)(0),                // 6: commerce.v1.TenantStatus
 	(ParamType)(0),                   // 7: commerce.v1.ParamType
 	(ColumnType)(0),                  // 8: commerce.v1.ColumnType
-	(*GetProductRequest)(nil),        // 9: commerce.v1.GetProductRequest
-	(*GetProductResponse)(nil),       // 10: commerce.v1.GetProductResponse
-	(*ListCategoryPageRequest)(nil),  // 11: commerce.v1.ListCategoryPageRequest
-	(*ListCategoryPageResponse)(nil), // 12: commerce.v1.ListCategoryPageResponse
-	(*RelatedBlockRequest)(nil),      // 13: commerce.v1.RelatedBlockRequest
-	(*RelatedBlockResponse)(nil),     // 14: commerce.v1.RelatedBlockResponse
-	(*RelatedProducts)(nil),          // 15: commerce.v1.RelatedProducts
-	(*FacetCountsRequest)(nil),       // 16: commerce.v1.FacetCountsRequest
-	(*FacetCountsResponse)(nil),      // 17: commerce.v1.FacetCountsResponse
-	(*FacetCountsResult)(nil),        // 18: commerce.v1.FacetCountsResult
-	(*SearchProductsRequest)(nil),    // 19: commerce.v1.SearchProductsRequest
-	(*SearchProductsResponse)(nil),   // 20: commerce.v1.SearchProductsResponse
-	(*SearchPage)(nil),               // 21: commerce.v1.SearchPage
-	(*Filter)(nil),                   // 22: commerce.v1.Filter
-	(*ValuesFilter)(nil),             // 23: commerce.v1.ValuesFilter
-	(*IntegerRange)(nil),             // 24: commerce.v1.IntegerRange
-	(*PriceRange)(nil),               // 25: commerce.v1.PriceRange
-	(*Facet)(nil),                    // 26: commerce.v1.Facet
-	(*ValuesFacet)(nil),              // 27: commerce.v1.ValuesFacet
-	(*IntegerBands)(nil),             // 28: commerce.v1.IntegerBands
-	(*PriceBands)(nil),               // 29: commerce.v1.PriceBands
-	(*FacetResult)(nil),              // 30: commerce.v1.FacetResult
-	(*FacetCount)(nil),               // 31: commerce.v1.FacetCount
-	(*IntegerBand)(nil),              // 32: commerce.v1.IntegerBand
-	(*PriceBand)(nil),                // 33: commerce.v1.PriceBand
-	(*Sort)(nil),                     // 34: commerce.v1.Sort
-	(*Relevance)(nil),                // 35: commerce.v1.Relevance
-	(*Newest)(nil),                   // 36: commerce.v1.Newest
-	(*PriceLowest)(nil),              // 37: commerce.v1.PriceLowest
-	(*PriceHighest)(nil),             // 38: commerce.v1.PriceHighest
-	(*CategoryRank)(nil),             // 39: commerce.v1.CategoryRank
-	(*ProductView)(nil),              // 40: commerce.v1.ProductView
-	(*VariantView)(nil),              // 41: commerce.v1.VariantView
-	(*ProductCard)(nil),              // 42: commerce.v1.ProductCard
-	(*CategoryPage)(nil),             // 43: commerce.v1.CategoryPage
-	(*Breadcrumb)(nil),               // 44: commerce.v1.Breadcrumb
-	(*CategoryRef)(nil),              // 45: commerce.v1.CategoryRef
-	(*Price)(nil),                    // 46: commerce.v1.Price
-	(*AttributeValue)(nil),           // 47: commerce.v1.AttributeValue
-	(*EnumSet)(nil),                  // 48: commerce.v1.EnumSet
-	(*ImportRequest)(nil),            // 49: commerce.v1.ImportRequest
-	(*ImportStart)(nil),              // 50: commerce.v1.ImportStart
-	(*ImportChunk)(nil),              // 51: commerce.v1.ImportChunk
-	(*ImportFinish)(nil),             // 52: commerce.v1.ImportFinish
-	(*ImportResponse)(nil),           // 53: commerce.v1.ImportResponse
-	(*ChunkAck)(nil),                 // 54: commerce.v1.ChunkAck
-	(*ImportDone)(nil),               // 55: commerce.v1.ImportDone
-	(*ApplyRequest)(nil),             // 56: commerce.v1.ApplyRequest
-	(*WriteOp)(nil),                  // 57: commerce.v1.WriteOp
-	(*ProductInput)(nil),             // 58: commerce.v1.ProductInput
-	(*VariantInput)(nil),             // 59: commerce.v1.VariantInput
-	(*DeleteProduct)(nil),            // 60: commerce.v1.DeleteProduct
-	(*SetPrice)(nil),                 // 61: commerce.v1.SetPrice
-	(*AdjustStock)(nil),              // 62: commerce.v1.AdjustStock
-	(*SetAvailability)(nil),          // 63: commerce.v1.SetAvailability
-	(*CategoryInput)(nil),            // 64: commerce.v1.CategoryInput
-	(*MoveCategory)(nil),             // 65: commerce.v1.MoveCategory
-	(*DeleteCategory)(nil),           // 66: commerce.v1.DeleteCategory
-	(*DefineAttribute)(nil),          // 67: commerce.v1.DefineAttribute
-	(*AddEnumValue)(nil),             // 68: commerce.v1.AddEnumValue
-	(*RenameEnumValue)(nil),          // 69: commerce.v1.RenameEnumValue
-	(*LinkCategory)(nil),             // 70: commerce.v1.LinkCategory
-	(*UnlinkCategory)(nil),           // 71: commerce.v1.UnlinkCategory
-	(*LinkRelated)(nil),              // 72: commerce.v1.LinkRelated
-	(*UnlinkRelated)(nil),            // 73: commerce.v1.UnlinkRelated
-	(*Ack)(nil),                      // 74: commerce.v1.Ack
-	(*OpResult)(nil),                 // 75: commerce.v1.OpResult
-	(*Done)(nil),                     // 76: commerce.v1.Done
-	(*ErrorDetail)(nil),              // 77: commerce.v1.ErrorDetail
-	(*ShapeRefused)(nil),             // 78: commerce.v1.ShapeRefused
-	(*ShapeProblem)(nil),             // 79: commerce.v1.ShapeProblem
-	(*QuotaExceeded)(nil),            // 80: commerce.v1.QuotaExceeded
-	(*TenantSuspended)(nil),          // 81: commerce.v1.TenantSuspended
-	(*InsufficientStock)(nil),        // 82: commerce.v1.InsufficientStock
-	(*SubscribeRequest)(nil),         // 83: commerce.v1.SubscribeRequest
-	(*Invalidation)(nil),             // 84: commerce.v1.Invalidation
-	(*Tag)(nil),                      // 85: commerce.v1.Tag
-	(*ListTenantsRequest)(nil),       // 86: commerce.v1.ListTenantsRequest
-	(*ListTenantsResponse)(nil),      // 87: commerce.v1.ListTenantsResponse
-	(*ListRecordsRequest)(nil),       // 88: commerce.v1.ListRecordsRequest
-	(*ListRecordsResponse)(nil),      // 89: commerce.v1.ListRecordsResponse
-	(*RecordSummary)(nil),            // 90: commerce.v1.RecordSummary
-	(*GetRecordRequest)(nil),         // 91: commerce.v1.GetRecordRequest
-	(*GetRecordResponse)(nil),        // 92: commerce.v1.GetRecordResponse
-	(*ProductRecord)(nil),            // 93: commerce.v1.ProductRecord
-	(*VariantRecord)(nil),            // 94: commerce.v1.VariantRecord
-	(*Membership)(nil),               // 95: commerce.v1.Membership
-	(*CategoryRecord)(nil),           // 96: commerce.v1.CategoryRecord
-	(*AttributeRecord)(nil),          // 97: commerce.v1.AttributeRecord
-	(*RawEntry)(nil),                 // 98: commerce.v1.RawEntry
-	(*ExplainAnswerRequest)(nil),     // 99: commerce.v1.ExplainAnswerRequest
-	(*Explanation)(nil),              // 100: commerce.v1.Explanation
-	(*RecentClosuresRequest)(nil),    // 101: commerce.v1.RecentClosuresRequest
-	(*RecentClosuresResponse)(nil),   // 102: commerce.v1.RecentClosuresResponse
-	(*Closure)(nil),                  // 103: commerce.v1.Closure
-	(*GetStatsRequest)(nil),          // 104: commerce.v1.GetStatsRequest
-	(*EngineStats)(nil),              // 105: commerce.v1.EngineStats
-	(*TenantStats)(nil),              // 106: commerce.v1.TenantStats
-	(*TenantUsage)(nil),              // 107: commerce.v1.TenantUsage
-	(*Latency)(nil),                  // 108: commerce.v1.Latency
-	(*LatencyBucket)(nil),            // 109: commerce.v1.LatencyBucket
-	(*CreateCredentialRequest)(nil),  // 110: commerce.v1.CreateCredentialRequest
-	(*CreateCredentialResponse)(nil), // 111: commerce.v1.CreateCredentialResponse
-	(*ListCredentialsRequest)(nil),   // 112: commerce.v1.ListCredentialsRequest
-	(*ListCredentialsResponse)(nil),  // 113: commerce.v1.ListCredentialsResponse
-	(*RevokeCredentialRequest)(nil),  // 114: commerce.v1.RevokeCredentialRequest
-	(*Credential)(nil),               // 115: commerce.v1.Credential
-	(*CreateTenantRequest)(nil),      // 116: commerce.v1.CreateTenantRequest
-	(*CreateTenantResponse)(nil),     // 117: commerce.v1.CreateTenantResponse
-	(*GetTenantRequest)(nil),         // 118: commerce.v1.GetTenantRequest
-	(*SetTenantSettingsRequest)(nil), // 119: commerce.v1.SetTenantSettingsRequest
-	(*SetTenantStatusRequest)(nil),   // 120: commerce.v1.SetTenantStatusRequest
-	(*TenantSettings)(nil),           // 121: commerce.v1.TenantSettings
-	(*TenantInfo)(nil),               // 122: commerce.v1.TenantInfo
-	(*ValidateShapeRequest)(nil),     // 123: commerce.v1.ValidateShapeRequest
-	(*RegisterShapeRequest)(nil),     // 124: commerce.v1.RegisterShapeRequest
-	(*DropShapeRequest)(nil),         // 125: commerce.v1.DropShapeRequest
-	(*DropShapeResponse)(nil),        // 126: commerce.v1.DropShapeResponse
-	(*ShapeInfo)(nil),                // 127: commerce.v1.ShapeInfo
-	(*ShapeParam)(nil),               // 128: commerce.v1.ShapeParam
-	(*ShapeColumn)(nil),              // 129: commerce.v1.ShapeColumn
-	nil,                              // 130: commerce.v1.ProductView.AttributesEntry
-	nil,                              // 131: commerce.v1.VariantView.AttributesEntry
-	nil,                              // 132: commerce.v1.ProductInput.AttributesEntry
-	nil,                              // 133: commerce.v1.VariantInput.AttributesEntry
-	nil,                              // 134: commerce.v1.ProductRecord.AttributesEntry
-	nil,                              // 135: commerce.v1.VariantRecord.AttributesEntry
+	(*CallRequest)(nil),              // 9: commerce.v1.CallRequest
+	(*Value)(nil),                    // 10: commerce.v1.Value
+	(*TextList)(nil),                 // 11: commerce.v1.TextList
+	(*FilterList)(nil),               // 12: commerce.v1.FilterList
+	(*CallResponse)(nil),             // 13: commerce.v1.CallResponse
+	(*Row)(nil),                      // 14: commerce.v1.Row
+	(*Cell)(nil),                     // 15: commerce.v1.Cell
+	(*Decimal)(nil),                  // 16: commerce.v1.Decimal
+	(*GetProductRequest)(nil),        // 17: commerce.v1.GetProductRequest
+	(*GetProductResponse)(nil),       // 18: commerce.v1.GetProductResponse
+	(*ListCategoryPageRequest)(nil),  // 19: commerce.v1.ListCategoryPageRequest
+	(*ListCategoryPageResponse)(nil), // 20: commerce.v1.ListCategoryPageResponse
+	(*RelatedBlockRequest)(nil),      // 21: commerce.v1.RelatedBlockRequest
+	(*RelatedBlockResponse)(nil),     // 22: commerce.v1.RelatedBlockResponse
+	(*RelatedProducts)(nil),          // 23: commerce.v1.RelatedProducts
+	(*FacetCountsRequest)(nil),       // 24: commerce.v1.FacetCountsRequest
+	(*FacetCountsResponse)(nil),      // 25: commerce.v1.FacetCountsResponse
+	(*FacetCountsResult)(nil),        // 26: commerce.v1.FacetCountsResult
+	(*SearchProductsRequest)(nil),    // 27: commerce.v1.SearchProductsRequest
+	(*SearchProductsResponse)(nil),   // 28: commerce.v1.SearchProductsResponse
+	(*SearchPage)(nil),               // 29: commerce.v1.SearchPage
+	(*Filter)(nil),                   // 30: commerce.v1.Filter
+	(*ValuesFilter)(nil),             // 31: commerce.v1.ValuesFilter
+	(*IntegerRange)(nil),             // 32: commerce.v1.IntegerRange
+	(*PriceRange)(nil),               // 33: commerce.v1.PriceRange
+	(*Facet)(nil),                    // 34: commerce.v1.Facet
+	(*ValuesFacet)(nil),              // 35: commerce.v1.ValuesFacet
+	(*IntegerBands)(nil),             // 36: commerce.v1.IntegerBands
+	(*PriceBands)(nil),               // 37: commerce.v1.PriceBands
+	(*FacetResult)(nil),              // 38: commerce.v1.FacetResult
+	(*FacetCount)(nil),               // 39: commerce.v1.FacetCount
+	(*IntegerBand)(nil),              // 40: commerce.v1.IntegerBand
+	(*PriceBand)(nil),                // 41: commerce.v1.PriceBand
+	(*Sort)(nil),                     // 42: commerce.v1.Sort
+	(*Relevance)(nil),                // 43: commerce.v1.Relevance
+	(*Newest)(nil),                   // 44: commerce.v1.Newest
+	(*PriceLowest)(nil),              // 45: commerce.v1.PriceLowest
+	(*PriceHighest)(nil),             // 46: commerce.v1.PriceHighest
+	(*CategoryRank)(nil),             // 47: commerce.v1.CategoryRank
+	(*ProductView)(nil),              // 48: commerce.v1.ProductView
+	(*VariantView)(nil),              // 49: commerce.v1.VariantView
+	(*ProductCard)(nil),              // 50: commerce.v1.ProductCard
+	(*CategoryPage)(nil),             // 51: commerce.v1.CategoryPage
+	(*Breadcrumb)(nil),               // 52: commerce.v1.Breadcrumb
+	(*CategoryRef)(nil),              // 53: commerce.v1.CategoryRef
+	(*Price)(nil),                    // 54: commerce.v1.Price
+	(*AttributeValue)(nil),           // 55: commerce.v1.AttributeValue
+	(*EnumSet)(nil),                  // 56: commerce.v1.EnumSet
+	(*ImportRequest)(nil),            // 57: commerce.v1.ImportRequest
+	(*ImportStart)(nil),              // 58: commerce.v1.ImportStart
+	(*ImportChunk)(nil),              // 59: commerce.v1.ImportChunk
+	(*ImportFinish)(nil),             // 60: commerce.v1.ImportFinish
+	(*ImportResponse)(nil),           // 61: commerce.v1.ImportResponse
+	(*ChunkAck)(nil),                 // 62: commerce.v1.ChunkAck
+	(*ImportDone)(nil),               // 63: commerce.v1.ImportDone
+	(*ApplyRequest)(nil),             // 64: commerce.v1.ApplyRequest
+	(*WriteOp)(nil),                  // 65: commerce.v1.WriteOp
+	(*ProductInput)(nil),             // 66: commerce.v1.ProductInput
+	(*VariantInput)(nil),             // 67: commerce.v1.VariantInput
+	(*DeleteProduct)(nil),            // 68: commerce.v1.DeleteProduct
+	(*SetPrice)(nil),                 // 69: commerce.v1.SetPrice
+	(*AdjustStock)(nil),              // 70: commerce.v1.AdjustStock
+	(*SetAvailability)(nil),          // 71: commerce.v1.SetAvailability
+	(*CategoryInput)(nil),            // 72: commerce.v1.CategoryInput
+	(*MoveCategory)(nil),             // 73: commerce.v1.MoveCategory
+	(*DeleteCategory)(nil),           // 74: commerce.v1.DeleteCategory
+	(*DefineAttribute)(nil),          // 75: commerce.v1.DefineAttribute
+	(*AddEnumValue)(nil),             // 76: commerce.v1.AddEnumValue
+	(*RenameEnumValue)(nil),          // 77: commerce.v1.RenameEnumValue
+	(*LinkCategory)(nil),             // 78: commerce.v1.LinkCategory
+	(*UnlinkCategory)(nil),           // 79: commerce.v1.UnlinkCategory
+	(*LinkRelated)(nil),              // 80: commerce.v1.LinkRelated
+	(*UnlinkRelated)(nil),            // 81: commerce.v1.UnlinkRelated
+	(*Ack)(nil),                      // 82: commerce.v1.Ack
+	(*OpResult)(nil),                 // 83: commerce.v1.OpResult
+	(*Done)(nil),                     // 84: commerce.v1.Done
+	(*ErrorDetail)(nil),              // 85: commerce.v1.ErrorDetail
+	(*ShapeRefused)(nil),             // 86: commerce.v1.ShapeRefused
+	(*ShapeProblem)(nil),             // 87: commerce.v1.ShapeProblem
+	(*QuotaExceeded)(nil),            // 88: commerce.v1.QuotaExceeded
+	(*TenantSuspended)(nil),          // 89: commerce.v1.TenantSuspended
+	(*InsufficientStock)(nil),        // 90: commerce.v1.InsufficientStock
+	(*SubscribeRequest)(nil),         // 91: commerce.v1.SubscribeRequest
+	(*Invalidation)(nil),             // 92: commerce.v1.Invalidation
+	(*Tag)(nil),                      // 93: commerce.v1.Tag
+	(*ListTenantsRequest)(nil),       // 94: commerce.v1.ListTenantsRequest
+	(*ListTenantsResponse)(nil),      // 95: commerce.v1.ListTenantsResponse
+	(*ListRecordsRequest)(nil),       // 96: commerce.v1.ListRecordsRequest
+	(*ListRecordsResponse)(nil),      // 97: commerce.v1.ListRecordsResponse
+	(*RecordSummary)(nil),            // 98: commerce.v1.RecordSummary
+	(*GetRecordRequest)(nil),         // 99: commerce.v1.GetRecordRequest
+	(*GetRecordResponse)(nil),        // 100: commerce.v1.GetRecordResponse
+	(*ProductRecord)(nil),            // 101: commerce.v1.ProductRecord
+	(*VariantRecord)(nil),            // 102: commerce.v1.VariantRecord
+	(*Membership)(nil),               // 103: commerce.v1.Membership
+	(*CategoryRecord)(nil),           // 104: commerce.v1.CategoryRecord
+	(*AttributeRecord)(nil),          // 105: commerce.v1.AttributeRecord
+	(*RawEntry)(nil),                 // 106: commerce.v1.RawEntry
+	(*ExplainAnswerRequest)(nil),     // 107: commerce.v1.ExplainAnswerRequest
+	(*Explanation)(nil),              // 108: commerce.v1.Explanation
+	(*RecentClosuresRequest)(nil),    // 109: commerce.v1.RecentClosuresRequest
+	(*RecentClosuresResponse)(nil),   // 110: commerce.v1.RecentClosuresResponse
+	(*Closure)(nil),                  // 111: commerce.v1.Closure
+	(*GetStatsRequest)(nil),          // 112: commerce.v1.GetStatsRequest
+	(*EngineStats)(nil),              // 113: commerce.v1.EngineStats
+	(*TenantStats)(nil),              // 114: commerce.v1.TenantStats
+	(*TenantUsage)(nil),              // 115: commerce.v1.TenantUsage
+	(*Latency)(nil),                  // 116: commerce.v1.Latency
+	(*LatencyBucket)(nil),            // 117: commerce.v1.LatencyBucket
+	(*CreateCredentialRequest)(nil),  // 118: commerce.v1.CreateCredentialRequest
+	(*CreateCredentialResponse)(nil), // 119: commerce.v1.CreateCredentialResponse
+	(*ListCredentialsRequest)(nil),   // 120: commerce.v1.ListCredentialsRequest
+	(*ListCredentialsResponse)(nil),  // 121: commerce.v1.ListCredentialsResponse
+	(*RevokeCredentialRequest)(nil),  // 122: commerce.v1.RevokeCredentialRequest
+	(*Credential)(nil),               // 123: commerce.v1.Credential
+	(*CreateTenantRequest)(nil),      // 124: commerce.v1.CreateTenantRequest
+	(*CreateTenantResponse)(nil),     // 125: commerce.v1.CreateTenantResponse
+	(*GetTenantRequest)(nil),         // 126: commerce.v1.GetTenantRequest
+	(*SetTenantSettingsRequest)(nil), // 127: commerce.v1.SetTenantSettingsRequest
+	(*SetTenantStatusRequest)(nil),   // 128: commerce.v1.SetTenantStatusRequest
+	(*TenantSettings)(nil),           // 129: commerce.v1.TenantSettings
+	(*TenantInfo)(nil),               // 130: commerce.v1.TenantInfo
+	(*ValidateShapeRequest)(nil),     // 131: commerce.v1.ValidateShapeRequest
+	(*RegisterShapeRequest)(nil),     // 132: commerce.v1.RegisterShapeRequest
+	(*DropShapeRequest)(nil),         // 133: commerce.v1.DropShapeRequest
+	(*DropShapeResponse)(nil),        // 134: commerce.v1.DropShapeResponse
+	(*ShapeInfo)(nil),                // 135: commerce.v1.ShapeInfo
+	(*ShapeParam)(nil),               // 136: commerce.v1.ShapeParam
+	(*ShapeColumn)(nil),              // 137: commerce.v1.ShapeColumn
+	nil,                              // 138: commerce.v1.CallRequest.ParamsEntry
+	nil,                              // 139: commerce.v1.ProductView.AttributesEntry
+	nil,                              // 140: commerce.v1.VariantView.AttributesEntry
+	nil,                              // 141: commerce.v1.ProductInput.AttributesEntry
+	nil,                              // 142: commerce.v1.VariantInput.AttributesEntry
+	nil,                              // 143: commerce.v1.ProductRecord.AttributesEntry
+	nil,                              // 144: commerce.v1.VariantRecord.AttributesEntry
 }
 var file_commerce_v1_commerce_proto_depIdxs = []int32{
-	40,  // 0: commerce.v1.GetProductResponse.product:type_name -> commerce.v1.ProductView
-	43,  // 1: commerce.v1.ListCategoryPageResponse.page:type_name -> commerce.v1.CategoryPage
-	15,  // 2: commerce.v1.RelatedBlockResponse.related:type_name -> commerce.v1.RelatedProducts
-	42,  // 3: commerce.v1.RelatedProducts.products:type_name -> commerce.v1.ProductCard
-	22,  // 4: commerce.v1.FacetCountsRequest.filters:type_name -> commerce.v1.Filter
-	26,  // 5: commerce.v1.FacetCountsRequest.facets:type_name -> commerce.v1.Facet
-	18,  // 6: commerce.v1.FacetCountsResponse.result:type_name -> commerce.v1.FacetCountsResult
-	30,  // 7: commerce.v1.FacetCountsResult.facets:type_name -> commerce.v1.FacetResult
-	22,  // 8: commerce.v1.SearchProductsRequest.filters:type_name -> commerce.v1.Filter
-	26,  // 9: commerce.v1.SearchProductsRequest.facets:type_name -> commerce.v1.Facet
-	34,  // 10: commerce.v1.SearchProductsRequest.sort:type_name -> commerce.v1.Sort
-	21,  // 11: commerce.v1.SearchProductsResponse.page:type_name -> commerce.v1.SearchPage
-	42,  // 12: commerce.v1.SearchPage.products:type_name -> commerce.v1.ProductCard
-	30,  // 13: commerce.v1.SearchPage.facets:type_name -> commerce.v1.FacetResult
-	23,  // 14: commerce.v1.Filter.values:type_name -> commerce.v1.ValuesFilter
-	24,  // 15: commerce.v1.Filter.integer:type_name -> commerce.v1.IntegerRange
-	25,  // 16: commerce.v1.Filter.price:type_name -> commerce.v1.PriceRange
-	27,  // 17: commerce.v1.Facet.values:type_name -> commerce.v1.ValuesFacet
-	28,  // 18: commerce.v1.Facet.integer:type_name -> commerce.v1.IntegerBands
-	29,  // 19: commerce.v1.Facet.price:type_name -> commerce.v1.PriceBands
-	31,  // 20: commerce.v1.FacetResult.counts:type_name -> commerce.v1.FacetCount
-	32,  // 21: commerce.v1.FacetCount.integer:type_name -> commerce.v1.IntegerBand
-	33,  // 22: commerce.v1.FacetCount.price:type_name -> commerce.v1.PriceBand
-	35,  // 23: commerce.v1.Sort.relevance:type_name -> commerce.v1.Relevance
-	36,  // 24: commerce.v1.Sort.newest:type_name -> commerce.v1.Newest
-	37,  // 25: commerce.v1.Sort.price_lowest:type_name -> commerce.v1.PriceLowest
-	38,  // 26: commerce.v1.Sort.price_highest:type_name -> commerce.v1.PriceHighest
-	39,  // 27: commerce.v1.Sort.category_rank:type_name -> commerce.v1.CategoryRank
-	130, // 28: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
-	41,  // 29: commerce.v1.ProductView.variants:type_name -> commerce.v1.VariantView
-	44,  // 30: commerce.v1.ProductView.breadcrumbs:type_name -> commerce.v1.Breadcrumb
-	46,  // 31: commerce.v1.ProductView.price_from:type_name -> commerce.v1.Price
-	131, // 32: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
-	46,  // 33: commerce.v1.VariantView.price:type_name -> commerce.v1.Price
-	46,  // 34: commerce.v1.ProductCard.price_from:type_name -> commerce.v1.Price
-	45,  // 35: commerce.v1.CategoryPage.breadcrumb:type_name -> commerce.v1.CategoryRef
-	42,  // 36: commerce.v1.CategoryPage.products:type_name -> commerce.v1.ProductCard
-	45,  // 37: commerce.v1.Breadcrumb.categories:type_name -> commerce.v1.CategoryRef
-	48,  // 38: commerce.v1.AttributeValue.enum_set:type_name -> commerce.v1.EnumSet
-	50,  // 39: commerce.v1.ImportRequest.start:type_name -> commerce.v1.ImportStart
-	51,  // 40: commerce.v1.ImportRequest.chunk:type_name -> commerce.v1.ImportChunk
-	52,  // 41: commerce.v1.ImportRequest.finish:type_name -> commerce.v1.ImportFinish
-	0,   // 42: commerce.v1.ImportStart.mode:type_name -> commerce.v1.ImportMode
-	57,  // 43: commerce.v1.ImportChunk.ops:type_name -> commerce.v1.WriteOp
-	54,  // 44: commerce.v1.ImportResponse.chunk:type_name -> commerce.v1.ChunkAck
-	55,  // 45: commerce.v1.ImportResponse.done:type_name -> commerce.v1.ImportDone
-	74,  // 46: commerce.v1.ChunkAck.ack:type_name -> commerce.v1.Ack
-	57,  // 47: commerce.v1.ApplyRequest.ops:type_name -> commerce.v1.WriteOp
-	58,  // 48: commerce.v1.WriteOp.upsert_product:type_name -> commerce.v1.ProductInput
-	60,  // 49: commerce.v1.WriteOp.delete_product:type_name -> commerce.v1.DeleteProduct
-	61,  // 50: commerce.v1.WriteOp.set_price:type_name -> commerce.v1.SetPrice
-	62,  // 51: commerce.v1.WriteOp.adjust_stock:type_name -> commerce.v1.AdjustStock
-	63,  // 52: commerce.v1.WriteOp.set_availability:type_name -> commerce.v1.SetAvailability
-	64,  // 53: commerce.v1.WriteOp.put_category:type_name -> commerce.v1.CategoryInput
-	65,  // 54: commerce.v1.WriteOp.move_category:type_name -> commerce.v1.MoveCategory
-	66,  // 55: commerce.v1.WriteOp.delete_category:type_name -> commerce.v1.DeleteCategory
-	67,  // 56: commerce.v1.WriteOp.define_attribute:type_name -> commerce.v1.DefineAttribute
-	68,  // 57: commerce.v1.WriteOp.add_enum_value:type_name -> commerce.v1.AddEnumValue
-	69,  // 58: commerce.v1.WriteOp.rename_enum_value:type_name -> commerce.v1.RenameEnumValue
-	70,  // 59: commerce.v1.WriteOp.link_category:type_name -> commerce.v1.LinkCategory
-	71,  // 60: commerce.v1.WriteOp.unlink_category:type_name -> commerce.v1.UnlinkCategory
-	72,  // 61: commerce.v1.WriteOp.link_related:type_name -> commerce.v1.LinkRelated
-	73,  // 62: commerce.v1.WriteOp.unlink_related:type_name -> commerce.v1.UnlinkRelated
-	1,   // 63: commerce.v1.ProductInput.status:type_name -> commerce.v1.Status
-	132, // 64: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
-	59,  // 65: commerce.v1.ProductInput.variants:type_name -> commerce.v1.VariantInput
-	133, // 66: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
-	46,  // 67: commerce.v1.VariantInput.price:type_name -> commerce.v1.Price
-	46,  // 68: commerce.v1.SetPrice.price:type_name -> commerce.v1.Price
-	2,   // 69: commerce.v1.DefineAttribute.kind:type_name -> commerce.v1.AttributeKind
-	75,  // 70: commerce.v1.Ack.results:type_name -> commerce.v1.OpResult
-	76,  // 71: commerce.v1.OpResult.done:type_name -> commerce.v1.Done
-	76,  // 72: commerce.v1.OpResult.created:type_name -> commerce.v1.Done
-	76,  // 73: commerce.v1.OpResult.updated:type_name -> commerce.v1.Done
-	82,  // 74: commerce.v1.ErrorDetail.insufficient_stock:type_name -> commerce.v1.InsufficientStock
-	81,  // 75: commerce.v1.ErrorDetail.tenant_suspended:type_name -> commerce.v1.TenantSuspended
-	80,  // 76: commerce.v1.ErrorDetail.quota_exceeded:type_name -> commerce.v1.QuotaExceeded
-	78,  // 77: commerce.v1.ErrorDetail.shape_refused:type_name -> commerce.v1.ShapeRefused
-	79,  // 78: commerce.v1.ShapeRefused.problems:type_name -> commerce.v1.ShapeProblem
-	3,   // 79: commerce.v1.QuotaExceeded.quota:type_name -> commerce.v1.Quota
-	85,  // 80: commerce.v1.Invalidation.tags:type_name -> commerce.v1.Tag
-	4,   // 81: commerce.v1.ListRecordsRequest.kind:type_name -> commerce.v1.RecordKind
-	90,  // 82: commerce.v1.ListRecordsResponse.records:type_name -> commerce.v1.RecordSummary
-	4,   // 83: commerce.v1.GetRecordRequest.kind:type_name -> commerce.v1.RecordKind
-	98,  // 84: commerce.v1.GetRecordResponse.entries:type_name -> commerce.v1.RawEntry
-	93,  // 85: commerce.v1.GetRecordResponse.product:type_name -> commerce.v1.ProductRecord
-	96,  // 86: commerce.v1.GetRecordResponse.category:type_name -> commerce.v1.CategoryRecord
-	97,  // 87: commerce.v1.GetRecordResponse.attribute:type_name -> commerce.v1.AttributeRecord
-	1,   // 88: commerce.v1.ProductRecord.status:type_name -> commerce.v1.Status
-	134, // 89: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
-	94,  // 90: commerce.v1.ProductRecord.variants:type_name -> commerce.v1.VariantRecord
-	95,  // 91: commerce.v1.ProductRecord.categories:type_name -> commerce.v1.Membership
-	135, // 92: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
-	46,  // 93: commerce.v1.VariantRecord.price:type_name -> commerce.v1.Price
-	2,   // 94: commerce.v1.AttributeRecord.kind:type_name -> commerce.v1.AttributeKind
-	9,   // 95: commerce.v1.ExplainAnswerRequest.get_product:type_name -> commerce.v1.GetProductRequest
-	11,  // 96: commerce.v1.ExplainAnswerRequest.list_category_page:type_name -> commerce.v1.ListCategoryPageRequest
-	13,  // 97: commerce.v1.ExplainAnswerRequest.related_block:type_name -> commerce.v1.RelatedBlockRequest
-	85,  // 98: commerce.v1.Explanation.tags:type_name -> commerce.v1.Tag
-	103, // 99: commerce.v1.RecentClosuresResponse.closures:type_name -> commerce.v1.Closure
-	85,  // 100: commerce.v1.Closure.changed:type_name -> commerce.v1.Tag
-	106, // 101: commerce.v1.EngineStats.tenant:type_name -> commerce.v1.TenantStats
-	108, // 102: commerce.v1.TenantStats.write_to_visible:type_name -> commerce.v1.Latency
-	107, // 103: commerce.v1.TenantStats.usage:type_name -> commerce.v1.TenantUsage
-	109, // 104: commerce.v1.Latency.buckets:type_name -> commerce.v1.LatencyBucket
-	5,   // 105: commerce.v1.CreateCredentialRequest.roles:type_name -> commerce.v1.Role
-	115, // 106: commerce.v1.CreateCredentialResponse.credential:type_name -> commerce.v1.Credential
-	115, // 107: commerce.v1.ListCredentialsResponse.credentials:type_name -> commerce.v1.Credential
-	5,   // 108: commerce.v1.Credential.roles:type_name -> commerce.v1.Role
-	121, // 109: commerce.v1.SetTenantSettingsRequest.settings:type_name -> commerce.v1.TenantSettings
-	6,   // 110: commerce.v1.SetTenantStatusRequest.status:type_name -> commerce.v1.TenantStatus
-	6,   // 111: commerce.v1.TenantInfo.status:type_name -> commerce.v1.TenantStatus
-	121, // 112: commerce.v1.TenantInfo.settings:type_name -> commerce.v1.TenantSettings
-	121, // 113: commerce.v1.TenantInfo.in_effect:type_name -> commerce.v1.TenantSettings
-	128, // 114: commerce.v1.ShapeInfo.params:type_name -> commerce.v1.ShapeParam
-	129, // 115: commerce.v1.ShapeInfo.columns:type_name -> commerce.v1.ShapeColumn
-	7,   // 116: commerce.v1.ShapeParam.type:type_name -> commerce.v1.ParamType
-	8,   // 117: commerce.v1.ShapeColumn.type:type_name -> commerce.v1.ColumnType
-	47,  // 118: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	47,  // 119: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	47,  // 120: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	47,  // 121: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	47,  // 122: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	47,  // 123: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	9,   // 124: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
-	11,  // 125: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
-	13,  // 126: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
-	16,  // 127: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
-	19,  // 128: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
-	56,  // 129: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
-	49,  // 130: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
-	83,  // 131: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
-	86,  // 132: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
-	88,  // 133: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
-	91,  // 134: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
-	99,  // 135: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
-	101, // 136: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
-	104, // 137: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
-	116, // 138: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
-	118, // 139: commerce.v1.Admin.GetTenant:input_type -> commerce.v1.GetTenantRequest
-	119, // 140: commerce.v1.Admin.SetTenantSettings:input_type -> commerce.v1.SetTenantSettingsRequest
-	120, // 141: commerce.v1.Admin.SetTenantStatus:input_type -> commerce.v1.SetTenantStatusRequest
-	110, // 142: commerce.v1.Admin.CreateCredential:input_type -> commerce.v1.CreateCredentialRequest
-	112, // 143: commerce.v1.Admin.ListCredentials:input_type -> commerce.v1.ListCredentialsRequest
-	114, // 144: commerce.v1.Admin.RevokeCredential:input_type -> commerce.v1.RevokeCredentialRequest
-	123, // 145: commerce.v1.Shapes.ValidateShape:input_type -> commerce.v1.ValidateShapeRequest
-	124, // 146: commerce.v1.Shapes.RegisterShape:input_type -> commerce.v1.RegisterShapeRequest
-	125, // 147: commerce.v1.Shapes.DropShape:input_type -> commerce.v1.DropShapeRequest
-	10,  // 148: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
-	12,  // 149: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
-	14,  // 150: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
-	17,  // 151: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
-	20,  // 152: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
-	74,  // 153: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
-	53,  // 154: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
-	84,  // 155: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
-	87,  // 156: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
-	89,  // 157: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
-	92,  // 158: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
-	100, // 159: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
-	102, // 160: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
-	105, // 161: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
-	117, // 162: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
-	122, // 163: commerce.v1.Admin.GetTenant:output_type -> commerce.v1.TenantInfo
-	122, // 164: commerce.v1.Admin.SetTenantSettings:output_type -> commerce.v1.TenantInfo
-	122, // 165: commerce.v1.Admin.SetTenantStatus:output_type -> commerce.v1.TenantInfo
-	111, // 166: commerce.v1.Admin.CreateCredential:output_type -> commerce.v1.CreateCredentialResponse
-	113, // 167: commerce.v1.Admin.ListCredentials:output_type -> commerce.v1.ListCredentialsResponse
-	115, // 168: commerce.v1.Admin.RevokeCredential:output_type -> commerce.v1.Credential
-	127, // 169: commerce.v1.Shapes.ValidateShape:output_type -> commerce.v1.ShapeInfo
-	127, // 170: commerce.v1.Shapes.RegisterShape:output_type -> commerce.v1.ShapeInfo
-	126, // 171: commerce.v1.Shapes.DropShape:output_type -> commerce.v1.DropShapeResponse
-	148, // [148:172] is the sub-list for method output_type
-	124, // [124:148] is the sub-list for method input_type
-	124, // [124:124] is the sub-list for extension type_name
-	124, // [124:124] is the sub-list for extension extendee
-	0,   // [0:124] is the sub-list for field type_name
+	138, // 0: commerce.v1.CallRequest.params:type_name -> commerce.v1.CallRequest.ParamsEntry
+	11,  // 1: commerce.v1.Value.text_list:type_name -> commerce.v1.TextList
+	12,  // 2: commerce.v1.Value.filters:type_name -> commerce.v1.FilterList
+	30,  // 3: commerce.v1.FilterList.filters:type_name -> commerce.v1.Filter
+	14,  // 4: commerce.v1.CallResponse.rows:type_name -> commerce.v1.Row
+	137, // 5: commerce.v1.CallResponse.columns:type_name -> commerce.v1.ShapeColumn
+	15,  // 6: commerce.v1.Row.cells:type_name -> commerce.v1.Cell
+	11,  // 7: commerce.v1.Cell.text_list:type_name -> commerce.v1.TextList
+	16,  // 8: commerce.v1.Cell.decimal:type_name -> commerce.v1.Decimal
+	54,  // 9: commerce.v1.Cell.money:type_name -> commerce.v1.Price
+	48,  // 10: commerce.v1.GetProductResponse.product:type_name -> commerce.v1.ProductView
+	51,  // 11: commerce.v1.ListCategoryPageResponse.page:type_name -> commerce.v1.CategoryPage
+	23,  // 12: commerce.v1.RelatedBlockResponse.related:type_name -> commerce.v1.RelatedProducts
+	50,  // 13: commerce.v1.RelatedProducts.products:type_name -> commerce.v1.ProductCard
+	30,  // 14: commerce.v1.FacetCountsRequest.filters:type_name -> commerce.v1.Filter
+	34,  // 15: commerce.v1.FacetCountsRequest.facets:type_name -> commerce.v1.Facet
+	26,  // 16: commerce.v1.FacetCountsResponse.result:type_name -> commerce.v1.FacetCountsResult
+	38,  // 17: commerce.v1.FacetCountsResult.facets:type_name -> commerce.v1.FacetResult
+	30,  // 18: commerce.v1.SearchProductsRequest.filters:type_name -> commerce.v1.Filter
+	34,  // 19: commerce.v1.SearchProductsRequest.facets:type_name -> commerce.v1.Facet
+	42,  // 20: commerce.v1.SearchProductsRequest.sort:type_name -> commerce.v1.Sort
+	29,  // 21: commerce.v1.SearchProductsResponse.page:type_name -> commerce.v1.SearchPage
+	50,  // 22: commerce.v1.SearchPage.products:type_name -> commerce.v1.ProductCard
+	38,  // 23: commerce.v1.SearchPage.facets:type_name -> commerce.v1.FacetResult
+	31,  // 24: commerce.v1.Filter.values:type_name -> commerce.v1.ValuesFilter
+	32,  // 25: commerce.v1.Filter.integer:type_name -> commerce.v1.IntegerRange
+	33,  // 26: commerce.v1.Filter.price:type_name -> commerce.v1.PriceRange
+	35,  // 27: commerce.v1.Facet.values:type_name -> commerce.v1.ValuesFacet
+	36,  // 28: commerce.v1.Facet.integer:type_name -> commerce.v1.IntegerBands
+	37,  // 29: commerce.v1.Facet.price:type_name -> commerce.v1.PriceBands
+	39,  // 30: commerce.v1.FacetResult.counts:type_name -> commerce.v1.FacetCount
+	40,  // 31: commerce.v1.FacetCount.integer:type_name -> commerce.v1.IntegerBand
+	41,  // 32: commerce.v1.FacetCount.price:type_name -> commerce.v1.PriceBand
+	43,  // 33: commerce.v1.Sort.relevance:type_name -> commerce.v1.Relevance
+	44,  // 34: commerce.v1.Sort.newest:type_name -> commerce.v1.Newest
+	45,  // 35: commerce.v1.Sort.price_lowest:type_name -> commerce.v1.PriceLowest
+	46,  // 36: commerce.v1.Sort.price_highest:type_name -> commerce.v1.PriceHighest
+	47,  // 37: commerce.v1.Sort.category_rank:type_name -> commerce.v1.CategoryRank
+	139, // 38: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
+	49,  // 39: commerce.v1.ProductView.variants:type_name -> commerce.v1.VariantView
+	52,  // 40: commerce.v1.ProductView.breadcrumbs:type_name -> commerce.v1.Breadcrumb
+	54,  // 41: commerce.v1.ProductView.price_from:type_name -> commerce.v1.Price
+	140, // 42: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
+	54,  // 43: commerce.v1.VariantView.price:type_name -> commerce.v1.Price
+	54,  // 44: commerce.v1.ProductCard.price_from:type_name -> commerce.v1.Price
+	53,  // 45: commerce.v1.CategoryPage.breadcrumb:type_name -> commerce.v1.CategoryRef
+	50,  // 46: commerce.v1.CategoryPage.products:type_name -> commerce.v1.ProductCard
+	53,  // 47: commerce.v1.Breadcrumb.categories:type_name -> commerce.v1.CategoryRef
+	56,  // 48: commerce.v1.AttributeValue.enum_set:type_name -> commerce.v1.EnumSet
+	58,  // 49: commerce.v1.ImportRequest.start:type_name -> commerce.v1.ImportStart
+	59,  // 50: commerce.v1.ImportRequest.chunk:type_name -> commerce.v1.ImportChunk
+	60,  // 51: commerce.v1.ImportRequest.finish:type_name -> commerce.v1.ImportFinish
+	0,   // 52: commerce.v1.ImportStart.mode:type_name -> commerce.v1.ImportMode
+	65,  // 53: commerce.v1.ImportChunk.ops:type_name -> commerce.v1.WriteOp
+	62,  // 54: commerce.v1.ImportResponse.chunk:type_name -> commerce.v1.ChunkAck
+	63,  // 55: commerce.v1.ImportResponse.done:type_name -> commerce.v1.ImportDone
+	82,  // 56: commerce.v1.ChunkAck.ack:type_name -> commerce.v1.Ack
+	65,  // 57: commerce.v1.ApplyRequest.ops:type_name -> commerce.v1.WriteOp
+	66,  // 58: commerce.v1.WriteOp.upsert_product:type_name -> commerce.v1.ProductInput
+	68,  // 59: commerce.v1.WriteOp.delete_product:type_name -> commerce.v1.DeleteProduct
+	69,  // 60: commerce.v1.WriteOp.set_price:type_name -> commerce.v1.SetPrice
+	70,  // 61: commerce.v1.WriteOp.adjust_stock:type_name -> commerce.v1.AdjustStock
+	71,  // 62: commerce.v1.WriteOp.set_availability:type_name -> commerce.v1.SetAvailability
+	72,  // 63: commerce.v1.WriteOp.put_category:type_name -> commerce.v1.CategoryInput
+	73,  // 64: commerce.v1.WriteOp.move_category:type_name -> commerce.v1.MoveCategory
+	74,  // 65: commerce.v1.WriteOp.delete_category:type_name -> commerce.v1.DeleteCategory
+	75,  // 66: commerce.v1.WriteOp.define_attribute:type_name -> commerce.v1.DefineAttribute
+	76,  // 67: commerce.v1.WriteOp.add_enum_value:type_name -> commerce.v1.AddEnumValue
+	77,  // 68: commerce.v1.WriteOp.rename_enum_value:type_name -> commerce.v1.RenameEnumValue
+	78,  // 69: commerce.v1.WriteOp.link_category:type_name -> commerce.v1.LinkCategory
+	79,  // 70: commerce.v1.WriteOp.unlink_category:type_name -> commerce.v1.UnlinkCategory
+	80,  // 71: commerce.v1.WriteOp.link_related:type_name -> commerce.v1.LinkRelated
+	81,  // 72: commerce.v1.WriteOp.unlink_related:type_name -> commerce.v1.UnlinkRelated
+	1,   // 73: commerce.v1.ProductInput.status:type_name -> commerce.v1.Status
+	141, // 74: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
+	67,  // 75: commerce.v1.ProductInput.variants:type_name -> commerce.v1.VariantInput
+	142, // 76: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
+	54,  // 77: commerce.v1.VariantInput.price:type_name -> commerce.v1.Price
+	54,  // 78: commerce.v1.SetPrice.price:type_name -> commerce.v1.Price
+	2,   // 79: commerce.v1.DefineAttribute.kind:type_name -> commerce.v1.AttributeKind
+	83,  // 80: commerce.v1.Ack.results:type_name -> commerce.v1.OpResult
+	84,  // 81: commerce.v1.OpResult.done:type_name -> commerce.v1.Done
+	84,  // 82: commerce.v1.OpResult.created:type_name -> commerce.v1.Done
+	84,  // 83: commerce.v1.OpResult.updated:type_name -> commerce.v1.Done
+	90,  // 84: commerce.v1.ErrorDetail.insufficient_stock:type_name -> commerce.v1.InsufficientStock
+	89,  // 85: commerce.v1.ErrorDetail.tenant_suspended:type_name -> commerce.v1.TenantSuspended
+	88,  // 86: commerce.v1.ErrorDetail.quota_exceeded:type_name -> commerce.v1.QuotaExceeded
+	86,  // 87: commerce.v1.ErrorDetail.shape_refused:type_name -> commerce.v1.ShapeRefused
+	87,  // 88: commerce.v1.ShapeRefused.problems:type_name -> commerce.v1.ShapeProblem
+	3,   // 89: commerce.v1.QuotaExceeded.quota:type_name -> commerce.v1.Quota
+	93,  // 90: commerce.v1.Invalidation.tags:type_name -> commerce.v1.Tag
+	4,   // 91: commerce.v1.ListRecordsRequest.kind:type_name -> commerce.v1.RecordKind
+	98,  // 92: commerce.v1.ListRecordsResponse.records:type_name -> commerce.v1.RecordSummary
+	4,   // 93: commerce.v1.GetRecordRequest.kind:type_name -> commerce.v1.RecordKind
+	106, // 94: commerce.v1.GetRecordResponse.entries:type_name -> commerce.v1.RawEntry
+	101, // 95: commerce.v1.GetRecordResponse.product:type_name -> commerce.v1.ProductRecord
+	104, // 96: commerce.v1.GetRecordResponse.category:type_name -> commerce.v1.CategoryRecord
+	105, // 97: commerce.v1.GetRecordResponse.attribute:type_name -> commerce.v1.AttributeRecord
+	1,   // 98: commerce.v1.ProductRecord.status:type_name -> commerce.v1.Status
+	143, // 99: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
+	102, // 100: commerce.v1.ProductRecord.variants:type_name -> commerce.v1.VariantRecord
+	103, // 101: commerce.v1.ProductRecord.categories:type_name -> commerce.v1.Membership
+	144, // 102: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
+	54,  // 103: commerce.v1.VariantRecord.price:type_name -> commerce.v1.Price
+	2,   // 104: commerce.v1.AttributeRecord.kind:type_name -> commerce.v1.AttributeKind
+	17,  // 105: commerce.v1.ExplainAnswerRequest.get_product:type_name -> commerce.v1.GetProductRequest
+	19,  // 106: commerce.v1.ExplainAnswerRequest.list_category_page:type_name -> commerce.v1.ListCategoryPageRequest
+	21,  // 107: commerce.v1.ExplainAnswerRequest.related_block:type_name -> commerce.v1.RelatedBlockRequest
+	93,  // 108: commerce.v1.Explanation.tags:type_name -> commerce.v1.Tag
+	111, // 109: commerce.v1.RecentClosuresResponse.closures:type_name -> commerce.v1.Closure
+	93,  // 110: commerce.v1.Closure.changed:type_name -> commerce.v1.Tag
+	114, // 111: commerce.v1.EngineStats.tenant:type_name -> commerce.v1.TenantStats
+	116, // 112: commerce.v1.TenantStats.write_to_visible:type_name -> commerce.v1.Latency
+	115, // 113: commerce.v1.TenantStats.usage:type_name -> commerce.v1.TenantUsage
+	117, // 114: commerce.v1.Latency.buckets:type_name -> commerce.v1.LatencyBucket
+	5,   // 115: commerce.v1.CreateCredentialRequest.roles:type_name -> commerce.v1.Role
+	123, // 116: commerce.v1.CreateCredentialResponse.credential:type_name -> commerce.v1.Credential
+	123, // 117: commerce.v1.ListCredentialsResponse.credentials:type_name -> commerce.v1.Credential
+	5,   // 118: commerce.v1.Credential.roles:type_name -> commerce.v1.Role
+	129, // 119: commerce.v1.SetTenantSettingsRequest.settings:type_name -> commerce.v1.TenantSettings
+	6,   // 120: commerce.v1.SetTenantStatusRequest.status:type_name -> commerce.v1.TenantStatus
+	6,   // 121: commerce.v1.TenantInfo.status:type_name -> commerce.v1.TenantStatus
+	129, // 122: commerce.v1.TenantInfo.settings:type_name -> commerce.v1.TenantSettings
+	129, // 123: commerce.v1.TenantInfo.in_effect:type_name -> commerce.v1.TenantSettings
+	136, // 124: commerce.v1.ShapeInfo.params:type_name -> commerce.v1.ShapeParam
+	137, // 125: commerce.v1.ShapeInfo.columns:type_name -> commerce.v1.ShapeColumn
+	7,   // 126: commerce.v1.ShapeParam.type:type_name -> commerce.v1.ParamType
+	8,   // 127: commerce.v1.ShapeColumn.type:type_name -> commerce.v1.ColumnType
+	10,  // 128: commerce.v1.CallRequest.ParamsEntry.value:type_name -> commerce.v1.Value
+	55,  // 129: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 130: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 131: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 132: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 133: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 134: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	17,  // 135: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
+	19,  // 136: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
+	21,  // 137: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
+	24,  // 138: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
+	27,  // 139: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
+	9,   // 140: commerce.v1.Storefront.Call:input_type -> commerce.v1.CallRequest
+	64,  // 141: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
+	57,  // 142: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
+	91,  // 143: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
+	94,  // 144: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
+	96,  // 145: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
+	99,  // 146: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
+	107, // 147: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
+	109, // 148: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
+	112, // 149: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
+	124, // 150: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
+	126, // 151: commerce.v1.Admin.GetTenant:input_type -> commerce.v1.GetTenantRequest
+	127, // 152: commerce.v1.Admin.SetTenantSettings:input_type -> commerce.v1.SetTenantSettingsRequest
+	128, // 153: commerce.v1.Admin.SetTenantStatus:input_type -> commerce.v1.SetTenantStatusRequest
+	118, // 154: commerce.v1.Admin.CreateCredential:input_type -> commerce.v1.CreateCredentialRequest
+	120, // 155: commerce.v1.Admin.ListCredentials:input_type -> commerce.v1.ListCredentialsRequest
+	122, // 156: commerce.v1.Admin.RevokeCredential:input_type -> commerce.v1.RevokeCredentialRequest
+	131, // 157: commerce.v1.Shapes.ValidateShape:input_type -> commerce.v1.ValidateShapeRequest
+	132, // 158: commerce.v1.Shapes.RegisterShape:input_type -> commerce.v1.RegisterShapeRequest
+	133, // 159: commerce.v1.Shapes.DropShape:input_type -> commerce.v1.DropShapeRequest
+	18,  // 160: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
+	20,  // 161: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
+	22,  // 162: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
+	25,  // 163: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
+	28,  // 164: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
+	13,  // 165: commerce.v1.Storefront.Call:output_type -> commerce.v1.CallResponse
+	82,  // 166: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
+	61,  // 167: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
+	92,  // 168: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
+	95,  // 169: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
+	97,  // 170: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
+	100, // 171: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
+	108, // 172: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
+	110, // 173: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
+	113, // 174: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
+	125, // 175: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
+	130, // 176: commerce.v1.Admin.GetTenant:output_type -> commerce.v1.TenantInfo
+	130, // 177: commerce.v1.Admin.SetTenantSettings:output_type -> commerce.v1.TenantInfo
+	130, // 178: commerce.v1.Admin.SetTenantStatus:output_type -> commerce.v1.TenantInfo
+	119, // 179: commerce.v1.Admin.CreateCredential:output_type -> commerce.v1.CreateCredentialResponse
+	121, // 180: commerce.v1.Admin.ListCredentials:output_type -> commerce.v1.ListCredentialsResponse
+	123, // 181: commerce.v1.Admin.RevokeCredential:output_type -> commerce.v1.Credential
+	135, // 182: commerce.v1.Shapes.ValidateShape:output_type -> commerce.v1.ShapeInfo
+	135, // 183: commerce.v1.Shapes.RegisterShape:output_type -> commerce.v1.ShapeInfo
+	134, // 184: commerce.v1.Shapes.DropShape:output_type -> commerce.v1.DropShapeResponse
+	160, // [160:185] is the sub-list for method output_type
+	135, // [135:160] is the sub-list for method input_type
+	135, // [135:135] is the sub-list for extension type_name
+	135, // [135:135] is the sub-list for extension extendee
+	0,   // [0:135] is the sub-list for field type_name
 }
 
 func init() { file_commerce_v1_commerce_proto_init() }
@@ -9932,59 +10604,73 @@ func file_commerce_v1_commerce_proto_init() {
 	if File_commerce_v1_commerce_proto != nil {
 		return
 	}
-	file_commerce_v1_commerce_proto_msgTypes[1].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[3].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[5].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[8].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[10].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[1].OneofWrappers = []any{
+		(*Value_Text)(nil),
+		(*Value_Integer)(nil),
+		(*Value_Boolean)(nil),
+		(*Value_TextList)(nil),
+		(*Value_Filters)(nil),
+	}
+	file_commerce_v1_commerce_proto_msgTypes[6].OneofWrappers = []any{
+		(*Cell_Text)(nil),
+		(*Cell_TextList)(nil),
+		(*Cell_Decimal)(nil),
+		(*Cell_Boolean)(nil),
+		(*Cell_Money)(nil),
+	}
+	file_commerce_v1_commerce_proto_msgTypes[9].OneofWrappers = []any{}
 	file_commerce_v1_commerce_proto_msgTypes[11].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[13].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[13].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[16].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[18].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[19].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[21].OneofWrappers = []any{
 		(*Filter_Values)(nil),
 		(*Filter_Integer)(nil),
 		(*Filter_Price)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[15].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[16].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[17].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[23].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[24].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[25].OneofWrappers = []any{
 		(*Facet_Values)(nil),
 		(*Facet_Integer)(nil),
 		(*Facet_Price)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[22].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[30].OneofWrappers = []any{
 		(*FacetCount_Name)(nil),
 		(*FacetCount_Integer)(nil),
 		(*FacetCount_Price)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[23].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[24].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[25].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[31].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[32].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[33].OneofWrappers = []any{
 		(*Sort_Relevance)(nil),
 		(*Sort_Newest)(nil),
 		(*Sort_PriceLowest)(nil),
 		(*Sort_PriceHighest)(nil),
 		(*Sort_CategoryRank)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[31].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[32].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[33].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[38].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[39].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[40].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[41].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[46].OneofWrappers = []any{
 		(*AttributeValue_Enum)(nil),
 		(*AttributeValue_EnumSet)(nil),
 		(*AttributeValue_Integer)(nil),
 		(*AttributeValue_Bool)(nil),
 		(*AttributeValue_Text)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[40].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[48].OneofWrappers = []any{
 		(*ImportRequest_Start)(nil),
 		(*ImportRequest_Chunk)(nil),
 		(*ImportRequest_Finish)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[43].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[44].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[51].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[52].OneofWrappers = []any{
 		(*ImportResponse_Chunk)(nil),
 		(*ImportResponse_Done)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[48].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[56].OneofWrappers = []any{
 		(*WriteOp_UpsertProduct)(nil),
 		(*WriteOp_DeleteProduct)(nil),
 		(*WriteOp_SetPrice)(nil),
@@ -10001,23 +10687,23 @@ func file_commerce_v1_commerce_proto_init() {
 		(*WriteOp_LinkRelated)(nil),
 		(*WriteOp_UnlinkRelated)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[50].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[55].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[56].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[66].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[58].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[63].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[64].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[74].OneofWrappers = []any{
 		(*OpResult_Done)(nil),
 		(*OpResult_Created)(nil),
 		(*OpResult_Updated)(nil),
 		(*OpResult_Stock)(nil),
 		(*OpResult_Unlinked)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[68].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[76].OneofWrappers = []any{
 		(*ErrorDetail_InsufficientStock)(nil),
 		(*ErrorDetail_TenantSuspended)(nil),
 		(*ErrorDetail_QuotaExceeded)(nil),
 		(*ErrorDetail_ShapeRefused)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[76].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[84].OneofWrappers = []any{
 		(*Tag_Product)(nil),
 		(*Tag_ProductCard)(nil),
 		(*Tag_Related)(nil),
@@ -10026,29 +10712,29 @@ func file_commerce_v1_commerce_proto_init() {
 		(*Tag_Attribute)(nil),
 		(*Tag_Shape)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[83].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[91].OneofWrappers = []any{
 		(*GetRecordResponse_Product)(nil),
 		(*GetRecordResponse_Category)(nil),
 		(*GetRecordResponse_Attribute)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[85].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[87].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[90].OneofWrappers = []any{
+	file_commerce_v1_commerce_proto_msgTypes[93].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[95].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[98].OneofWrappers = []any{
 		(*ExplainAnswerRequest_GetProduct)(nil),
 		(*ExplainAnswerRequest_ListCategoryPage)(nil),
 		(*ExplainAnswerRequest_RelatedBlock)(nil),
 	}
-	file_commerce_v1_commerce_proto_msgTypes[96].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[97].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[98].OneofWrappers = []any{}
-	file_commerce_v1_commerce_proto_msgTypes[112].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[104].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[105].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[106].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[120].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_v1_commerce_proto_rawDesc), len(file_commerce_v1_commerce_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   127,
+			NumMessages:   136,
 			NumExtensions: 0,
 			NumServices:   6,
 		},

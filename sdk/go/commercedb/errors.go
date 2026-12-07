@@ -29,7 +29,14 @@ type Error struct {
 	// QuotaExceeded is set when the tenant is over a quota
 	// (ResourceExhausted).
 	QuotaExceeded *QuotaExceeded
+	// ShapeProblems are why a shape's text was refused (InvalidArgument),
+	// or why a registered shape no longer compiles (FailedPrecondition):
+	// each with its line and column, why, and what to write instead.
+	ShapeProblems []*ShapeProblem
 }
+
+// ShapeProblem is one problem with a shape's text.
+type ShapeProblem = pb.ShapeProblem
 
 // QuotaExceeded says which quota a call went over.
 type QuotaExceeded struct {
@@ -91,6 +98,9 @@ func convert(err error) error {
 		}
 		if d.GetTenantSuspended() != nil {
 			e.TenantSuspended = true
+		}
+		if refused := d.GetShapeRefused(); refused != nil {
+			e.ShapeProblems = refused.GetProblems()
 		}
 		if q := d.GetQuotaExceeded(); q != nil {
 			e.QuotaExceeded = &QuotaExceeded{

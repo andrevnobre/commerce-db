@@ -1,13 +1,16 @@
 //! The Shapes service: registered shapes validated, registered and
 //! dropped (`docs/design.md` §14, *Registering shapes*).
 
-use catalog::Role;
-use shapes::registered::Definition;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use catalog::{Role, TenantId};
+use shapes::registered::{self, Cell, Definition, Input, ParamKind, Registered};
 use storage::Storage;
 use tonic::{Request as Call, Response, Status};
 
 use crate::proto::shapes_server::Shapes;
-use crate::{Service, auth, convert, failure, proto};
+use crate::{Inner, Service, auth, convert, failure, proto};
 
 #[tonic::async_trait]
 impl<S: Storage + 'static> Shapes for Service<S> {
@@ -96,5 +99,148 @@ pub(crate) fn info(definition: &Definition, version: u64, registered_at: u64) ->
         text: definition.text.clone(),
         attributes: definition.attributes.iter().cloned().collect(),
         registered_at,
+    }
+}
+
+/// Answers `request`'s registered shape for `tenant`.
+pub(crate) fn call<S: Storage>(
+    service: &Inner<S>,
+    tenant: TenantId,
+    request: proto::CallRequest,
+) -> Result<proto::CallResponse, Status> {
+    let history = service.history(tenant)?;
+    let at_least = convert::at_least(&request.at_least, history)?;
+    let shape = service
+        .engine
+        .shape(tenant, &request.shape)
+        .map_err(failure::from_shapes)?;
+    let (definition, version) = match shape {
+        None => {
+            return Err(Status::not_found(format!(
+                "shape {:?} is not registered for this tenant",
+                request.shape
+            )));
+        }
+        Some(Registered::Broken { text, refused, .. }) => {
+            let status = failure::from_shape_text(&text, shapes::Error::Refused(refused));
+            return Err(Status::with_details(
+                tonic::Code::FailedPrecondition,
+                format!(
+                    "shape {:?} no longer compiles: register it again\n{}",
+                    request.shape,
+                    status.message()
+                ),
+                status.details().to_vec().into(),
+            ));
+        }
+        Some(Registered::Ready {
+            definition,
+            version,
+            ..
+        }) => (definition, version),
+    };
+    let args = inputs(&definition, request.params)?;
+    let call = registered::Call::new(Arc::clone(&definition), version, args)
+        .map_err(failure::from_shapes)?;
+    let answer = service
+        .engine
+        .call(tenant, &call, at_least)
+        .map_err(failure::from_shapes)?;
+    let (found, rows, has_next) = match answer.output.as_ref() {
+        Some(rows) => (true, rows.rows.as_slice(), rows.has_next),
+        None => (false, &[][..], false),
+    };
+    Ok(proto::CallResponse {
+        found,
+        rows: rows
+            .iter()
+            .map(|row| proto::Row {
+                cells: row.iter().map(cell).collect(),
+            })
+            .collect(),
+        has_next,
+        version: convert::version(answer.version, history),
+        columns: info(&definition, version, 0).columns,
+        shape_version: version,
+    })
+}
+
+/// The values of a call, in the definition's order; each checked against
+/// its parameter's type, with an error naming it.
+fn inputs(
+    definition: &Definition,
+    mut params: HashMap<String, proto::Value>,
+) -> Result<Vec<Input>, Status> {
+    use proto::value::Kind;
+    let mut inputs = Vec::with_capacity(definition.params.len());
+    for param in &definition.params {
+        let name = &param.name;
+        let value = params
+            .remove(name)
+            .and_then(|value| value.kind)
+            .ok_or_else(|| Status::invalid_argument(format!("parameter {name} is missing")))?;
+        let given = match &value {
+            Kind::Text(_) => "text",
+            Kind::Integer(_) => "integer",
+            Kind::Boolean(_) => "bool",
+            Kind::TextList(_) => "list of text",
+            Kind::Filters(_) => "filters",
+        };
+        let input = match (param.kind, value) {
+            (ParamKind::Text, Kind::Text(text)) => Input::Text(text),
+            (ParamKind::Integer, Kind::Integer(n)) => Input::Integer(n),
+            (ParamKind::Bool, Kind::Boolean(b)) => Input::Bool(b),
+            (ParamKind::TextList, Kind::TextList(list)) => Input::TextList(list.values),
+            (ParamKind::Filters, Kind::Filters(list)) => Input::Filters(
+                convert::filters(list.filters)
+                    .map_err(|status| status.with_parameter(name))?,
+            ),
+            (kind, _) => {
+                return Err(Status::invalid_argument(format!(
+                    "parameter {name}: expected {kind}, got {given}"
+                )));
+            }
+        };
+        inputs.push(input);
+    }
+    if let Some(unknown) = params.keys().min() {
+        return Err(Status::invalid_argument(format!(
+            "shape {} has no parameter {unknown}",
+            definition.name
+        )));
+    }
+    Ok(inputs)
+}
+
+/// A status about one parameter's value.
+trait WithParameter {
+    fn with_parameter(self, name: &str) -> Status;
+}
+
+impl WithParameter for Status {
+    fn with_parameter(self, name: &str) -> Status {
+        Status::new(self.code(), format!("parameter {name}: {}", self.message()))
+    }
+}
+
+fn cell(cell: &Cell) -> proto::Cell {
+    use proto::cell::Value;
+    proto::Cell {
+        value: match cell {
+            Cell::Absent => None,
+            Cell::Text(text) => Some(Value::Text(text.clone())),
+            Cell::TextList(values) => Some(Value::TextList(proto::TextList {
+                values: values.clone(),
+            })),
+            Cell::Decimal { units, scale } => Some(Value::Decimal(proto::Decimal {
+                units: *units,
+                scale: *scale,
+            })),
+            Cell::Bool(b) => Some(Value::Boolean(*b)),
+            Cell::Money(price) => Some(Value::Money(proto::Price {
+                amount_minor: price.amount_minor,
+                currency: price.currency.clone(),
+            })),
+        },
     }
 }

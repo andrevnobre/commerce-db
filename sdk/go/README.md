@@ -35,10 +35,27 @@ results, err := store.Search(ctx, commercedb.SearchQuery{
 // sending it again. Replace deletes the products it does not mention.
 result, err := store.Import(ctx, "erp-2026-12-06", ops, commercedb.ImportOptions{Mode: commercedb.Replace})
 
+// A shape of your own (docs/shapes.md), registered once, then called by
+// name; its answers are kept fresh like the built-in shapes'.
+_, err = conn.RegisterShape(ctx, "loja-demo", `DEFINE SHAPE ofertas (categoria, n) AS
+	SELECT product.id, product.title, product.price FROM product
+	WHERE product IN CATEGORY TREE $categoria AND PURCHASABLE
+	ORDER BY product.price['BRL']
+	LIMIT $n`)
+rows, err := store.Call(ctx, "ofertas", commercedb.Params{
+	"categoria": commercedb.TextArg("camisetas"),
+	"n":         commercedb.IntArg(6),
+})
+fmt.Println(rows.Get(0, "title"), rows.Get(0, "price"))
+
 // Errors say what to do next, and what failed.
 var e *commercedb.Error
 if errors.As(err, &e) && e.InsufficientStock != nil {
 	fmt.Println(e.InsufficientStock.SKU, "has", e.InsufficientStock.Stock)
+}
+// A refused shape: each problem with its line, why, and what instead.
+for _, p := range e.ShapeProblems {
+	fmt.Printf("line %d: %s. Instead: %s\n", p.Line, p.Message, p.Instead)
 }
 ```
 

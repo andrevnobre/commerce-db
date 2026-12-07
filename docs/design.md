@@ -3466,6 +3466,38 @@ Shapes are registered, validated and dropped per tenant through a
    line and column, why, and what instead — and a message with the text
    underlined, for clients that show only messages.
 
+### Calling registered shapes
+
+Registered shapes are called through one generic method, `Storefront.Call`
+(#105). Five decisions:
+
+1. **On the Storefront, with the read role.** A registered shape is a
+   read like the built-in ones: same role, refused the same way for a
+   suspended tenant, read-your-writes through `at_least` the same way.
+2. **Parameters by name, typed on the wire.** A map from parameter
+   name to a `Value` — text, integer, bool, list of text, or filters as
+   `FacetCounts` takes them. Not JSON: a price in minor units or a scaled
+   decimal stays an exact integer, and a mistake is caught by the server
+   with the parameter named — missing, unknown, or of the wrong type.
+   Names rather than positions, so a call reads like what it means and
+   adding a parameter breaks no caller by shifting the others.
+3. **Rows of typed cells, with their columns.** Each answer carries the
+   shape's columns, so a generic client — a console, a generated SDK —
+   can read rows without the definition. A cell is text, a list of text,
+   an exact decimal, a bool or money; none set means the product has no
+   value there. `found` is false when what the shape starts from doesn't
+   exist, as the built-in answers are absent then.
+4. **Built-in shapes keep their typed methods, and only those.** A
+   product page with variants and breadcrumbs, or facet counts, is not a
+   list of rows; a second, poorer way to call them would give one name
+   two answers. Introspection lists both kinds and says which method
+   calls each.
+5. **The SDKs read rows as values of their language.** Go: `[][]any`
+   holding `string`, `[]string`, `Decimal`, `bool`, `Price` or `nil`, and
+   `Rows.Get(i, column)`. TypeScript: arrays of `string`, `string[]`,
+   `{ units: bigint, scale }`, `boolean`, `Price` or `undefined`. Both
+   carry a refusal's problems on their error type.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3905,9 +3937,6 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - Whether a category tree belongs among the built-in shapes, as the menu a
   storefront needs and the demo store builds from inspection
   ([§14](#the-demo-store))
-- How shapes registered through the DSL are called: a generic method
-  beside the typed ones, and how its parameters are typed on the wire
-  ([§14](#the-wire-protocol))
 - How shape versions are reported across nodes, and whether a shape
   registered per store type (wine shops, shoe shops) rather than per
   tenant is worth its own object ([§14](#registering-shapes))

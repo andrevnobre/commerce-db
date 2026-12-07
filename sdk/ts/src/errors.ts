@@ -1,6 +1,7 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ErrorDetailSchema, Quota } from "./gen/commerce/v1/commerce_pb.js";
 import { toNumber } from "./convert.ts";
+import type { ShapeProblem } from "./shapes.ts";
 
 export { Code };
 
@@ -34,6 +35,8 @@ export class CommerceDbError extends Error {
   readonly tenantSuspended: boolean;
   /** Set when the tenant is over a quota. */
   readonly quotaExceeded: QuotaExceeded | undefined;
+  /** Why a shape's text was refused, or why a registered shape no longer compiles. */
+  readonly shapeProblems: ShapeProblem[];
 
   constructor(
     code: Code,
@@ -42,6 +45,7 @@ export class CommerceDbError extends Error {
     insufficientStock?: InsufficientStock,
     tenantSuspended = false,
     quotaExceeded?: QuotaExceeded,
+    shapeProblems: ShapeProblem[] = [],
   ) {
     super(`commerce-db: ${Code[code]}: ${message}`);
     this.name = "CommerceDbError";
@@ -50,6 +54,7 @@ export class CommerceDbError extends Error {
     this.insufficientStock = insufficientStock;
     this.tenantSuspended = tenantSuspended;
     this.quotaExceeded = quotaExceeded;
+    this.shapeProblems = shapeProblems;
   }
 
   /** Whether the same call may succeed later. */
@@ -64,6 +69,7 @@ export function convert(error: unknown): unknown {
   const [detail] = error.findDetails(ErrorDetailSchema);
   const stock = detail?.reason.case === "insufficientStock" ? detail.reason.value : undefined;
   const quota = detail?.reason.case === "quotaExceeded" ? detail.reason.value : undefined;
+  const refused = detail?.reason.case === "shapeRefused" ? detail.reason.value : undefined;
   return new CommerceDbError(
     error.code,
     error.rawMessage,
@@ -74,5 +80,14 @@ export function convert(error: unknown): unknown {
       quota: quota.quota === Quota.WRITE_RATE ? "writeRate" : "storedBytes",
       retryAfterMs: toNumber(quota.retryAfterMs),
     },
+    refused?.problems.map((p) => ({
+      message: p.message,
+      line: p.line,
+      column: p.column,
+      endLine: p.endLine,
+      endColumn: p.endColumn,
+      why: p.why,
+      instead: p.instead,
+    })) ?? [],
   );
 }

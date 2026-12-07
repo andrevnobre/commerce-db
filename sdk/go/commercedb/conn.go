@@ -45,6 +45,7 @@ type Conn struct {
 	storefront pb.StorefrontClient
 	writes     pb.WritesClient
 	admin      pb.AdminClient
+	shapes     pb.ShapesClient
 	attempts   int
 	backoff    time.Duration
 }
@@ -127,6 +128,7 @@ func Dial(addr string, options ...Option) (*Conn, error) {
 		storefront: pb.NewStorefrontClient(cc),
 		writes:     pb.NewWritesClient(cc),
 		admin:      pb.NewAdminClient(cc),
+		shapes:     pb.NewShapesClient(cc),
 		attempts:   s.attempts,
 		backoff:    s.backoff,
 	}, nil

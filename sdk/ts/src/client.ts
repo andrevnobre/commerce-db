@@ -17,12 +17,14 @@ import {
   viewOut,
 } from "./convert.ts";
 import { convert } from "./errors.ts";
+import { argsIn, cellOut, columnsOut, shapeInfoOut, type Arg, type Rows, type ShapeInfo } from "./shapes.ts";
 import {
   Admin,
   ApplyRequestSchema,
   ImportMode as WireImportMode,
   ImportRequestSchema,
   Inspection,
+  Shapes,
   Storefront,
   TenantStatus,
   type TenantInfo,
@@ -125,6 +127,7 @@ export class Conn {
   /** @internal */
   readonly writes: Client<typeof Writes>;
   readonly #admin: Client<typeof Admin>;
+  readonly #shapes: Client<typeof Shapes>;
   readonly #attempts: number;
   readonly #backoffMs: number;
   readonly #transport: Transport;
@@ -136,6 +139,7 @@ export class Conn {
     this.storefront = createClient(Storefront, transport);
     this.writes = createClient(Writes, transport);
     this.#admin = createClient(Admin, transport);
+    this.#shapes = createClient(Shapes, transport);
     this.#attempts = attempts;
     this.#backoffMs = backoffMs;
   }
@@ -151,6 +155,28 @@ export class Conn {
   /** The inspection API, for operator tools; storefronts do not need it. */
   inspector(): Inspector {
     return new Inspector(this, createClient(Inspection, this.#transport));
+  }
+
+  /**
+   * Checks a DEFINE SHAPE statement for a tenant, writing nothing: what
+   * registering it would make, or a CommerceDbError whose `shapeProblems`
+   * say why it would be refused. Needs the validate role.
+   */
+  async validateShape(tenant: string, text: string): Promise<ShapeInfo> {
+    return shapeInfoOut(await this.retry(() => this.#shapes.validateShape({ tenant, text })));
+  }
+
+  /**
+   * Registers a shape for a tenant, replacing one of the same name; its
+   * earlier version's kept answers are dropped. Needs the register role.
+   */
+  async registerShape(tenant: string, text: string): Promise<ShapeInfo> {
+    return shapeInfoOut(await this.retry(() => this.#shapes.registerShape({ tenant, text })));
+  }
+
+  /** Drops a tenant's shape and its kept answers; NotFound if there is none. Needs the register role. */
+  async dropShape(tenant: string, name: string): Promise<void> {
+    await this.retry(() => this.#shapes.dropShape({ tenant, name }));
   }
 
   /** Creates a store. Not retried: a retry after a lost reply would find the name taken. */
@@ -419,6 +445,25 @@ export class Store {
     );
     this.#observe(response.version);
     return response.related?.products.map(cardOut);
+  }
+
+  /**
+   * Answers a registered shape with `params`, one per parameter, by name.
+   * A missing, unknown or mistyped value fails with InvalidArgument naming
+   * the parameter; a shape the tenant hasn't registered with NotFound.
+   */
+  async call(shape: string, params: Record<string, Arg> = {}, options: ReadOptions = {}): Promise<Rows> {
+    const response = await this.#conn.retry(() =>
+      this.#conn.storefront.call({ tenant: this.tenant, shape, params: argsIn(params), atLeast: this.#floor(options) }),
+    );
+    this.#observe(response.version);
+    return {
+      found: response.found,
+      columns: columnsOut(response.columns),
+      rows: response.rows.map((row) => row.cells.map(cellOut)),
+      hasNext: response.hasNext,
+      shapeVersion: toNumber(response.shapeVersion),
+    };
   }
 
   // ---- Writes ---------------------------------------------------------------

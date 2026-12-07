@@ -47,13 +47,15 @@ const (
 	Storefront_RelatedBlock_FullMethodName     = "/commerce.v1.Storefront/RelatedBlock"
 	Storefront_FacetCounts_FullMethodName      = "/commerce.v1.Storefront/FacetCounts"
 	Storefront_SearchProducts_FullMethodName   = "/commerce.v1.Storefront/SearchProducts"
+	Storefront_Call_FullMethodName             = "/commerce.v1.Storefront/Call"
 )
 
 // StorefrontClient is the client API for Storefront service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// The built-in read shapes, one method each.
+// The built-in read shapes, one method each, and Call for the shapes a
+// provider registered (Shapes.RegisterShape).
 // Role: read, for the tenant named.
 type StorefrontClient interface {
 	// A product page. No `product` when the product does not exist or is
@@ -72,6 +74,14 @@ type StorefrontClient interface {
 	// order, a page at a time, with facet counts over the result. Computed
 	// on every read from the index, never kept.
 	SearchProducts(ctx context.Context, in *SearchProductsRequest, opts ...grpc.CallOption) (*SearchProductsResponse, error)
+	// Answers a registered shape: rows of its columns, in order. Kept
+	// answers are dropped by the writes that change them, as for the
+	// built-in shapes; a shape whose answers are not kept is computed from
+	// the indexes on every call. NOT_FOUND for a shape the tenant hasn't
+	// registered; INVALID_ARGUMENT naming the parameter when one is
+	// missing, unknown or of the wrong type; FAILED_PRECONDITION with a
+	// ShapeRefused detail for a shape that no longer compiles.
+	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error)
 }
 
 type storefrontClient struct {
@@ -132,11 +142,22 @@ func (c *storefrontClient) SearchProducts(ctx context.Context, in *SearchProduct
 	return out, nil
 }
 
+func (c *storefrontClient) Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallResponse)
+	err := c.cc.Invoke(ctx, Storefront_Call_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StorefrontServer is the server API for Storefront service.
 // All implementations must embed UnimplementedStorefrontServer
 // for forward compatibility.
 //
-// The built-in read shapes, one method each.
+// The built-in read shapes, one method each, and Call for the shapes a
+// provider registered (Shapes.RegisterShape).
 // Role: read, for the tenant named.
 type StorefrontServer interface {
 	// A product page. No `product` when the product does not exist or is
@@ -155,6 +176,14 @@ type StorefrontServer interface {
 	// order, a page at a time, with facet counts over the result. Computed
 	// on every read from the index, never kept.
 	SearchProducts(context.Context, *SearchProductsRequest) (*SearchProductsResponse, error)
+	// Answers a registered shape: rows of its columns, in order. Kept
+	// answers are dropped by the writes that change them, as for the
+	// built-in shapes; a shape whose answers are not kept is computed from
+	// the indexes on every call. NOT_FOUND for a shape the tenant hasn't
+	// registered; INVALID_ARGUMENT naming the parameter when one is
+	// missing, unknown or of the wrong type; FAILED_PRECONDITION with a
+	// ShapeRefused detail for a shape that no longer compiles.
+	Call(context.Context, *CallRequest) (*CallResponse, error)
 	mustEmbedUnimplementedStorefrontServer()
 }
 
@@ -179,6 +208,9 @@ func (UnimplementedStorefrontServer) FacetCounts(context.Context, *FacetCountsRe
 }
 func (UnimplementedStorefrontServer) SearchProducts(context.Context, *SearchProductsRequest) (*SearchProductsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SearchProducts not implemented")
+}
+func (UnimplementedStorefrontServer) Call(context.Context, *CallRequest) (*CallResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Call not implemented")
 }
 func (UnimplementedStorefrontServer) mustEmbedUnimplementedStorefrontServer() {}
 func (UnimplementedStorefrontServer) testEmbeddedByValue()                    {}
@@ -291,6 +323,24 @@ func _Storefront_SearchProducts_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Storefront_Call_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StorefrontServer).Call(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Storefront_Call_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StorefrontServer).Call(ctx, req.(*CallRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Storefront_ServiceDesc is the grpc.ServiceDesc for Storefront service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -317,6 +367,10 @@ var Storefront_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SearchProducts",
 			Handler:    _Storefront_SearchProducts_Handler,
+		},
+		{
+			MethodName: "Call",
+			Handler:    _Storefront_Call_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

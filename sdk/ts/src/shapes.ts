@@ -1,0 +1,174 @@
+// Registered shapes: a provider's own reads, written in the shape language
+// (docs/shapes.md) and registered per tenant.
+
+import type { MessageInitShape } from "@bufbuild/protobuf";
+
+import { filtersIn, priceOut, toNumber } from "./convert.ts";
+import {
+  ColumnType,
+  ParamType,
+  type Cell as WireCell,
+  type ShapeInfo as WireShapeInfo,
+  type ValueSchema,
+} from "./gen/commerce/v1/commerce_pb.js";
+import type { Filter, Price } from "./types.ts";
+
+/** A shape as validated or registered. */
+export interface ShapeInfo {
+  name: string;
+  /** Its registration's number in the tenant, higher for later; 0 when only validated. */
+  version: number;
+  /** What it is for, as its DESCRIPTION says. */
+  description: string;
+  /** In the order a call passes them. */
+  params: { name: string; type: ParamTypeName }[];
+  /** What each row holds, in order. */
+  columns: Column[];
+  /** Whether answers are kept and dropped by the writes that change them; otherwise computed per call. */
+  kept: boolean;
+  /** The shape in canonical form. */
+  text: string;
+  /** The tenant's attributes it reads. */
+  attributes: string[];
+  /** Seconds since the Unix epoch; 0 when only validated. */
+  registeredAt: number;
+}
+
+export type ParamTypeName = "text" | "integer" | "bool" | "textList" | "filters";
+
+/** One column of a registered shape's rows. */
+export interface Column {
+  name: string;
+  type: "text" | "textList" | "decimal" | "bool" | "money";
+  /** For a decimal: its places. */
+  scale: number;
+}
+
+/**
+ * A value for a parameter, of its type: a string for text, a number or
+ * bigint for an integer, a boolean, a string array for a list of text, or
+ * `{ filters }` for what a shopper ticked.
+ */
+export type Arg = string | number | bigint | boolean | string[] | { filters: Filter[] };
+
+/** An integer attribute's value, exactly: units / 10^scale. */
+export interface Decimal {
+  units: bigint;
+  scale: number;
+}
+
+/** One value of a row; undefined when the product has no value there. */
+export type Cell = string | string[] | Decimal | boolean | Price | undefined;
+
+/** A registered shape's answer. */
+export interface Rows {
+  /** False when what the shape starts from doesn't exist: the product or category it names, or a product not shown. */
+  found: boolean;
+  columns: Column[];
+  /** Per column, in order. */
+  rows: Cell[][];
+  /** Whether a later page has rows; always false with LIMIT. */
+  hasNext: boolean;
+  /** The registration that answered. */
+  shapeVersion: number;
+}
+
+/** One problem with a shape's text: where, why, and what to write instead. */
+export interface ShapeProblem {
+  message: string;
+  /** From 1; columns count characters. */
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  why: string;
+  instead: string;
+}
+
+const paramTypes: Record<ParamType, ParamTypeName | undefined> = {
+  [ParamType.UNSPECIFIED]: undefined,
+  [ParamType.TEXT]: "text",
+  [ParamType.INTEGER]: "integer",
+  [ParamType.BOOL]: "bool",
+  [ParamType.TEXT_LIST]: "textList",
+  [ParamType.FILTERS]: "filters",
+};
+
+const columnTypes: Record<ColumnType, Column["type"] | undefined> = {
+  [ColumnType.UNSPECIFIED]: undefined,
+  [ColumnType.TEXT]: "text",
+  [ColumnType.TEXT_LIST]: "textList",
+  [ColumnType.DECIMAL]: "decimal",
+  [ColumnType.BOOL]: "bool",
+  [ColumnType.MONEY]: "money",
+};
+
+function known<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`commerce-db: an unknown ${what}`);
+  return value;
+}
+
+export function columnsOut(columns: WireShapeInfo["columns"]): Column[] {
+  return columns.map((c) => ({ name: c.name, type: known(columnTypes[c.type], "column type"), scale: c.scale }));
+}
+
+export function shapeInfoOut(info: WireShapeInfo): ShapeInfo {
+  return {
+    name: info.name,
+    version: toNumber(info.version),
+    description: info.description,
+    params: info.params.map((p) => ({ name: p.name, type: known(paramTypes[p.type], "parameter type") })),
+    columns: columnsOut(info.columns),
+    kept: info.kept,
+    text: info.text,
+    attributes: info.attributes,
+    registeredAt: toNumber(info.registeredAt),
+  };
+}
+
+export function argsIn(params: Record<string, Arg>): { [name: string]: MessageInitShape<typeof ValueSchema> } {
+  const out: { [name: string]: MessageInitShape<typeof ValueSchema> } = {};
+  for (const [name, arg] of Object.entries(params)) {
+    out[name] = { kind: argIn(arg) };
+  }
+  return out;
+}
+
+function argIn(arg: Arg): MessageInitShape<typeof ValueSchema>["kind"] {
+  if (typeof arg === "string") return { case: "text", value: arg };
+  if (typeof arg === "boolean") return { case: "boolean", value: arg };
+  if (typeof arg === "bigint") return { case: "integer", value: arg };
+  if (typeof arg === "number") {
+    if (!Number.isSafeInteger(arg)) throw new Error(`commerce-db: ${arg} is not a whole number`);
+    return { case: "integer", value: BigInt(arg) };
+  }
+  if (Array.isArray(arg)) return { case: "textList", value: { values: arg } };
+  return { case: "filters", value: { filters: filtersIn(arg.filters) } };
+}
+
+export function cellOut(cell: WireCell): Cell {
+  const value = cell.value;
+  switch (value.case) {
+    case undefined:
+      return undefined;
+    case "text":
+      return value.value;
+    case "textList":
+      return value.value.values;
+    case "decimal":
+      return { units: value.value.units, scale: value.value.scale };
+    case "boolean":
+      return value.value;
+    case "money":
+      return priceOut(value.value);
+  }
+}
+
+/** A decimal written with its places: `{ units: 75n, scale: 2 }` is "0.75". */
+export function decimalText({ units, scale }: Decimal): string {
+  const negative = units < 0n;
+  const digits = (negative ? -units : units).toString().padStart(scale + 1, "0");
+  const whole = digits.slice(0, digits.length - scale);
+  const fraction = scale > 0 ? `.${digits.slice(digits.length - scale)}` : "";
+  return `${negative ? "-" : ""}${whole}${fraction}`;
+}
