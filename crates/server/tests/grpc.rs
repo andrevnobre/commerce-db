@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use server::proto::admin_client::AdminClient;
 use server::proto::inspection_client::InspectionClient;
 use server::proto::invalidations_client::InvalidationsClient;
+use server::proto::shapes_client::ShapesClient;
 use server::proto::storefront_client::StorefrontClient;
 use server::proto::writes_client::WritesClient;
 use server::proto::{self, write_op::Op};
@@ -43,6 +44,7 @@ struct Clients {
     admin: AdminClient<Authed>,
     invalidations: InvalidationsClient<Authed>,
     inspection: InspectionClient<Authed>,
+    shapes: ShapesClient<Authed>,
 }
 
 impl Clients {
@@ -60,7 +62,8 @@ impl Clients {
             writes: WritesClient::with_interceptor(channel.clone(), bearer.clone()),
             admin: AdminClient::with_interceptor(channel.clone(), bearer.clone()),
             invalidations: InvalidationsClient::with_interceptor(channel.clone(), bearer.clone()),
-            inspection: InspectionClient::with_interceptor(channel, bearer),
+            inspection: InspectionClient::with_interceptor(channel.clone(), bearer.clone()),
+            shapes: ShapesClient::with_interceptor(channel, bearer),
         }
     }
 }
@@ -1360,6 +1363,9 @@ fn rules() -> Vec<(&'static str, Rule)> {
         ("Admin/CreateCredential", Everything(Admin)),
         ("Admin/ListCredentials", Everything(Admin)),
         ("Admin/RevokeCredential", Everything(Admin)),
+        ("Shapes/ValidateShape", Tenant(Validate)),
+        ("Shapes/RegisterShape", Tenant(Register)),
+        ("Shapes/DropShape", Tenant(Register)),
     ]
 }
 
@@ -1548,6 +1554,34 @@ async fn call(
             })
             .await
             .map(drop),
+        ("Shapes/ValidateShape", _) => clients
+            .shapes
+            .validate_shape(proto::ValidateShapeRequest {
+                tenant: t(),
+                text: "DEFINE SHAPE auth () AS SELECT * FROM product LIMIT 3".into(),
+            })
+            .await
+            .map(drop),
+        ("Shapes/RegisterShape", _) => clients
+            .shapes
+            .register_shape(proto::RegisterShapeRequest {
+                tenant: t(),
+                text: format!("DEFINE SHAPE auth_{n} () AS SELECT * FROM product LIMIT 3"),
+            })
+            .await
+            .map(drop),
+        ("Shapes/DropShape", _) => match clients
+            .shapes
+            .drop_shape(proto::DropShapeRequest {
+                tenant: t(),
+                name: "never_registered".into(),
+            })
+            .await
+        {
+            // Allowed, and nothing to drop.
+            Err(status) if status.code() == Code::NotFound => Ok(()),
+            result => result.map(drop),
+        },
         _ => panic!("no call for {rpc}"),
     }
 }
@@ -1666,7 +1700,7 @@ async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
             }
         }
     }
-    assert_eq!(checked, 756, "every rule × credential × tenant");
+    assert_eq!(checked, 882, "every rule × credential × tenant");
 
     // Without a credential, or with an unknown one, nothing goes through.
     for token in [None, Some("not-a-token-this-server-ever-made-0000")] {
@@ -2213,4 +2247,140 @@ async fn a_tenants_answers_are_budgeted_in_bytes_too() {
         .into_inner();
     assert_eq!(engine.answer_bytes, after.kept_bytes);
     assert_eq!(engine.answer_bytes_cap, 1 << 30);
+}
+
+// ---- Shapes (#104) -------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shapes_are_validated_registered_and_dropped() {
+    let (mut clients, _) = storefront().await;
+    let text = "DEFINE SHAPE medium (category, n) DESCRIPTION 'Size M' AS
+  SELECT product.id, product.price FROM product
+  WHERE product IN CATEGORY $category AND product.size = 'M'
+  LIMIT $n";
+    let validated = clients
+        .shapes
+        .validate_shape(proto::ValidateShapeRequest {
+            tenant: "acme".into(),
+            text: text.into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(validated.name, "medium");
+    assert_eq!(validated.version, 0);
+    assert_eq!(validated.description, "Size M");
+    assert!(validated.kept);
+    let params: Vec<_> = validated
+        .params
+        .iter()
+        .map(|p| (p.name.as_str(), p.r#type()))
+        .collect();
+    assert_eq!(
+        params,
+        [
+            ("category", proto::ParamType::Text),
+            ("n", proto::ParamType::Integer)
+        ]
+    );
+    let columns: Vec<_> = validated
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.r#type()))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("id", proto::ColumnType::Text),
+            ("price", proto::ColumnType::Money)
+        ]
+    );
+    assert_eq!(validated.attributes, ["size"]);
+
+    let registered = clients
+        .shapes
+        .register_shape(proto::RegisterShapeRequest {
+            tenant: "acme".into(),
+            text: text.into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(registered.version > 0 && registered.registered_at > 0);
+    assert_eq!(registered.text, validated.text);
+
+    // The value it names can't be renamed while it is registered.
+    let refused = clients
+        .writes
+        .apply(apply(
+            "rename-m",
+            vec![Op::RenameEnumValue(proto::RenameEnumValue {
+                attribute: "size".into(),
+                from: "M".into(),
+                to: "Medium".into(),
+            })],
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition, "{refused:?}");
+    assert!(
+        refused.message().contains("shape \"medium\""),
+        "{refused:?}"
+    );
+
+    clients
+        .shapes
+        .drop_shape(proto::DropShapeRequest {
+            tenant: "acme".into(),
+            name: "medium".into(),
+        })
+        .await
+        .unwrap();
+    let again = clients
+        .shapes
+        .drop_shape(proto::DropShapeRequest {
+            tenant: "acme".into(),
+            name: "medium".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(again.code(), Code::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_shape_says_where_why_and_instead() {
+    let (mut clients, _) = storefront().await;
+    let text = "DEFINE SHAPE bad () AS
+  SELECT * FROM product
+  WHERE product.size = 'XL' OR PURCHASABLE";
+    let refused = clients
+        .shapes
+        .register_shape(proto::RegisterShapeRequest {
+            tenant: "acme".into(),
+            text: text.into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert!(refused.message().contains("^^^^"), "{}", refused.message());
+    let Some(proto::error_detail::Reason::ShapeRefused(detail)) =
+        server::error_detail(&refused).and_then(|d| d.reason)
+    else {
+        panic!("{refused:?}")
+    };
+    let problems: Vec<_> = detail
+        .problems
+        .iter()
+        .map(|p| (p.message.as_str(), p.line, p.column))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            ("'XL' is not a value of size", 3, 24),
+            ("shapes can't combine conditions with OR", 3, 29),
+            ("a shape's answer must be bounded", 3, 43),
+        ]
+    );
+    assert!(detail.problems[1].why.contains("index"));
+    assert!(detail.problems[1].instead.contains("IN"));
 }

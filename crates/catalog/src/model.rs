@@ -513,6 +513,9 @@ pub enum Tag {
     CategoryMembers(String),
     /// An attribute's definition and the names of its enum values.
     Attribute(String),
+    /// A registered shape's definition: registering it again or dropping
+    /// it drops every answer of it (#104).
+    Shape(String),
 }
 
 /// What [`Reader::facet_counts`](crate::Reader::facet_counts) counts: the

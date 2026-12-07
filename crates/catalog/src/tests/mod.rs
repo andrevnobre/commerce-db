@@ -11,6 +11,7 @@ mod random;
 mod ranges;
 mod requests;
 mod search;
+mod shapes;
 mod tags;
 mod terms;
 

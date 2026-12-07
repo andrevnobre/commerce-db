@@ -49,6 +49,14 @@ pub(crate) fn credential_by_hash(hash: &[u8; 32]) -> Vec<u8> {
         .finish()
 }
 
+pub(crate) fn shape(tenant: TenantId, name: &str) -> Vec<u8> {
+    key(tenant, RecordType::Shape).str(name).finish()
+}
+
+pub(crate) fn shapes(tenant: TenantId) -> KeyRange {
+    KeyRange::prefix(key(tenant, RecordType::Shape).finish())
+}
+
 pub(crate) fn database() -> Vec<u8> {
     key(Space::System, RecordType::Database).finish()
 }
@@ -669,6 +677,8 @@ pub(crate) enum TenantKey {
     Attribute(u64),
     /// `(t, Attribute, a, Value, v)`
     AttributeValue(u64),
+    /// `(t, Shape, name)`
+    Shape(String),
     /// Anything else: indexes the records above already cover, the
     /// category tree, counters and idempotency records.
     Other,
@@ -712,6 +722,7 @@ impl TenantKey {
                     }
                 }
             }
+            RecordType::Shape => TenantKey::Shape(reader.str()?),
             _ => return Ok(TenantKey::Other),
         };
         reader.finish()?;

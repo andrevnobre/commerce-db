@@ -46,6 +46,8 @@ fn record_type_numbers_never_change() {
         (RecordType::Database, 24),
         (RecordType::Credential, 25),
         (RecordType::CredentialByHash, 26),
+        (RecordType::Shape, 27),
+        (RecordType::ShapeVersion, 28),
     ];
     assert_eq!(pinned.len(), RecordType::ALL.len());
     for (record, number) in pinned {

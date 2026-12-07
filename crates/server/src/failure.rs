@@ -32,6 +32,7 @@ pub(crate) fn from_catalog(error: catalog::Error) -> Status {
             Code::AlreadyExists
         }
         catalog::Error::Invalid(_) => Code::InvalidArgument,
+        catalog::Error::InUse(_) => Code::FailedPrecondition,
         catalog::Error::InsufficientStock { sku, stock } => {
             detail.reason = Some(proto::error_detail::Reason::InsufficientStock(
                 proto::InsufficientStock {
@@ -146,4 +147,41 @@ pub(crate) fn from_shapes(error: shapes::Error) -> Status {
         }
         shapes::Error::Refused(refused) => Status::invalid_argument(refused.to_string()),
     }
+}
+
+/// As [`from_shapes`], for a call about a shape's `text`: a refusal
+/// carries each problem with its place in the text.
+pub(crate) fn from_shape_text(text: &str, error: shapes::Error) -> Status {
+    let shapes::Error::Refused(refused) = error else {
+        return from_shapes(error);
+    };
+    let problems = refused
+        .problems
+        .iter()
+        .map(|problem| {
+            let start = problem.position(text);
+            let end = define::Position::of(text, problem.span.end);
+            let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+            proto::ShapeProblem {
+                message: problem.message.clone(),
+                line: number(start.line),
+                column: number(start.column),
+                end_line: number(end.line),
+                end_column: number(end.column),
+                why: problem.why.clone().unwrap_or_default(),
+                instead: problem.instead.clone().unwrap_or_default(),
+            }
+        })
+        .collect();
+    let detail = proto::ErrorDetail {
+        op_index: None,
+        reason: Some(proto::error_detail::Reason::ShapeRefused(
+            proto::ShapeRefused { problems },
+        )),
+    };
+    with_detail(
+        Code::InvalidArgument,
+        format!("the shape was refused:\n{}", refused.render(text)),
+        &detail,
+    )
 }

@@ -618,7 +618,28 @@ message ErrorDetail {
     InsufficientStock insufficient_stock = 2;
     TenantSuspended tenant_suspended = 3;
     QuotaExceeded quota_exceeded = 4;
+    ShapeRefused shape_refused = 5;
   }
+}
+
+// A shape's text was refused: the call failed with INVALID_ARGUMENT.
+// Every problem found, in text order; a text that doesn't parse has one.
+message ShapeRefused {
+  repeated ShapeProblem problems = 1;
+}
+
+// One problem with a shape's text: what, where, why, and what to write
+// instead. docs/shapes.md lists them.
+message ShapeProblem {
+  string message = 1;
+  // Where it starts and ends, from 1; columns count characters.
+  uint32 line = 2;
+  uint32 column = 3;
+  uint32 end_line = 4;
+  uint32 end_column = 5;
+  // Empty when there is nothing more to say.
+  string why = 6;
+  string instead = 7;
 }
 
 // The tenant is over a quota: the call failed with RESOURCE_EXHAUSTED.
@@ -697,6 +718,9 @@ message Tag {
     string category_members = 5;
     // An attribute's definition and enum value names.
     string attribute = 6;
+    // A registered shape's definition: registering it again or dropping
+    // it drops every answer of it.
+    string shape = 7;
   }
 }
 
@@ -1031,8 +1055,9 @@ enum Role {
   ROLE_IMPORT = 3;
   ROLE_INSPECT = 4;
   ROLE_ADMIN = 5;
-  // Shape registration, which comes later: no call needs these yet.
+  // Shapes.ValidateShape: seeing what registering would do.
   ROLE_VALIDATE = 6;
+  // Shapes.RegisterShape and DropShape: changing what a tenant serves.
   ROLE_REGISTER = 7;
 }
 
@@ -1135,4 +1160,106 @@ message TenantInfo {
   uint64 changed_at = 5;
   // The node's config version when it answered.
   uint64 config_version = 6;
+}
+
+// ---- Shapes ----------------------------------------------------------------
+
+// Shapes a provider registers for a tenant, in the shape language
+// (docs/shapes.md): a DEFINE SHAPE statement, checked against the
+// tenant's attributes and the rules of what the engine can keep fresh.
+// A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
+//
+// Role: validate for ValidateShape; register for RegisterShape and
+// DropShape. An agent or a junior developer may hold validate and try
+// shapes freely; only a person or a pipeline needs register.
+service Shapes {
+  // What registering the text would make — its parameters and their
+  // types, its columns, whether its answers are kept — or why it would
+  // be refused. Writes nothing.
+  rpc ValidateShape(ValidateShapeRequest) returns (ShapeInfo);
+  // Registers the shape, replacing one of the same name: its earlier
+  // version's kept answers are dropped. The shape is stored on the node
+  // and compiled again after a restart.
+  rpc RegisterShape(RegisterShapeRequest) returns (ShapeInfo);
+  // Drops the shape and its kept answers. NOT_FOUND if there is none.
+  rpc DropShape(DropShapeRequest) returns (DropShapeResponse);
+}
+
+message ValidateShapeRequest {
+  string tenant = 1;
+  // A DEFINE SHAPE statement.
+  string text = 2;
+}
+
+message RegisterShapeRequest {
+  string tenant = 1;
+  // A DEFINE SHAPE statement.
+  string text = 2;
+}
+
+message DropShapeRequest {
+  string tenant = 1;
+  string name = 2;
+}
+
+message DropShapeResponse {}
+
+// A shape, as checked or registered.
+message ShapeInfo {
+  string name = 1;
+  // Its registration's number in the tenant, higher for later ones; 0
+  // when only validated.
+  uint64 version = 2;
+  // What it is for, as its DESCRIPTION says; empty without one.
+  string description = 3;
+  // In the order a call passes them.
+  repeated ShapeParam params = 4;
+  // What each answer row holds, in order.
+  repeated ShapeColumn columns = 5;
+  // Whether its answers are kept and dropped by the writes that change
+  // them; otherwise each call computes its answer from the indexes.
+  bool kept = 6;
+  // The shape in canonical form: keywords upper-case, a clause a line.
+  string text = 7;
+  // The tenant's attributes it reads.
+  repeated string attributes = 8;
+  // When it was registered, in seconds since the Unix epoch; 0 when only
+  // validated.
+  uint64 registered_at = 9;
+}
+
+message ShapeParam {
+  string name = 1;
+  ParamType type = 2;
+}
+
+enum ParamType {
+  PARAM_TYPE_UNSPECIFIED = 0;
+  // An id, an enum value, words to search, a currency.
+  PARAM_TYPE_TEXT = 1;
+  // A size or page, minor units of a price, or an integer attribute's
+  // scaled value.
+  PARAM_TYPE_INTEGER = 2;
+  PARAM_TYPE_BOOL = 3;
+  // Enum values for IN.
+  PARAM_TYPE_TEXT_LIST = 4;
+  // Filters a shopper ticked, as FacetCounts takes them.
+  PARAM_TYPE_FILTERS = 5;
+}
+
+message ShapeColumn {
+  string name = 1;
+  ColumnType type = 2;
+  // For a decimal: its places.
+  uint32 scale = 3;
+}
+
+enum ColumnType {
+  COLUMN_TYPE_UNSPECIFIED = 0;
+  COLUMN_TYPE_TEXT = 1;
+  COLUMN_TYPE_TEXT_LIST = 2;
+  // An integer attribute: units / 10^scale.
+  COLUMN_TYPE_DECIMAL = 3;
+  COLUMN_TYPE_BOOL = 4;
+  COLUMN_TYPE_MONEY = 5;
 }

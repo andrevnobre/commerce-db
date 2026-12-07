@@ -36,6 +36,7 @@ mod auth;
 mod convert;
 mod failure;
 mod quota;
+mod registration;
 
 pub use audit::{Audit, AuditEntry, Stderr};
 pub use failure::error_detail;
@@ -71,6 +72,7 @@ pub mod proto {
 use proto::admin_server::{Admin, AdminServer};
 use proto::inspection_server::{Inspection, InspectionServer};
 use proto::invalidations_server::{Invalidations, InvalidationsServer};
+use proto::shapes_server::ShapesServer;
 use proto::storefront_server::{Storefront, StorefrontServer};
 use proto::writes_server::{Writes, WritesServer};
 
@@ -161,6 +163,7 @@ impl<S: Storage + 'static> Service<S> {
             .add_service(WritesServer::new(self.clone()))
             .add_service(InvalidationsServer::new(self.clone()))
             .add_service(InspectionServer::new(self.clone()))
+            .add_service(ShapesServer::new(self.clone()))
             .add_service(AdminServer::new(self))
             .serve_with_incoming(TcpIncoming::from(listener))
             .await

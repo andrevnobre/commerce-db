@@ -18,6 +18,7 @@
 
 mod check;
 mod refusals;
+mod registry;
 mod run;
 
 use std::collections::BTreeSet;
@@ -27,6 +28,8 @@ use catalog::AttributeKind;
 use define::{Position, Span};
 
 pub use check::check;
+pub use registry::Registered;
+pub(crate) use registry::Registry;
 pub use run::{Call, Cell, Input, Rows, call_fresh};
 
 /// Most rows a registered shape answers with.
@@ -45,9 +48,11 @@ pub struct Definition {
     pub columns: Vec<Column>,
     /// How it is answered.
     pub plan: Plan,
-    /// The tenant's attributes it reads, in fields or conditions: the
-    /// schema may not drop or retype one while the shape uses it.
+    /// The tenant's attributes it reads, in fields or conditions.
     pub attributes: BTreeSet<String>,
+    /// The enum values it writes, as (attribute, value): the schema may
+    /// not rename one while the shape is registered.
+    pub values: BTreeSet<(String, String)>,
     /// The shape in canonical form.
     pub text: String,
 }

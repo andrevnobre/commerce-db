@@ -6,14 +6,21 @@ use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Price, ProductInput, Status,
     TenantId, VariantInput,
 };
+use catalog::{Request, ShapeInput, WriteOp};
+use shapes::registered::Registered;
 use shapes::registered::{self, Call, Cell, Definition, Input, Rows};
 use shapes::{Engine, Error};
-use storage::MemoryStorage;
+use storage::{Direction, KeyRange, LsmStorage, MemoryStorage, Snapshot, Storage};
 
 /// A wine shop: three reds and a white in `reds`, by rank; `w1` shows the
 /// others in its related block.
 fn shop() -> (Engine<MemoryStorage>, TenantId) {
     let catalog = Catalog::new(MemoryStorage::new());
+    let t = stock(&catalog);
+    (Engine::new(catalog), t)
+}
+
+fn stock<S: Storage>(catalog: &Catalog<S>) -> TenantId {
     let t = catalog.create_tenant("wine").unwrap();
     catalog
         .define_attribute(t, "colour", AttributeKind::Enum)
@@ -75,7 +82,7 @@ fn shop() -> (Engine<MemoryStorage>, TenantId) {
             .link_related(t, "w1", shown, position as u64)
             .unwrap();
     }
-    (Engine::new(catalog), t)
+    t
 }
 
 fn define(engine: &Engine<MemoryStorage>, t: TenantId, text: &str) -> Arc<Definition> {
@@ -266,4 +273,158 @@ fn a_write_drops_a_kept_walk() {
         "dropped by the closure"
     );
     assert_eq!(ids(&rows(&engine, t, &call)), ["w3", "w4"]);
+}
+
+// ---- registering (#104) ----
+
+const REDS: &str = "DEFINE SHAPE reds (n) DESCRIPTION 'Red wines' AS
+  SELECT product.id FROM product
+  WHERE product IN CATEGORY 'reds' AND product.colour = 'red'
+  LIMIT $n";
+
+fn ready(registered: Option<Registered>) -> (Arc<Definition>, u64) {
+    match registered {
+        Some(Registered::Ready {
+            definition,
+            version,
+            ..
+        }) => (definition, version),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_registered_shape_is_called_and_replaced() {
+    let (engine, t) = shop();
+    assert_eq!(engine.shapes(t).unwrap(), vec![]);
+    let (definition, first) = engine.register_shape(t, REDS).unwrap();
+    assert_eq!(definition.description.as_deref(), Some("Red wines"));
+    let (stored, version) = ready(engine.shape(t, "reds").unwrap());
+    assert_eq!((stored.as_ref(), version), (definition.as_ref(), first));
+
+    let call = Call::new(stored, version, vec![Input::Integer(5)]).unwrap();
+    assert_eq!(ids(&rows(&engine, t, &call)), ["w1", "w2", "w4"]);
+    assert!(engine.explain_call(t, &call).unwrap().kept);
+
+    // Registered again: a later version, and the old one's answers go.
+    let (_, second) = engine
+        .register_shape(t, &REDS.replace("'red'", "'white'"))
+        .unwrap();
+    assert!(second > first);
+    assert!(
+        !engine.explain_call(t, &call).unwrap().kept,
+        "dropped with its version"
+    );
+    let (stored, version) = ready(engine.shape(t, "reds").unwrap());
+    assert_eq!(version, second);
+    let call = Call::new(stored, version, vec![Input::Integer(5)]).unwrap();
+    assert_eq!(ids(&rows(&engine, t, &call)), ["w3"]);
+
+    engine.drop_shape(t, "reds").unwrap();
+    assert!(
+        !engine.explain_call(t, &call).unwrap().kept,
+        "dropped with the shape"
+    );
+    assert_eq!(engine.shape(t, "reds").unwrap(), None);
+    assert!(matches!(
+        engine.drop_shape(t, "reds"),
+        Err(Error::Catalog(catalog::Error::NotFound(_)))
+    ));
+}
+
+/// Every key and value in the storage.
+fn everything<S: Storage>(storage: &S) -> Vec<(Vec<u8>, Vec<u8>)> {
+    storage
+        .snapshot()
+        .unwrap()
+        .scan(&KeyRange::all(), Direction::Forward)
+        .map(|pair| {
+            let (key, value) = pair.unwrap();
+            (key.to_vec(), value.to_vec())
+        })
+        .collect()
+}
+
+#[test]
+fn validating_writes_nothing() {
+    let (engine, t) = shop();
+    let before = everything(engine.catalog().storage());
+    let definition = engine.validate_shape(t, REDS).unwrap();
+    assert_eq!(definition.name, "reds");
+    let refused = engine.validate_shape(t, "DEFINE SHAPE x () AS SELECT * FROM product");
+    assert!(matches!(refused, Err(Error::Refused(_))));
+    assert_eq!(everything(engine.catalog().storage()), before);
+    assert_eq!(engine.shapes(t).unwrap(), vec![]);
+}
+
+#[test]
+fn shapes_are_compiled_again_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t, version) = {
+        let catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());
+        let t = stock(&catalog);
+        let engine = Engine::new(catalog);
+        let (_, version) = engine.register_shape(t, REDS).unwrap();
+        (t, version)
+    };
+    let engine = Engine::new(Catalog::new(LsmStorage::open(dir.path()).unwrap()));
+    let (definition, again) = ready(engine.shape(t, "reds").unwrap());
+    assert_eq!(again, version);
+    let call = Call::new(definition, again, vec![Input::Integer(1)]).unwrap();
+    let answer = engine.call(t, &call, None).unwrap();
+    assert_eq!(ids(answer.output.as_ref()), ["w1"]);
+}
+
+#[test]
+fn a_shape_that_no_longer_compiles_is_reported_not_lost() {
+    let (engine, t) = shop();
+    engine.register_shape(t, REDS).unwrap();
+    // As if an upgrade refused what an older version accepted.
+    engine
+        .catalog()
+        .put_shape(
+            t,
+            &ShapeInput {
+                name: "old".into(),
+                text: "DEFINE SHAPE old () AS SELECT * FROM product".into(),
+                attributes: vec![],
+                values: vec![],
+            },
+        )
+        .unwrap();
+    let shapes = engine.shapes(t).unwrap();
+    assert_eq!(shapes.len(), 2);
+    match &shapes[0] {
+        Registered::Broken { name, refused, .. } => {
+            assert_eq!(name, "old");
+            assert!(refused.problems[0].message.contains("bounded"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(shapes[1], Registered::Ready { .. }));
+}
+
+#[test]
+fn a_value_a_registered_shape_names_is_not_renamed() {
+    let (engine, t) = shop();
+    engine.register_shape(t, REDS).unwrap();
+    let rename = |from: &str, to: &str| {
+        engine.apply(
+            t,
+            &Request {
+                idempotency_key: format!("rename-{from}"),
+                ops: vec![WriteOp::RenameEnumValue {
+                    attribute: "colour".into(),
+                    from: from.into(),
+                    to: to.into(),
+                }],
+            },
+        )
+    };
+    let refused = rename("red", "rouge").unwrap_err();
+    assert!(
+        refused.to_string().contains("named by shape \"reds\""),
+        "{refused}"
+    );
+    rename("white", "blanc").unwrap();
 }

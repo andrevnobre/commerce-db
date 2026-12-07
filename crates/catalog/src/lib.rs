@@ -38,6 +38,7 @@ mod products;
 mod ranges;
 mod record;
 mod search;
+mod shapes;
 mod shares;
 mod stored;
 mod tags;
@@ -51,6 +52,7 @@ pub use import::{Import, ImportMode, ImportSummary, MAX_CHUNK_OPS};
 pub use inspect::{MAX_RECORDS_PAGE, RawEntry, RecordKind, RecordSummary};
 pub use keys::TenantId;
 pub use model::*;
+pub use shapes::{ShapeInput, ShapeRecord};
 pub use tenants::{
     MAX_ANSWER_BYTES_SETTING, MAX_ANSWERS_SETTING, MAX_STORED_BYTES_SETTING,
     MAX_WRITE_RATE_SETTING, Tenant, TenantSettings, TenantStatus,
@@ -87,6 +89,12 @@ pub enum Error {
     /// request with different operations. Nothing was applied.
     #[error("idempotency key {0:?} was used for a different request")]
     IdempotencyConflict(String),
+
+    /// The record is used by another one, which must change first: an
+    /// enum value a registered shape names. Retrying fails the same way
+    /// until that changes.
+    #[error("in use: {0}")]
+    InUse(String),
 
     /// A stock decrease that may not go below zero would have.
     #[error("insufficient stock for {sku:?}: {stock} in stock")]

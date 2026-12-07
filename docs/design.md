@@ -3423,6 +3423,49 @@ one of ten tag recordings from the plan fails the oracle; the last of
 them did only once the oracle renamed values of an attribute shapes
 show.
 
+### Registering shapes
+
+Shapes are registered, validated and dropped per tenant through a
+`Shapes` service (#104). Seven decisions:
+
+1. **Stored per tenant, as text.** `(t, Shape, name)` holds the shape
+   in canonical form, its version and what of the schema it names. The
+   plan is not stored: the engine compiles the text the first time a
+   tenant's shapes are needed after a start, and keeps the result until
+   this node registers or drops one; a counter of changes keeps a
+   compile that raced a change from being kept. A better compiler, or a
+   new plan format, needs no migration. Nothing is fetched from another
+   service: a node answers from what it stores (static stability, §12).
+2. **A version per tenant, never reused.** Each registration takes the
+   next number of a counter in the tenant's space, in the same batch as
+   the record. It is not the node's config version, which lives in the
+   system space and would need a second write; with many nodes, a node
+   will report the shape versions it runs per tenant.
+3. **Registering again or dropping drops the old answers at once.**
+   Every registered answer depends on `Tag::Shape(name)`, which a write
+   to the shape's record changes: the closure drops them, rather than
+   leaving them unreachable until evicted. A call also compares the
+   definition's text, so two definitions never share an answer whatever
+   their versions.
+4. **The schema can't change under a shape.** Attributes are never
+   dropped or retyped today. What can break a shape is renaming an enum
+   value it writes, such as `'red'`: that is refused, in the rename's own
+   write, with `FAILED_PRECONDITION` naming the shape. Registering
+   checks, in its own write, that every attribute and value it names
+   still exists, so a rename can't slip between the check and the write.
+5. **A shape that stops compiling is kept and reported.** After an
+   upgrade that refuses what an older version accepted, the shape stays
+   registered and is listed as broken, with its problems; its calls
+   fail and the tenant's other shapes work.
+6. **Two roles, one service.** `ValidateShape` needs `validate` and
+   writes nothing — a test compares every key and value before and after.
+   `RegisterShape` and `DropShape` need `register`. All three work on a
+   suspended tenant, like Admin: they manage it rather than serve it.
+7. **A refusal is a structured error.** `INVALID_ARGUMENT`, with a
+   `ShapeRefused` detail listing each problem — message, start and end as
+   line and column, why, and what instead — and a message with the text
+   underlined, for clients that show only messages.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3865,6 +3908,9 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))
+- How shape versions are reported across nodes, and whether a shape
+  registered per store type (wine shops, shoe shops) rather than per
+  tenant is worth its own object ([§14](#registering-shapes))
 - Whether shapes may order by an attribute: it needs a sort index per
   attribute, built while writes arrive, which no registration builds yet
   ([§14](#registered-shapes))

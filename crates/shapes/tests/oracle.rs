@@ -379,13 +379,17 @@ fn card_row(card: &ProductCard) -> Vec<Cell> {
     ]
 }
 
+/// The tags a registered answer depends on, but its own shape's: a
+/// built-in shape is never registered again.
 fn tags(engine: &Engine<MemoryStorage>, t: TenantId, call: &Call) -> BTreeSet<Tag> {
-    engine
+    let mut tags: BTreeSet<Tag> = engine
         .explain_call(t, call)
         .unwrap()
         .tags
         .into_iter()
-        .collect()
+        .collect();
+    assert!(tags.remove(&Tag::Shape(call.definition().name.clone())));
+    tags
 }
 
 /// `list_category_page` written in the language answers the same cards,

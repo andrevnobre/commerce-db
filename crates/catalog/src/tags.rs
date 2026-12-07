@@ -117,6 +117,9 @@ pub(crate) fn changed<Sn: Snapshot>(view: &View<Sn>) -> Result<BTreeSet<Tag>> {
             TenantKey::Attribute(attribute) | TenantKey::AttributeValue(attribute) => {
                 tags.insert(Tag::Attribute(names.attribute(view, attribute)?));
             }
+            TenantKey::Shape(name) => {
+                tags.insert(Tag::Shape(name));
+            }
             TenantKey::Other => {}
         }
     }

@@ -94,6 +94,8 @@ pub struct Stats {
 pub struct Engine<S> {
     catalog: Catalog<S>,
     shared: Arc<Shared>,
+    /// The tenants' registered shapes, compiled.
+    pub(crate) registry: crate::registered::Registry,
 }
 
 /// What the engine shares with the catalog, as its observer.
@@ -252,7 +254,11 @@ impl<S: Storage> Engine<S> {
             rebalancing: Mutex::new(()),
         });
         catalog.set_observer(Arc::clone(&shared) as Arc<dyn Observer>);
-        Engine { catalog, shared }
+        Engine {
+            catalog,
+            shared,
+            registry: crate::registered::Registry::default(),
+        }
     }
 
     /// The budget it was made with: what a tenant keeps unless given its

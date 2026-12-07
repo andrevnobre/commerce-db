@@ -45,6 +45,7 @@ pub fn check(
             .collect(),
         problems: shape.unsupported().iter().map(refuse).collect(),
         used: BTreeSet::new(),
+        values: BTreeSet::new(),
     };
     checker.header(&shape)?;
     let (plan, columns) = match &shape.body {
@@ -77,6 +78,7 @@ pub fn check(
         columns,
         plan: plan.expect("a plan when there is no problem"),
         attributes: checker.used,
+        values: checker.values,
         text: shape.to_string(),
     })
 }
@@ -90,6 +92,8 @@ struct Checker<'a> {
     problems: Vec<Problem>,
     /// The attributes the shape reads.
     used: BTreeSet<String>,
+    /// The enum values it writes.
+    values: BTreeSet<(String, String)>,
 }
 
 /// The fields a card holds, which `*` and `TRAVERSE` answer with.
@@ -910,6 +914,9 @@ impl Checker<'_> {
                 .instead(format!("{values}.")),
             );
             return None;
+        }
+        if let Arg::Text(text) = &arg {
+            self.values.insert((def.name.clone(), text.clone()));
         }
         Some(arg)
     }
