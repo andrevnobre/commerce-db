@@ -27,6 +27,7 @@
 mod attributes;
 mod catalog;
 mod categories;
+mod credentials;
 mod facets;
 mod import;
 mod index;
@@ -44,6 +45,7 @@ mod terms;
 mod writes;
 
 pub use catalog::{Catalog, Clock, Observer, Reader, SystemClock};
+pub use credentials::{Credential, MIN_TOKEN_LEN, NewCredential, Role, Scope, TokenHash};
 pub use import::{Import, ImportMode, ImportSummary, MAX_CHUNK_OPS};
 pub use inspect::{MAX_RECORDS_PAGE, RawEntry, RecordKind, RecordSummary};
 pub use keys::TenantId;

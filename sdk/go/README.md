@@ -5,7 +5,8 @@ go get github.com/andrevnobre/commerce-db/sdk/go
 ```
 
 ```go
-conn, err := commercedb.Dial("127.0.0.1:50051")
+// Every call carries a credential: a token the server's Admin service made.
+conn, err := commercedb.Dial("127.0.0.1:50051", commercedb.WithToken(os.Getenv("COMMERCEDB_TOKEN")))
 defer conn.Close()
 store := conn.Store("loja-demo")
 

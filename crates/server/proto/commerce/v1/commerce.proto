@@ -5,6 +5,14 @@
 // incompatible change is a new package, commerce.v2, served beside this
 // one for a while.
 //
+// Every call carries a credential, `authorization: Bearer <token>`, which
+// names the service calling: one with no credential, or an unknown one,
+// fails with UNAUTHENTICATED. A credential has roles and a scope — some
+// tenants, or all — and a call it does not cover fails with
+// PERMISSION_DENIED, also for a tenant that does not exist when the
+// credential does not cover every tenant, so that the answer does not tell
+// which tenants exist. Each service says the role its calls need.
+//
 // Every request names its tenant. A version is opaque bytes: keep the one
 // a write's Ack returns and pass it back as `at_least` to read your write.
 // A version belongs to one tenant of one server's database: it moves only
@@ -20,6 +28,7 @@ package commerce.v1;
 // ---- Reads: the built-in shapes ---------------------------------------------
 
 // The built-in read shapes, one method each.
+// Role: read, for the tenant named.
 service Storefront {
   // A product page. No `product` when the product does not exist or is
   // not shown (draft or archived).
@@ -342,6 +351,7 @@ message EnumSet {
 // ---- Writes -----------------------------------------------------------------
 
 // Typed writes, applied atomically and at most once per idempotency key.
+// Role: write for Apply, import for Import, for the tenant named.
 service Writes {
   // Applies every operation or none. A retry with the same key and
   // operations returns the original results with `replayed` set; with the
@@ -627,6 +637,7 @@ message InsufficientStock {
 // What every write changed, as it happens: what a provider needs to purge
 // its own cache or CDN. Defined now so the protocol does not change shape
 // when it is served; until then Subscribe answers UNIMPLEMENTED.
+// Role: read, for the tenant named.
 service Invalidations {
   rpc Subscribe(SubscribeRequest) returns (stream Invalidation);
 }
@@ -674,6 +685,9 @@ message Tag {
 // dropped. A closed set of questions, never a query language: no call
 // takes a key range or a predicate. Every call is logged. It will sit
 // behind its own role once credentials exist; storefronts never need it.
+// Role: inspect, for the tenant named. ListTenants lists the tenants the
+// credential covers; GetStats without a tenant, which adds up every
+// tenant's work, needs a credential over every tenant.
 service Inspection {
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);
   // A page of a tenant's records of one kind, by id.
@@ -686,7 +700,9 @@ service Inspection {
   rpc ExplainAnswer(ExplainAnswerRequest) returns (Explanation);
   // The latest writes' closures, newest first.
   rpc RecentClosures(RecentClosuresRequest) returns (RecentClosuresResponse);
-  // What the engine has done, and one tenant's share of it.
+  // What the engine has done, and one tenant's share of it. The engine's
+  // own counters add up every tenant's work: a credential that does not
+  // cover every tenant gets only the tenant's share, the rest zero.
   rpc GetStats(GetStatsRequest) returns (EngineStats);
 }
 
@@ -896,7 +912,11 @@ message TenantStats {
 // (docs/design.md §12) and then for it. Settings live in the node's own
 // storage, so the node serves on with them while the control plane is
 // down. Every change takes the node's next config version, which every
-// answer here reports. Unauthenticated, like everything in this version.
+// answer here reports.
+//
+// Role: admin. For the tenant named, by GetTenant, SetTenantSettings and
+// SetTenantStatus; over every tenant for CreateTenant and the credential
+// calls, since a credential can grant any tenant.
 service Admin {
   // ALREADY_EXISTS if the name is taken.
   rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
@@ -911,6 +931,65 @@ service Admin {
   // TenantSuspended detail; Inspection and Admin still work, and its data
   // is kept. Its kept answers are dropped.
   rpc SetTenantStatus(SetTenantStatusRequest) returns (TenantInfo);
+  // Makes a credential. Its token is in the answer, this once: the server
+  // keeps only a hash of it. NOT_FOUND for a tenant that does not exist.
+  rpc CreateCredential(CreateCredentialRequest) returns (CreateCredentialResponse);
+  // Every credential, without tokens.
+  rpc ListCredentials(ListCredentialsRequest) returns (ListCredentialsResponse);
+  // Its token stops working at once. To rotate a token, create a second
+  // credential like the first, move the service to it, then revoke the
+  // first. The last credential with admin over every tenant cannot be
+  // revoked (INVALID_ARGUMENT).
+  rpc RevokeCredential(RevokeCredentialRequest) returns (Credential);
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_READ = 1;
+  ROLE_WRITE = 2;
+  ROLE_IMPORT = 3;
+  ROLE_INSPECT = 4;
+  ROLE_ADMIN = 5;
+  // Shape registration, which comes later: no call needs these yet.
+  ROLE_VALIDATE = 6;
+  ROLE_REGISTER = 7;
+}
+
+message CreateCredentialRequest {
+  // The service it is for, such as "erp-sync". Names need not be unique.
+  string name = 1;
+  // At least one.
+  repeated Role roles = 2;
+  // The tenants it covers, by name; ignored if all_tenants.
+  repeated string tenants = 3;
+  // Every tenant, including ones created later.
+  bool all_tenants = 4;
+}
+
+message CreateCredentialResponse {
+  Credential credential = 1;
+  // Send as `authorization: Bearer <token>`. Shown only here.
+  string token = 2;
+}
+
+message ListCredentialsRequest {}
+
+message ListCredentialsResponse {
+  repeated Credential credentials = 1;
+}
+
+message RevokeCredentialRequest {
+  string id = 1;
+}
+
+message Credential {
+  string id = 1;
+  string name = 2;
+  repeated Role roles = 3;
+  // By name; empty if all_tenants.
+  repeated string tenants = 4;
+  bool all_tenants = 5;
+  int64 created_at_unix_ms = 6;
 }
 
 message CreateTenantRequest {

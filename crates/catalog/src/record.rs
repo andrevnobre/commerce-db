@@ -78,6 +78,12 @@ pub(crate) enum RecordType {
     /// System space. `(system, Database)` → the secret that names each
     /// tenant's history in version tokens, made once per database.
     Database = 24,
+    /// System space. `(system, Credential, id)` → a service's credential:
+    /// its name, roles, scope and token hash. Its counter allocates ids.
+    Credential = 25,
+    /// System space. `(system, CredentialByHash, hash)` → the credential's
+    /// id: how a call's token is looked up.
+    CredentialByHash = 26,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -157,7 +163,7 @@ pub(crate) enum TextField {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 24] = [
+    pub(crate) const ALL: [RecordType; 26] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -182,6 +188,8 @@ impl RecordType {
         RecordType::ConfigVersion,
         RecordType::WriteVersion,
         RecordType::Database,
+        RecordType::Credential,
+        RecordType::CredentialByHash,
     ];
 
     pub(crate) const fn number(self) -> u64 {

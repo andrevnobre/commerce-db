@@ -34,6 +34,16 @@ pub(crate) fn tenant_by_name(name: &str) -> Vec<u8> {
         .finish()
 }
 
+pub(crate) fn credential(id: u64) -> Vec<u8> {
+    key(Space::System, RecordType::Credential).u64(id).finish()
+}
+
+pub(crate) fn credential_by_hash(hash: &[u8; 32]) -> Vec<u8> {
+    key(Space::System, RecordType::CredentialByHash)
+        .bytes(hash)
+        .finish()
+}
+
 pub(crate) fn database() -> Vec<u8> {
     key(Space::System, RecordType::Database).finish()
 }

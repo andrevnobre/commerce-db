@@ -58,6 +58,9 @@ jobs:
 
   go-sdk:
     runs-on: ubuntu-latest
+    env:
+      # The server's first admin credential, and what the tests send.
+      COMMERCEDB_TOKEN: ci-only-admin-token-0123456789abcdef
     defaults:
       run:
         working-directory: sdk/go
@@ -92,6 +95,9 @@ jobs:
 
   ts-sdk:
     runs-on: ubuntu-latest
+    env:
+      # The server's first admin credential, and what the tests send.
+      COMMERCEDB_TOKEN: ci-only-admin-token-0123456789abcdef
     defaults:
       run:
         working-directory: sdk/ts

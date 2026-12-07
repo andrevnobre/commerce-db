@@ -317,6 +317,26 @@ pub(crate) struct VersionToken {
     pub history: u64,
 }
 
+/// `(system, Credential, id)`: a service's credential. The token itself
+/// is never stored, only its hash.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct CredentialRecord {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub hash: Vec<u8>,
+    /// [`Role`](crate::Role) numbers.
+    #[prost(uint32, repeated, tag = "3")]
+    pub roles: Vec<u32>,
+    #[prost(bool, tag = "4")]
+    pub all_tenants: bool,
+    #[prost(uint64, repeated, tag = "5")]
+    pub tenants: Vec<u64>,
+    /// Seconds since the Unix epoch.
+    #[prost(uint64, tag = "6")]
+    pub created_at: u64,
+}
+
 /// `(system, Database)`: the key of the database's history hashes.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct DatabaseSecret {

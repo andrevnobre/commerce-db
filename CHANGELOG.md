@@ -25,6 +25,17 @@ SDKs without notice: nothing here is for production yet.
   `UNAVAILABLE` forever; the demo store reads without a stale cookie's
   version on that code. Versions from earlier servers are refused: read
   without one, or write again (#85).
+- Credentials and roles: every call carries a bearer token,
+  `authorization: Bearer <token>`, scoped to tenants and to roles (read,
+  write, import, inspect, admin; validate and register for M5). Tokens
+  are stored as SHA-256 hashes and shown once. `Admin` creates, lists and
+  revokes credentials. On a server with none, `COMMERCEDB_TOKEN` becomes
+  the first admin credential, or a new token is printed once. No or an
+  unknown token is `UNAUTHENTICATED`; a call outside the credential is
+  `PERMISSION_DENIED`. The server listens only on loopback unless
+  `--allow-plaintext`: TLS belongs to a proxy. Both SDKs take a token
+  (`WithToken`, `{ token }`), and the demo store sends
+  `COMMERCEDB_TOKEN` (#83).
 
 ### Fixed
 - The heap counter of `bench` (and now `probe`) counted every

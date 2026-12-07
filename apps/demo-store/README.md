@@ -21,14 +21,17 @@ price.
 ## Running it
 
 ```sh
+export COMMERCEDB_TOKEN=$(openssl rand -hex 32) # the first admin credential
 cargo run --release -p server                  # commerce-db on 127.0.0.1:50051
-cd apps/demo-store
+cd apps/demo-store                             # (another terminal, same token)
 npm install
 npm run seed -- loja-demo                      # optional: a store with 24 products
 npm run dev                                    # http://localhost:3000
 ```
 
-`COMMERCEDB_ADDR` points it at another server. `npm run dev` and
+`COMMERCEDB_ADDR` points it at another server, and `COMMERCEDB_TOKEN` is
+the credential it sends: on a server with none yet, the server takes it
+as its first admin credential. `npm run dev` and
 `npm run build` build the [TypeScript SDK](../../sdk/ts) first.
 
 The browser talks to Next, and Next to commerce-db through the SDK: the

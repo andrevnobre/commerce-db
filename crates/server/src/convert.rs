@@ -535,6 +535,36 @@ pub(crate) fn stats(
     }
 }
 
+pub(crate) fn role(role: catalog::Role) -> proto::Role {
+    use catalog::Role;
+    match role {
+        Role::Read => proto::Role::Read,
+        Role::Write => proto::Role::Write,
+        Role::Import => proto::Role::Import,
+        Role::Inspect => proto::Role::Inspect,
+        Role::Admin => proto::Role::Admin,
+        Role::Validate => proto::Role::Validate,
+        Role::Register => proto::Role::Register,
+    }
+}
+
+/// The roles of a new credential: each one known.
+pub(crate) fn roles(roles: &[i32]) -> Result<std::collections::BTreeSet<catalog::Role>, Failure> {
+    roles
+        .iter()
+        .map(|&number| {
+            catalog::Role::ALL
+                .into_iter()
+                .find(|&role| role_number(role) == number)
+                .ok_or_else(|| Failure::invalid_argument(format!("unknown role {number}")))
+        })
+        .collect()
+}
+
+fn role_number(role: catalog::Role) -> i32 {
+    self::role(role) as i32
+}
+
 pub(crate) fn tenant_status(status: catalog::TenantStatus) -> proto::TenantStatus {
     match status {
         catalog::TenantStatus::Active => proto::TenantStatus::Active,

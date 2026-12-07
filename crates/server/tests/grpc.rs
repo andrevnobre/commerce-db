@@ -12,32 +12,85 @@ use server::proto::{self, write_op::Op};
 use server::{Service, bind};
 use storage::MemoryStorage;
 use tonic::Code;
+use tonic::metadata::{Ascii, MetadataValue};
+use tonic::service::Interceptor;
+use tonic::service::interceptor::InterceptedService;
 use tonic::transport::Channel;
 
-struct Clients {
-    storefront: StorefrontClient<Channel>,
-    writes: WritesClient<Channel>,
-    admin: AdminClient<Channel>,
-    invalidations: InvalidationsClient<Channel>,
-    inspection: InspectionClient<Channel>,
+/// The token of the first admin credential of every server started here.
+const ADMIN: &str = "admin-token-for-the-grpc-tests-0123456789";
+
+/// Sends a bearer token with every call, if it has one.
+#[derive(Clone)]
+struct Bearer(Option<MetadataValue<Ascii>>);
+
+impl Interceptor for Bearer {
+    fn call(&mut self, mut call: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
+        if let Some(value) = &self.0 {
+            call.metadata_mut().insert("authorization", value.clone());
+        }
+        Ok(call)
+    }
 }
 
-/// A server on a free port, and clients connected to it.
+type Authed = InterceptedService<Channel, Bearer>;
+
+struct Clients {
+    channel: Channel,
+    storefront: StorefrontClient<Authed>,
+    writes: WritesClient<Authed>,
+    admin: AdminClient<Authed>,
+    invalidations: InvalidationsClient<Authed>,
+    inspection: InspectionClient<Authed>,
+}
+
+impl Clients {
+    /// Clients on `channel` that send `token`.
+    fn on(channel: Channel, token: &str) -> Clients {
+        Clients::with(channel, Some(token))
+    }
+
+    /// Clients on `channel` that send `token`, or no credential.
+    fn with(channel: Channel, token: Option<&str>) -> Clients {
+        let bearer = Bearer(token.map(|token| format!("Bearer {token}").parse().unwrap()));
+        Clients {
+            channel: channel.clone(),
+            storefront: StorefrontClient::with_interceptor(channel.clone(), bearer.clone()),
+            writes: WritesClient::with_interceptor(channel.clone(), bearer.clone()),
+            admin: AdminClient::with_interceptor(channel.clone(), bearer.clone()),
+            invalidations: InvalidationsClient::with_interceptor(channel.clone(), bearer.clone()),
+            inspection: InspectionClient::with_interceptor(channel, bearer),
+        }
+    }
+}
+
+/// A server on a free port, with [`ADMIN`] as its first credential, and
+/// clients connected to it that send [`ADMIN`].
 async fn start() -> Clients {
+    Clients::on(serve().await, ADMIN)
+}
+
+/// A server on a free port, with [`ADMIN`] as its first credential, and a
+/// channel to it.
+async fn serve() -> Channel {
     let (listener, addr) = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-    tokio::spawn(Service::on(MemoryStorage::new()).serve(listener));
-    let channel = Channel::from_shared(format!("http://{addr}"))
+    let service = Service::on(MemoryStorage::new());
+    service.bootstrap(Some(ADMIN)).unwrap();
+    tokio::spawn(service.serve(listener));
+    Channel::from_shared(format!("http://{addr}"))
         .unwrap()
         .connect()
         .await
-        .unwrap();
-    Clients {
-        storefront: StorefrontClient::new(channel.clone()),
-        writes: WritesClient::new(channel.clone()),
-        admin: AdminClient::new(channel.clone()),
-        invalidations: InvalidationsClient::new(channel.clone()),
-        inspection: InspectionClient::new(channel),
-    }
+        .unwrap()
+}
+
+/// `message` as a call that carries [`ADMIN`], for a service called
+/// directly.
+fn authed<T>(message: T) -> tonic::Request<T> {
+    let mut call = tonic::Request::new(message);
+    call.metadata_mut()
+        .insert("authorization", format!("Bearer {ADMIN}").parse().unwrap());
+    call
 }
 
 fn op(op: Op) -> proto::WriteOp {
@@ -1066,30 +1119,32 @@ async fn tenant_settings_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let serve = |dir: &std::path::Path| {
         let storage = storage::LsmStorage::open(dir).unwrap();
-        Service::on(storage)
+        let service = Service::on(storage);
+        service.bootstrap(Some(ADMIN)).unwrap();
+        service
     };
     use server::proto::admin_server::Admin;
     use server::proto::storefront_server::Storefront;
     {
         let service = serve(dir.path());
         service
-            .create_tenant(tonic::Request::new(proto::CreateTenantRequest {
+            .create_tenant(authed(proto::CreateTenantRequest {
                 name: "acme".into(),
             }))
             .await
             .unwrap();
         service
-            .set_tenant_settings(tonic::Request::new(settings(Some(5))))
+            .set_tenant_settings(authed(settings(Some(5))))
             .await
             .unwrap();
         service
-            .set_tenant_status(tonic::Request::new(status(proto::TenantStatus::Suspended)))
+            .set_tenant_status(authed(status(proto::TenantStatus::Suspended)))
             .await
             .unwrap();
     }
     let service = serve(dir.path());
     let info = service
-        .get_tenant(tonic::Request::new(proto::GetTenantRequest {
+        .get_tenant(authed(proto::GetTenantRequest {
             name: "acme".into(),
         }))
         .await
@@ -1099,7 +1154,7 @@ async fn tenant_settings_survive_a_restart() {
     assert_eq!(info.settings.unwrap().max_answers, Some(5));
     assert_eq!(info.config_version, 3);
     let refused = service
-        .get_product(tonic::Request::new(get("p1", Vec::new())))
+        .get_product(authed(get("p1", Vec::new())))
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Code::FailedPrecondition);
@@ -1225,4 +1280,564 @@ async fn a_version_from_another_database_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Code::InvalidArgument, "{refused:?}");
+}
+
+// ---- Credentials and roles ----------------------------------------------------
+
+/// What a call needs.
+#[derive(Debug, Clone, Copy)]
+enum Rule {
+    /// The role, for the tenant the request names.
+    Tenant(proto::Role),
+    /// The role, over every tenant.
+    Everything(proto::Role),
+    /// The role; the answer lists only the tenants the credential covers.
+    Listing(proto::Role),
+}
+
+/// Every call of the contract, and what it needs. GetStats appears twice:
+/// for one tenant, and for the engine as a whole.
+fn rules() -> Vec<(&'static str, Rule)> {
+    use Rule::*;
+    use proto::Role::*;
+    vec![
+        ("Storefront/GetProduct", Tenant(Read)),
+        ("Storefront/ListCategoryPage", Tenant(Read)),
+        ("Storefront/RelatedBlock", Tenant(Read)),
+        ("Storefront/FacetCounts", Tenant(Read)),
+        ("Storefront/SearchProducts", Tenant(Read)),
+        ("Writes/Apply", Tenant(Write)),
+        ("Writes/Import", Tenant(Import)),
+        ("Invalidations/Subscribe", Tenant(Read)),
+        ("Inspection/ListTenants", Listing(Inspect)),
+        ("Inspection/ListRecords", Tenant(Inspect)),
+        ("Inspection/GetRecord", Tenant(Inspect)),
+        ("Inspection/ExplainAnswer", Tenant(Inspect)),
+        ("Inspection/RecentClosures", Tenant(Inspect)),
+        ("Inspection/GetStats", Tenant(Inspect)),
+        ("Inspection/GetStats", Everything(Inspect)),
+        ("Admin/CreateTenant", Everything(Admin)),
+        ("Admin/GetTenant", Tenant(Admin)),
+        ("Admin/SetTenantSettings", Tenant(Admin)),
+        ("Admin/SetTenantStatus", Tenant(Admin)),
+        ("Admin/CreateCredential", Everything(Admin)),
+        ("Admin/ListCredentials", Everything(Admin)),
+        ("Admin/RevokeCredential", Everything(Admin)),
+    ]
+}
+
+/// Makes the call `rpc` for `tenant` — a valid request where that is easy;
+/// what matters is whether the server lets it through.
+async fn call(
+    clients: &mut Clients,
+    rpc: &str,
+    rule: Rule,
+    tenant: &str,
+    n: usize,
+) -> Result<(), tonic::Status> {
+    let t = || tenant.to_owned();
+    match (rpc, rule) {
+        ("Storefront/GetProduct", _) => {
+            let mut request = get("p1", Vec::new());
+            request.tenant = t();
+            clients.storefront.get_product(request).await.map(drop)
+        }
+        ("Storefront/ListCategoryPage", _) => clients
+            .storefront
+            .list_category_page(proto::ListCategoryPageRequest {
+                tenant: t(),
+                category: "camisetas".into(),
+                page: 0,
+                size: 10,
+                at_least: Vec::new(),
+            })
+            .await
+            .map(drop),
+        ("Storefront/RelatedBlock", _) => clients
+            .storefront
+            .related_block(proto::RelatedBlockRequest {
+                tenant: t(),
+                product: "p1".into(),
+                limit: 5,
+                at_least: Vec::new(),
+            })
+            .await
+            .map(drop),
+        ("Storefront/FacetCounts", _) => clients
+            .storefront
+            .facet_counts(proto::FacetCountsRequest {
+                tenant: t(),
+                category: "camisetas".into(),
+                facets: Vec::new(),
+                ..Default::default()
+            })
+            .await
+            .map(drop),
+        ("Storefront/SearchProducts", _) => clients
+            .storefront
+            .search_products(proto::SearchProductsRequest {
+                tenant: t(),
+                text: "shirt".into(),
+                size: 10,
+                ..Default::default()
+            })
+            .await
+            .map(drop),
+        ("Writes/Apply", _) => {
+            let mut request = apply(&format!("auth-{n}"), vec![product("p1", 1990)]);
+            request.tenant = t();
+            clients.writes.apply(request).await.map(drop)
+        }
+        ("Writes/Import", _) => {
+            let start = proto::ImportRequest {
+                message: Some(proto::import_request::Message::Start(proto::ImportStart {
+                    tenant: t(),
+                    import_id: format!("auth-{n}"),
+                    mode: proto::ImportMode::Merge as i32,
+                })),
+            };
+            let stream = tonic::codegen::tokio_stream::iter(vec![start]);
+            let mut responses = clients.writes.import(stream).await?.into_inner();
+            responses.message().await.map(drop)
+        }
+        ("Invalidations/Subscribe", _) => clients
+            .invalidations
+            .subscribe(proto::SubscribeRequest {
+                tenant: t(),
+                after: Vec::new(),
+            })
+            .await
+            .map(drop),
+        ("Inspection/ListTenants", _) => clients
+            .inspection
+            .list_tenants(proto::ListTenantsRequest {})
+            .await
+            .map(drop),
+        ("Inspection/ListRecords", _) => clients
+            .inspection
+            .list_records(proto::ListRecordsRequest {
+                tenant: t(),
+                kind: proto::RecordKind::Product as i32,
+                after: String::new(),
+                limit: 10,
+            })
+            .await
+            .map(drop),
+        ("Inspection/GetRecord", _) => clients
+            .inspection
+            .get_record(proto::GetRecordRequest {
+                tenant: t(),
+                kind: proto::RecordKind::Product as i32,
+                id: "p1".into(),
+            })
+            .await
+            .map(drop),
+        ("Inspection/ExplainAnswer", _) => clients
+            .inspection
+            .explain_answer(proto::ExplainAnswerRequest {
+                tenant: t(),
+                shape: Some(proto::explain_answer_request::Shape::GetProduct(get(
+                    "p1",
+                    Vec::new(),
+                ))),
+            })
+            .await
+            .map(drop),
+        ("Inspection/RecentClosures", _) => clients
+            .inspection
+            .recent_closures(proto::RecentClosuresRequest {
+                tenant: t(),
+                limit: 5,
+            })
+            .await
+            .map(drop),
+        ("Inspection/GetStats", Rule::Tenant(_)) => clients
+            .inspection
+            .get_stats(proto::GetStatsRequest { tenant: t() })
+            .await
+            .map(drop),
+        ("Inspection/GetStats", _) => clients
+            .inspection
+            .get_stats(proto::GetStatsRequest::default())
+            .await
+            .map(drop),
+        ("Admin/CreateTenant", _) => clients
+            .admin
+            .create_tenant(proto::CreateTenantRequest {
+                name: format!("made-{n}"),
+            })
+            .await
+            .map(drop),
+        ("Admin/GetTenant", _) => clients
+            .admin
+            .get_tenant(proto::GetTenantRequest { name: t() })
+            .await
+            .map(drop),
+        ("Admin/SetTenantSettings", _) => clients
+            .admin
+            .set_tenant_settings(proto::SetTenantSettingsRequest {
+                name: t(),
+                settings: Some(proto::TenantSettings { max_answers: None }),
+            })
+            .await
+            .map(drop),
+        ("Admin/SetTenantStatus", _) => clients
+            .admin
+            .set_tenant_status(proto::SetTenantStatusRequest {
+                name: t(),
+                status: proto::TenantStatus::Active as i32,
+            })
+            .await
+            .map(drop),
+        ("Admin/CreateCredential", _) => clients
+            .admin
+            .create_credential(proto::CreateCredentialRequest {
+                name: format!("made-{n}"),
+                roles: vec![proto::Role::Read as i32],
+                tenants: Vec::new(),
+                all_tenants: false,
+            })
+            .await
+            .map(drop),
+        ("Admin/ListCredentials", _) => clients
+            .admin
+            .list_credentials(proto::ListCredentialsRequest {})
+            .await
+            .map(drop),
+        ("Admin/RevokeCredential", _) => clients
+            .admin
+            .revoke_credential(proto::RevokeCredentialRequest {
+                id: "999999".into(),
+            })
+            .await
+            .map(drop),
+        _ => panic!("no call for {rpc}"),
+    }
+}
+
+fn is_auth(code: Code) -> bool {
+    matches!(code, Code::Unauthenticated | Code::PermissionDenied)
+}
+
+#[test]
+fn every_call_of_the_contract_has_a_rule() {
+    let descriptors = protox::compile(["proto/commerce/v1/commerce.proto"], ["proto"]).unwrap();
+    let mut contract: Vec<String> = descriptors
+        .file
+        .iter()
+        .flat_map(|file| &file.service)
+        .flat_map(|service| {
+            service
+                .method
+                .iter()
+                .map(move |method| format!("{}/{}", service.name(), method.name()))
+        })
+        .collect();
+    contract.sort();
+    let mut ruled: Vec<String> = rules().into_iter().map(|(rpc, _)| rpc.to_owned()).collect();
+    ruled.sort();
+    ruled.dedup();
+    assert_eq!(
+        ruled, contract,
+        "a call without a rule, or a rule without a call"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
+    let (mut admin, _) = storefront().await;
+    // "inside" is acme, set up by storefront(); "outside" exists but no
+    // narrow credential covers it; "ghost" does not exist.
+    admin
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "outside".into(),
+        })
+        .await
+        .unwrap();
+    let channel = admin.channel.clone();
+    let mut credentials = Vec::new();
+    for role in 1..=7 {
+        let role = proto::Role::try_from(role).unwrap();
+        for all in [false, true] {
+            let made = admin
+                .admin
+                .create_credential(proto::CreateCredentialRequest {
+                    name: format!("{role:?}-{all}"),
+                    roles: vec![role as i32],
+                    tenants: if all { Vec::new() } else { vec!["acme".into()] },
+                    all_tenants: all,
+                })
+                .await
+                .unwrap()
+                .into_inner();
+            credentials.push((role, all, Clients::on(channel.clone(), &made.token)));
+        }
+    }
+
+    let mut n = 0;
+    let mut checked = 0;
+    for (rpc, rule) in rules() {
+        for (role, all, clients) in &mut credentials {
+            let tenants: &[&str] = match rule {
+                Rule::Tenant(_) => &["acme", "outside", "ghost"],
+                Rule::Everything(_) | Rule::Listing(_) => &["acme"],
+            };
+            for &tenant in tenants {
+                n += 1;
+                let (needed, allowed_scope) = match rule {
+                    Rule::Tenant(needed) => (needed, *all || tenant == "acme"),
+                    Rule::Everything(needed) => (needed, *all),
+                    Rule::Listing(needed) => (needed, true),
+                };
+                let allowed = *role == needed && allowed_scope;
+                let result = call(clients, rpc, rule, tenant, n).await;
+                let code = result.as_ref().err().map(tonic::Status::code);
+                if allowed {
+                    assert!(
+                        !code.is_some_and(is_auth),
+                        "{rpc} ({rule:?}) by {role:?} all={all} on {tenant}: refused {result:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        code,
+                        Some(Code::PermissionDenied),
+                        "{rpc} ({rule:?}) by {role:?} all={all} on {tenant}: {result:?}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 756, "every rule × credential × tenant");
+
+    // Without a credential, or with an unknown one, nothing goes through.
+    for token in [None, Some("not-a-token-this-server-ever-made-0000")] {
+        let mut clients = Clients::with(channel.clone(), token);
+        for (rpc, rule) in rules() {
+            n += 1;
+            let result = call(&mut clients, rpc, rule, "acme", n).await;
+            assert_eq!(
+                result.as_ref().err().map(tonic::Status::code),
+                Some(Code::Unauthenticated),
+                "{rpc} with {token:?}: {result:?}"
+            );
+        }
+    }
+}
+
+async fn credential(
+    admin: &mut Clients,
+    name: &str,
+    roles: &[proto::Role],
+    tenants: &[&str],
+) -> proto::CreateCredentialResponse {
+    admin
+        .admin
+        .create_credential(proto::CreateCredentialRequest {
+            name: name.into(),
+            roles: roles.iter().map(|&role| role as i32).collect(),
+            tenants: tenants.iter().map(|&t| t.to_owned()).collect(),
+            all_tenants: tenants.is_empty(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_narrow_inspector_sees_only_its_tenants() {
+    let (mut admin, _) = storefront().await;
+    admin
+        .admin
+        .create_tenant(proto::CreateTenantRequest {
+            name: "outside".into(),
+        })
+        .await
+        .unwrap();
+    let made = credential(&mut admin, "support", &[proto::Role::Inspect], &["acme"]).await;
+    let mut support = Clients::on(admin.channel.clone(), &made.token);
+    let listed = support
+        .inspection
+        .list_tenants(proto::ListTenantsRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.names, vec!["acme".to_owned()]);
+    let all = admin
+        .inspection
+        .list_tenants(proto::ListTenantsRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(all.names.len(), 2);
+
+    // Its tenant's share, and nothing of the engine's totals.
+    admin
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap();
+    let stats = support
+        .inspection
+        .get_stats(proto::GetStatsRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(stats.tenant.is_some());
+    assert_eq!((stats.hits, stats.misses, stats.config_version), (0, 0, 0));
+    let full = admin
+        .inspection
+        .get_stats(proto::GetStatsRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(full.misses > 0 && full.config_version > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_rotated_and_a_revoked_one_stops_at_once() {
+    let (mut admin, _) = storefront().await;
+    let old = credential(&mut admin, "storefront", &[proto::Role::Read], &["acme"]).await;
+    let new = credential(&mut admin, "storefront", &[proto::Role::Read], &["acme"]).await;
+    assert_ne!(old.token, new.token);
+    let mut with_old = Clients::on(admin.channel.clone(), &old.token);
+    let mut with_new = Clients::on(admin.channel.clone(), &new.token);
+    // Both work while the service moves.
+    with_old
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap();
+    with_new
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap();
+
+    // The list shows both, and no token.
+    let listed = admin
+        .admin
+        .list_credentials(proto::ListCredentialsRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.credentials.len(), 3);
+    let storefront = listed
+        .credentials
+        .iter()
+        .find(|c| c.id == old.credential.as_ref().unwrap().id);
+    assert_eq!(storefront.unwrap().tenants, vec!["acme".to_owned()]);
+    assert!(!format!("{listed:?}").contains(&old.token[4..]));
+
+    admin
+        .admin
+        .revoke_credential(proto::RevokeCredentialRequest {
+            id: old.credential.unwrap().id,
+        })
+        .await
+        .unwrap();
+    let refused = with_old
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::Unauthenticated);
+    with_new
+        .storefront
+        .get_product(get("p1", Vec::new()))
+        .await
+        .unwrap();
+
+    // The first admin is the last over every tenant: it stays.
+    let first = listed
+        .credentials
+        .iter()
+        .find(|c| c.all_tenants)
+        .unwrap()
+        .id
+        .clone();
+    let last = admin
+        .admin
+        .revoke_credential(proto::RevokeCredentialRequest { id: first })
+        .await
+        .unwrap_err();
+    assert_eq!(last.code(), Code::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_stops_when_its_credential_is_revoked() {
+    let (mut admin, _) = storefront().await;
+    let made = credential(&mut admin, "erp-sync", &[proto::Role::Import], &["acme"]).await;
+    let mut erp = Clients::on(admin.channel.clone(), &made.token);
+    let (to_server, from_test) = tokio::sync::mpsc::channel(4);
+    let stream = tonic::codegen::tokio_stream::wrappers::ReceiverStream::new(from_test);
+    let mut messages = import_messages(
+        proto::ImportMode::Merge,
+        vec![vec![product("p3", 100)], vec![product("p4", 100)]],
+        None,
+    )
+    .into_iter();
+    let call = tokio::spawn(async move { erp.writes.import(stream).await });
+    to_server.send(messages.next().unwrap()).await.unwrap();
+    to_server.send(messages.next().unwrap()).await.unwrap();
+    let mut responses = call.await.unwrap().unwrap().into_inner();
+    responses.message().await.unwrap().unwrap();
+    admin
+        .admin
+        .revoke_credential(proto::RevokeCredentialRequest {
+            id: made.credential.unwrap().id,
+        })
+        .await
+        .unwrap();
+    to_server.send(messages.next().unwrap()).await.unwrap();
+    let error = responses.message().await.unwrap_err();
+    assert_eq!(error.code(), Code::Unauthenticated);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_credential_is_made_once() {
+    let service = Service::on(MemoryStorage::new());
+    let server::Bootstrap::Made(token) = service.bootstrap(None).unwrap() else {
+        panic!("no first credential");
+    };
+    assert!(token.starts_with("cdb_"));
+    assert_eq!(
+        service.bootstrap(None).unwrap(),
+        server::Bootstrap::Existing
+    );
+    assert_eq!(
+        service.bootstrap(Some(ADMIN)).unwrap(),
+        server::Bootstrap::Existing
+    );
+    // The given token was not taken: only the made one works.
+    use server::proto::admin_server::Admin;
+    let mut call = tonic::Request::new(proto::ListCredentialsRequest {});
+    call.metadata_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    assert_eq!(
+        service
+            .list_credentials(call)
+            .await
+            .unwrap()
+            .into_inner()
+            .credentials
+            .len(),
+        1
+    );
+    let refused = service
+        .list_credentials(authed(proto::ListCredentialsRequest {}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::Unauthenticated);
+    // A token too short to be given is refused.
+    assert!(
+        Service::on(MemoryStorage::new())
+            .bootstrap(Some("short"))
+            .is_err()
+    );
 }
