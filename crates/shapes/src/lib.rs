@@ -32,6 +32,7 @@ mod engine;
 mod facet_counts;
 mod get_product;
 mod list_category_page;
+pub mod registered;
 mod related_block;
 mod search_products;
 mod store;
@@ -54,6 +55,16 @@ pub use related_block::{MAX_RELATED_LIMIT, RelatedBlock, RelatedParams};
 pub use search_products::{SearchPage, SearchProducts};
 pub use view::{CategoryRef, ProductCard, ProductView, VariantView};
 pub use weigh::Weigh;
+
+/// The names of the built-in shapes: a registered shape may not take one.
+pub const BUILT_IN: [&str; 6] = [
+    "get_product",
+    "list_category_page",
+    "related_block",
+    "facet_counts",
+    "search_products",
+    "get_cart",
+];
 
 /// A read with a name, typed parameters and a typed answer.
 pub trait Shape: 'static {
@@ -167,6 +178,10 @@ pub enum Error {
     /// The answer would not yet see the version the caller asked for.
     #[error("the requested version is not yet visible")]
     NotYetVisible,
+
+    /// A shape's text was not accepted: every problem found.
+    #[error("the shape was refused: {0}")]
+    Refused(registered::Refused),
 }
 
 /// The result of answering a shape.

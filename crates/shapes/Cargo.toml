@@ -1,7 +1,7 @@
 [package]
 name = "shapes"
 version = "0.0.0"
-description = "The built-in read shapes: get_product, list_category_page, related_block, facet_counts, search_products"
+description = "The read shapes — built-in and registered through the shape language — and the engine that keeps their answers"
 publish = false
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 catalog = { path = "../catalog" }
+define = { path = "../define" }
 measure = { path = "../measure" }
 storage = { path = "../storage" }
 thiserror = "2.0.21"

@@ -298,6 +298,9 @@ impl Parser<'_> {
         }
         let mut paths = Vec::new();
         loop {
+            if self.is_word("from") {
+                return Err(self.expected("a field, such as product.title, or *"));
+            }
             if let Some(function) = self.function_name() {
                 let start = self.take_span();
                 let mut span = self.skip_parens(start);
