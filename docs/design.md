@@ -3151,6 +3151,61 @@ within seconds and gave back 6,676 answers, and the four probed small
 tenants kept all 295 of theirs, as they did alone
 ([benchmarks](benchmarks.md#neighbours-under-an-answer-cap-2026-12-07-87)).
 
+### Fair writes
+
+The neighbours benchmark found small tenants' write latency at its p99
+three to six times what it was alone, with no write slowed by
+backpressure (#69) at all ([§17](#the-neighbours-benchmark)). #88 was
+planned as backpressure by tenant; measuring first changed the order.
+Four decisions:
+
+1. **Typed writes share a sync: group commit.** Each typed write joins a
+   queue; the one at its front leads, logs every batch queued with one
+   sync, publishes them at once, and wakes the others with their sequence
+   numbers, and the new front leads the next group. A typed write then
+   waits for at most the sync under way and its own, not one sync per
+   write ahead of it. Bulk batches go alone, so a group never waits for a
+   chunk's bytes, and typed writes still go before bulk ones (#70). Found
+   by isolation: without the big tenant's readers the ratio was 1.0–1.6,
+   without its import still 6. Writes queued on the writer lock behind a
+   handful of syncs, and readers on every core made the wait longer. A
+   first version that let followers wait on the writer lock itself did
+   not help: the lock is not fair, and a follower could wait through
+   several later groups before seeing its own was done. Waiting on the
+   queue, in order, did.
+2. **The catalog keeps each tenant's recent bytes.** A sum per tenant
+   that halves every second, updated after each batch: it follows a
+   change of pace in seconds and forgets a burst once it is over. The
+   storage knows nothing of tenants; the catalog, which builds every
+   batch, does.
+3. **A slowdown delays a writer by its share; a stop holds everyone.**
+   The catalog hands the storage the tenant's share of the recent bytes
+   with each admission (`Storage::admit_share`). Past a slowdown
+   threshold the delay is the one of #69 times that share: the tenant
+   writing 95% of the bytes is slowed almost fully, one writing 0.1%
+   hardly at all. The stop thresholds stay global, since past them the
+   storage has no room for anyone, and bulk writes still stop first. A
+   write admitted that way is not delayed again
+   (`Storage::write_admitted`).
+4. **The big tenant's own writes are its own.** Its price changes wait
+   behind its own import chunks at its tenant lock; a chunk is one
+   atomic request, so splitting it is the importer's choice, and
+   quotas ([§14](#quotas-1)) are the provider's.
+
+**What it measured, and what is left.** Without the big tenant's import,
+the small tenants' write p99 went from 6.0 times alone to 1.9. With the
+import, three runs of the full benchmark gave 1.9, 3.3 and 4.1 — a median
+of 3.3, against 3.1 to 4.4 before — so M4's target of 2× is not met
+([benchmarks](benchmarks.md#neighbours-after-group-commit-2026-12-07-88)).
+What remains is the sync itself: timed inside the log, one sync took
+3–34 ms beside the import, against 5–10 alone. On macOS a sync is
+`F_FULLFSYNC`, which empties the drive's whole cache, so a log sync waits
+for whatever a flush or a compaction left there. Syncing tables as they
+are written, every MiB (RocksDB's `bytes_per_sync`), gave 3.0 to 3.2 in
+three runs: no clear gain, and not kept. Whether the same holds on Linux,
+where a sync is a flush of the file and not of the drive, is not measured.
+
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3234,7 +3289,10 @@ The per-tenant eviction budget in [§9](#9-multi-tenancy) stops being theoretica
 at peak. One large tenant in a spike would consume a shared cache and evict every
 small tenant's working set; those tenants did nothing, and their latency
 collapses because a neighbour had a good day. Under a global LRU this is
-unavoidable. Under per-tenant budgets it does not happen.
+unavoidable. Under per-tenant budgets it does not happen
+([§14](#fair-memory)). Writes share the log the same way, and are kept
+fair by group commit and by slowing each tenant down by its share
+([§14](#fair-writes)).
 
 ## 16. Adoption strategy
 
@@ -3543,9 +3601,6 @@ minute, and the import ran at 250 products a second against 1,958 alone
   reports its tenants' since #84 ([§14](#the-inspection-audit-and-write-to-visible-per-tenant)),
   but nothing yet scrapes it, alerts on it, or adds the network in front
   ([§5.1](#51-write-to-visible-latency-primary))
-- Whether writes should share a sync (group commit), now that the probe
-  shows the sync capping one tenant at a few hundred writes a second on a
-  durable log ([§17](#the-write-to-visible-probe))
 - The probe's own resolution: a probe wakes on news of a write and reads,
   so its reaction time is part of every visible latency; how much, and
   whether to subtract it ([§17](#the-write-to-visible-probe))

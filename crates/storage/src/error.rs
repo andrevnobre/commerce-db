@@ -38,3 +38,16 @@ pub enum Error {
     #[error("storage is busy: {0}")]
     Busy(String),
 }
+
+impl Error {
+    /// The same error again, for each of several callers it failed.
+    pub(crate) fn again(&self) -> Error {
+        match self {
+            Error::Io(error) => Error::Io(std::io::Error::new(error.kind(), error.to_string())),
+            Error::Corruption(why) => Error::Corruption(why.clone()),
+            Error::InvalidInput(why) => Error::InvalidInput(why.clone()),
+            Error::Failed(why) => Error::Failed(why.clone()),
+            Error::Busy(why) => Error::Busy(why.clone()),
+        }
+    }
+}

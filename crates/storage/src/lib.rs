@@ -100,6 +100,24 @@ pub trait Storage: Send + Sync {
         Ok(())
     }
 
+    /// [`admit`](Storage::admit), for a writer whose share of the recent
+    /// writes is `share`, from 0 to 1: a storage that slows writes down
+    /// slows this one in proportion, so the writers causing the pressure
+    /// wait and the others barely do. A stop holds every writer alike. The
+    /// default ignores the share.
+    fn admit_share(&self, priority: Priority, share: f64) -> Result<()> {
+        let _ = share;
+        self.admit(priority)
+    }
+
+    /// [`write_with`](Storage::write_with), for a caller that has just
+    /// called [`admit_share`](Storage::admit_share): it is not slowed down
+    /// again, though a storage that has fallen behind since still holds
+    /// it. The default is `write_with`.
+    fn write_admitted(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
+        self.write_with(batch, priority)
+    }
+
     /// Takes a snapshot of everything written so far.
     fn snapshot(&self) -> Result<Self::Snapshot>;
 

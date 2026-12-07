@@ -13,6 +13,7 @@ use storage::{Bytes, Direction, KeyRange, Priority, Snapshot, Storage, WriteBatc
 
 use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
+use crate::shares::Shares;
 use crate::{Error, Result, index, layout, stored, tags};
 
 /// The commerce data model over a [`Storage`].
@@ -37,6 +38,9 @@ pub struct Catalog<S> {
     tenants: Mutex<HashMap<TenantId, Arc<TenantLock>>>,
     /// The key of the history hashes, once read or made.
     pub(crate) secret: OnceLock<stored::DatabaseSecret>,
+    /// Each tenant's share of the recent writes: the storage slows the
+    /// tenants causing pressure, not all of them alike.
+    shares: Shares,
 }
 
 /// A tenant's write lock, typed writes first. Bulk writes — import chunks —
@@ -121,6 +125,7 @@ impl<S: Storage> Catalog<S> {
             system: Mutex::new(Counters::default()),
             tenants: Mutex::new(HashMap::new()),
             secret: OnceLock::new(),
+            shares: Shares::default(),
         }
     }
 
@@ -202,7 +207,13 @@ impl<S: Storage> Catalog<S> {
         let space = space.into();
         // Held back here, before the tenant's lock, when the storage is
         // behind: a held write then holds up no other write to the tenant.
-        self.storage.admit(priority)?;
+        // In proportion to the tenant's share of the recent writes, so the
+        // tenants causing the pressure wait, not the others (#88).
+        let share = match space {
+            Space::Tenant(tenant) => self.shares.share(tenant),
+            Space::System => 1.0,
+        };
+        self.storage.admit_share(priority, share)?;
         let lock = match space {
             Space::System => None,
             Space::Tenant(tenant) => {
@@ -257,7 +268,11 @@ impl<S: Storage> Catalog<S> {
                 stored::Counter { next }.encode_to_vec(),
             )?;
         }
-        self.storage.write_with(batch, priority)?;
+        let bytes = batch.encoded_len();
+        self.storage.write_admitted(batch, priority)?;
+        if let Space::Tenant(tenant) = space {
+            self.shares.wrote(tenant, bytes);
+        }
         // The counters first: an observer that panics must not leave them
         // behind the ids the batch used.
         counters.0.extend(allocated);

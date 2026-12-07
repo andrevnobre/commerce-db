@@ -73,7 +73,7 @@ mod manifest;
 mod memtable;
 mod merge;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 #[cfg(test)]
 use std::ops::Bound;
@@ -312,6 +312,11 @@ struct Shared {
     /// Held by a bulk write from admission until it has the writer lock,
     /// so that at most one bulk write competes for it at a time.
     bulk_gate: Mutex<()>,
+    /// Typed writes waiting to be logged, oldest first: the one at the
+    /// front logs every one queued with one sync (group commit), and the
+    /// others wait on `queued` for their result or their turn to lead.
+    queue: Mutex<VecDeque<Arc<Slot>>>,
+    queued: Condvar,
     /// Tests pause the compaction thread to make it fall behind.
     #[cfg(test)]
     compaction_paused: std::sync::atomic::AtomicBool,
@@ -329,6 +334,23 @@ struct Shared {
 }
 
 type Registry = Arc<Mutex<BTreeMap<SeqNo, usize>>>;
+
+/// A typed write waiting in the group commit queue: its batch until a
+/// leader takes it, then its result.
+#[derive(Debug)]
+struct Slot {
+    batch: Mutex<Option<WriteBatch>>,
+    result: Mutex<Option<Result<SeqNo>>>,
+}
+
+impl Slot {
+    fn take_result(&self) -> Option<Result<SeqNo>> {
+        self.result
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
 
 #[derive(Debug)]
 struct Writer {
@@ -549,6 +571,8 @@ impl LsmStorage {
             stalls: Default::default(),
             normal_waiting: AtomicU64::new(0),
             bulk_gate: Mutex::new(()),
+            queue: Mutex::new(VecDeque::new()),
+            queued: Condvar::new(),
             #[cfg(test)]
             compaction_paused: Default::default(),
             signal: Mutex::new(false),
@@ -805,6 +829,58 @@ impl Shared {
         Ok(())
     }
 
+    /// Logs `batches` with one sync and publishes them, under the writer
+    /// lock: a result per batch, its sequence number or why it was not
+    /// written. An empty batch reports the latest sequence number.
+    fn commit(&self, writer: &mut Writer, batches: Vec<WriteBatch>) -> Result<Vec<Result<SeqNo>>> {
+        // Even an empty batch reports a failed storage: its caller may be
+        // asking whether writes are still accepted.
+        self.check()?;
+        writer.wal.check()?;
+        if batches.iter().all(WriteBatch::is_empty) {
+            return Ok(batches.iter().map(|_| Ok(writer.wal.last_seq())).collect());
+        }
+        if writer.full(&self.options) {
+            let background = self.options.background;
+            self.freeze(writer, background)?;
+            if !background {
+                while self.flush_oldest_or_fail()? {}
+                while self.compact_once_or_fail()? {}
+            }
+        }
+        let logged = writer
+            .wal
+            .append_group(&batches.iter().collect::<Vec<_>>())?;
+        self.written.0[0].store(writer.wal.bytes_written(), Ordering::Relaxed);
+        // Durable: from here nothing can fail. Under the state lock, no
+        // snapshot can be taken between reading the horizon and publishing
+        // the batches, so none can need a version an insert prunes. Readers
+        // see the group once its last sequence number is published, all of
+        // it at once.
+        let mut state = self.write_state()?;
+        let oldest = self
+            .snapshots
+            .lock()
+            .map_err(poisoned)?
+            .keys()
+            .next()
+            .copied();
+        let version = state.version.clone();
+        let mut results = Vec::with_capacity(batches.len());
+        for (batch, logged) in batches.iter().zip(logged) {
+            results.push(logged.map(|(seq, _)| {
+                writer
+                    .active
+                    .insert(seq, batch.ops(), oldest.unwrap_or(seq), |key| {
+                        version.below_active(key)
+                    });
+                state.last_seq = seq;
+                seq
+            }));
+        }
+        Ok(results)
+    }
+
     /// The writer lock, typed writes first: bulk writes line up behind a
     /// gate, one at a time, and the one at the front steps aside while a
     /// typed write waits. A typed write then waits for at most the bulk
@@ -831,8 +907,10 @@ impl Shared {
     /// delays it past a slowdown threshold, waits past a stop threshold,
     /// and gives up with [`Error::Busy`] after
     /// [`stall_timeout`](LsmOptions::stall_timeout). Called before the
-    /// writer lock is taken, so a held write holds up no other.
-    fn admit(&self, priority: Priority) -> Result<()> {
+    /// writer lock is taken, so a held write holds up no other. The delay
+    /// is scaled by `scale`: 1 for a writer alone, its share of the recent
+    /// writes for one of several (#88), 0 for one already slowed down.
+    fn admit_scaled(&self, priority: Priority, scale: f64) -> Result<()> {
         let limits = self.options.thresholds(priority);
         let started = Instant::now();
         let deadline = started + self.options.stall_timeout;
@@ -883,6 +961,7 @@ impl Shared {
                         limits.pending_slowdown as f64,
                         limits.pending_stop as f64,
                     ));
+                let fraction = fraction * scale.clamp(0.0, 1.0);
                 if fraction > 0.0 {
                     self.stalls[0].fetch_add(1, Ordering::Relaxed);
                     std::thread::sleep(self.options.max_delay.mul_f64(fraction));
@@ -1177,60 +1256,106 @@ impl Storage for LsmStorage {
     }
 
     fn admit(&self, priority: Priority) -> Result<()> {
+        self.admit_share(priority, 1.0)
+    }
+
+    fn admit_share(&self, priority: Priority, share: f64) -> Result<()> {
         if self.shared.options.background {
-            self.shared.admit(priority)?;
+            self.shared.admit_scaled(priority, share)?;
         }
         Ok(())
     }
 
+    fn write_admitted(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
+        self.write_scaled(batch, priority, 0.0)
+    }
+
+    /// Typed writes are committed in groups: each joins a queue, then
+    /// waits for the writer lock; whoever gets it logs every batch queued
+    /// with one sync, and the others find their result waiting. A typed
+    /// write then waits for at most the sync under way and its own, not
+    /// for one sync per write queued ahead of it. Bulk writes go alone, so
+    /// a group never waits for a bulk batch's bytes.
     fn write_with(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
+        self.write_scaled(batch, priority, 1.0)
+    }
+
+    fn snapshot(&self) -> Result<LsmSnapshot> {
+        self.snapshot_now()
+    }
+}
+
+impl LsmStorage {
+    /// A write, slowed down by `scale` of the delay when the storage is
+    /// behind (see [`Shared::admit_scaled`]).
+    fn write_scaled(&self, batch: WriteBatch, priority: Priority, scale: f64) -> Result<SeqNo> {
         let shared = &self.shared;
         // Without background threads, nothing else would catch up while a
         // write waited: the write itself runs every compaction due.
         if shared.options.background && !batch.is_empty() {
-            shared.admit(priority)?;
+            shared.admit_scaled(priority, scale)?;
         }
-        let mut writer = shared.lock_writer(priority)?;
-        // Even an empty batch reports a failed storage: its caller may be
-        // asking whether writes are still accepted.
-        shared.check()?;
-        writer.wal.check()?;
-        if batch.is_empty() {
-            return Ok(writer.wal.last_seq());
+        if batch.is_empty() || priority == Priority::Bulk || !shared.options.background {
+            let mut writer = shared.lock_writer(priority)?;
+            return shared
+                .commit(&mut writer, vec![batch])?
+                .pop()
+                .expect("one result per batch");
         }
-        if writer.full(&shared.options) {
-            let background = shared.options.background;
-            shared.freeze(&mut writer, background)?;
-            if !background {
-                while shared.flush_oldest_or_fail()? {}
-                while shared.compact_once_or_fail()? {}
+        let slot = Arc::new(Slot {
+            batch: Mutex::new(Some(batch)),
+            result: Mutex::new(None),
+        });
+        let mut queue = shared.queue.lock().map_err(poisoned)?;
+        queue.push_back(Arc::clone(&slot));
+        // Wait for a leader to log it, or to be the front and lead.
+        loop {
+            if let Some(result) = slot.take_result() {
+                return result;
             }
+            if queue.front().is_some_and(|front| Arc::ptr_eq(front, &slot)) {
+                break;
+            }
+            queue = shared
+                .queued
+                .wait(queue)
+                .unwrap_or_else(PoisonError::into_inner);
         }
-        let (seq, _) = writer.wal.append(&batch)?;
-        shared.written.0[0].store(writer.wal.bytes_written(), Ordering::Relaxed);
-        // Durable: from here nothing can fail. Under the state lock, no
-        // snapshot can be taken between reading the horizon and publishing
-        // the batch, so none can need a version the insert prunes. Readers
-        // see the batch once its sequence number is published, all of it at
-        // once.
-        let mut state = shared.write_state()?;
-        let horizon = shared
-            .snapshots
-            .lock()
-            .map_err(poisoned)?
-            .keys()
-            .next()
-            .copied()
-            .unwrap_or(seq);
-        let version = state.version.clone();
-        writer
-            .active
-            .insert(seq, batch.ops(), horizon, |key| version.below_active(key));
-        state.last_seq = seq;
-        Ok(seq)
+        // The leader: this write and every one queued behind it. Those that
+        // come while it logs wait for the next group.
+        let group: Vec<Arc<Slot>> = queue.iter().cloned().collect();
+        drop(queue);
+        let batches: Vec<WriteBatch> = group
+            .iter()
+            .map(|slot| {
+                slot.batch
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                    .expect("a queued batch is taken once")
+            })
+            .collect();
+        let results = match shared.lock_writer(priority) {
+            Ok(mut writer) => shared.commit(&mut writer, batches),
+            Err(error) => Err(error),
+        };
+        let results: Vec<Result<SeqNo>> = match results {
+            Ok(results) => results,
+            // The same failure for every write of the group.
+            Err(error) => group.iter().map(|_| Err(error.again())).collect(),
+        };
+        let mut queue = shared.queue.lock().map_err(poisoned)?;
+        for (slot, result) in group.iter().zip(results) {
+            *slot.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        }
+        queue.drain(..group.len());
+        drop(queue);
+        // The waiters find their results, and the new front leads.
+        shared.queued.notify_all();
+        slot.take_result().expect("the leader is in its own group")
     }
 
-    fn snapshot(&self) -> Result<LsmSnapshot> {
+    fn snapshot_now(&self) -> Result<LsmSnapshot> {
         // Registered under the state lock, so that no write prunes what it
         // will need between reading its sequence number and registering.
         let state = self.shared.read_state()?;
