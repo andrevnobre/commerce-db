@@ -118,6 +118,15 @@ While a shape is registered, the enum values it writes — `'red'` in
 `FAILED_PRECONDITION` naming the shape. Register the shape again without
 the value, or drop it, first.
 
+## Listing shapes and the schema
+
+`ListShapes` (role `read`) lists every shape a tenant can be asked: the
+built-in ones first, then the registered ones by name, each with its
+parameters and their types, a description, and the method that calls it.
+A registered shape that no longer compiles is listed with its problems.
+`GetSchema` (role `read`) lists the tenant's attributes, their types, and
+every value of an enum: what a filter, a facet or a shape may name.
+
 ## Calling a shape
 
 `Storefront.Call` (role `read`) names the shape and passes every

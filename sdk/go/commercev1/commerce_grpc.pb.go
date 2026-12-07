@@ -1374,6 +1374,8 @@ var Admin_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	Shapes_ListShapes_FullMethodName    = "/commerce.v1.Shapes/ListShapes"
+	Shapes_GetSchema_FullMethodName     = "/commerce.v1.Shapes/GetSchema"
 	Shapes_ValidateShape_FullMethodName = "/commerce.v1.Shapes/ValidateShape"
 	Shapes_RegisterShape_FullMethodName = "/commerce.v1.Shapes/RegisterShape"
 	Shapes_DropShape_FullMethodName     = "/commerce.v1.Shapes/DropShape"
@@ -1388,10 +1390,19 @@ const (
 // tenant's attributes and the rules of what the engine can keep fresh.
 // A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
 //
-// Role: validate for ValidateShape; register for RegisterShape and
+// Role: read for ListShapes and GetSchema, which describe what a caller
+// may ask; validate for ValidateShape; register for RegisterShape and
 // DropShape. An agent or a junior developer may hold validate and try
 // shapes freely; only a person or a pipeline needs register.
 type ShapesClient interface {
+	// Every shape the tenant can be asked: the built-in ones, and those
+	// registered for it, with their parameters, what they answer, what
+	// they are for, and the method that calls each. Built-in shapes come
+	// first; registered ones by name.
+	ListShapes(ctx context.Context, in *ListShapesRequest, opts ...grpc.CallOption) (*ListShapesResponse, error)
+	// The tenant's attributes: their types, and for enums their values, in
+	// the order they were added. What a filter, a facet or a shape may name.
+	GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error)
 	// What registering the text would make — its parameters and their
 	// types, its columns, whether its answers are kept — or why it would
 	// be refused. Writes nothing.
@@ -1410,6 +1421,26 @@ type shapesClient struct {
 
 func NewShapesClient(cc grpc.ClientConnInterface) ShapesClient {
 	return &shapesClient{cc}
+}
+
+func (c *shapesClient) ListShapes(ctx context.Context, in *ListShapesRequest, opts ...grpc.CallOption) (*ListShapesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListShapesResponse)
+	err := c.cc.Invoke(ctx, Shapes_ListShapes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *shapesClient) GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSchemaResponse)
+	err := c.cc.Invoke(ctx, Shapes_GetSchema_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *shapesClient) ValidateShape(ctx context.Context, in *ValidateShapeRequest, opts ...grpc.CallOption) (*ShapeInfo, error) {
@@ -1451,10 +1482,19 @@ func (c *shapesClient) DropShape(ctx context.Context, in *DropShapeRequest, opts
 // tenant's attributes and the rules of what the engine can keep fresh.
 // A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
 //
-// Role: validate for ValidateShape; register for RegisterShape and
+// Role: read for ListShapes and GetSchema, which describe what a caller
+// may ask; validate for ValidateShape; register for RegisterShape and
 // DropShape. An agent or a junior developer may hold validate and try
 // shapes freely; only a person or a pipeline needs register.
 type ShapesServer interface {
+	// Every shape the tenant can be asked: the built-in ones, and those
+	// registered for it, with their parameters, what they answer, what
+	// they are for, and the method that calls each. Built-in shapes come
+	// first; registered ones by name.
+	ListShapes(context.Context, *ListShapesRequest) (*ListShapesResponse, error)
+	// The tenant's attributes: their types, and for enums their values, in
+	// the order they were added. What a filter, a facet or a shape may name.
+	GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error)
 	// What registering the text would make — its parameters and their
 	// types, its columns, whether its answers are kept — or why it would
 	// be refused. Writes nothing.
@@ -1475,6 +1515,12 @@ type ShapesServer interface {
 // pointer dereference when methods are called.
 type UnimplementedShapesServer struct{}
 
+func (UnimplementedShapesServer) ListShapes(context.Context, *ListShapesRequest) (*ListShapesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListShapes not implemented")
+}
+func (UnimplementedShapesServer) GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSchema not implemented")
+}
 func (UnimplementedShapesServer) ValidateShape(context.Context, *ValidateShapeRequest) (*ShapeInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateShape not implemented")
 }
@@ -1503,6 +1549,42 @@ func RegisterShapesServer(s grpc.ServiceRegistrar, srv ShapesServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&Shapes_ServiceDesc, srv)
+}
+
+func _Shapes_ListShapes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListShapesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShapesServer).ListShapes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shapes_ListShapes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShapesServer).ListShapes(ctx, req.(*ListShapesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Shapes_GetSchema_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSchemaRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShapesServer).GetSchema(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shapes_GetSchema_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShapesServer).GetSchema(ctx, req.(*GetSchemaRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _Shapes_ValidateShape_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -1566,6 +1648,14 @@ var Shapes_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "commerce.v1.Shapes",
 	HandlerType: (*ShapesServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListShapes",
+			Handler:    _Shapes_ListShapes_Handler,
+		},
+		{
+			MethodName: "GetSchema",
+			Handler:    _Shapes_GetSchema_Handler,
+		},
 		{
 			MethodName: "ValidateShape",
 			Handler:    _Shapes_ValidateShape_Handler,

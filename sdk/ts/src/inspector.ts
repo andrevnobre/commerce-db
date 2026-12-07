@@ -211,6 +211,21 @@ const statuses: Partial<Record<WireStatus, Status>> = {
   [WireStatus.ARCHIVED]: "archived",
 };
 
+/** @internal An attribute's definition from the wire. */
+export function attributeRecordOut(a: { name: string; kind: WireAttributeKind; scale: number; values: string[] }): AttributeRecord {
+  const kind: AttributeKind =
+    a.kind === WireAttributeKind.INTEGER
+      ? { integer: { scale: a.scale } }
+      : a.kind === WireAttributeKind.ENUM_SET
+        ? "enumSet"
+        : a.kind === WireAttributeKind.BOOL
+          ? "bool"
+          : a.kind === WireAttributeKind.TEXT
+            ? "text"
+            : "enum";
+  return { name: a.name, kind, values: a.values };
+}
+
 function recordOut(record: GetRecordResponse["record"]): Omit<RecordDetail, "entries"> {
   switch (record.case) {
     case "product": {
@@ -247,20 +262,8 @@ function recordOut(record: GetRecordResponse["record"]): Omit<RecordDetail, "ent
         },
       };
     }
-    case "attribute": {
-      const a = record.value;
-      const kind: AttributeKind =
-        a.kind === WireAttributeKind.INTEGER
-          ? { integer: { scale: a.scale } }
-          : a.kind === WireAttributeKind.ENUM_SET
-            ? "enumSet"
-            : a.kind === WireAttributeKind.BOOL
-              ? "bool"
-              : a.kind === WireAttributeKind.TEXT
-                ? "text"
-                : "enum";
-      return { attribute: { name: a.name, kind, values: a.values } };
-    }
+    case "attribute":
+      return { attribute: attributeRecordOut(record.value) };
     default:
       return {};
   }

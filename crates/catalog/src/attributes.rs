@@ -48,6 +48,27 @@ impl<S: Storage> Catalog<S> {
 }
 
 impl<Sn: Snapshot> Reader<Sn> {
+    /// Every attribute of the tenant, by name, with its enum values: its
+    /// schema.
+    pub fn attributes(&self) -> Result<Vec<AttributeDef>> {
+        let tenant = self.view.tenant();
+        let names: Vec<String> = self
+            .view
+            .scan(&layout::all_of(tenant, RecordType::AttributeByName))?
+            .into_iter()
+            .map(|(key, _)| {
+                Ok(layout::reader_after(tenant, RecordType::AttributeByName, &key)?.str()?)
+            })
+            .collect::<Result<_>>()?;
+        let mut defs = Vec::with_capacity(names.len());
+        for name in names {
+            if let Some(def) = self.attribute(&name)? {
+                defs.push(def);
+            }
+        }
+        Ok(defs)
+    }
+
     /// The attribute named `name`, with its enum values.
     pub fn attribute(&self, name: &str) -> Result<Option<AttributeDef>> {
         let view = &self.view;

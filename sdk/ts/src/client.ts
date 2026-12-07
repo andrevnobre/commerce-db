@@ -17,6 +17,7 @@ import {
   viewOut,
 } from "./convert.ts";
 import { convert } from "./errors.ts";
+import { attributeRecordOut, type AttributeRecord } from "./inspector.ts";
 import { argsIn, cellOut, columnsOut, shapeInfoOut, type Arg, type Rows, type ShapeInfo } from "./shapes.ts";
 import {
   Admin,
@@ -155,6 +156,25 @@ export class Conn {
   /** The inspection API, for operator tools; storefronts do not need it. */
   inspector(): Inspector {
     return new Inspector(this, createClient(Inspection, this.#transport));
+  }
+
+  /**
+   * Every shape a tenant can be asked: the built-in ones first, then those
+   * registered for it, by name, each with the method that calls it. Needs
+   * the read role.
+   */
+  async listShapes(tenant: string): Promise<ShapeInfo[]> {
+    const response = await this.retry(() => this.#shapes.listShapes({ tenant }));
+    return response.shapes.map(shapeInfoOut);
+  }
+
+  /**
+   * A tenant's attributes, by name: their types, and every value of an
+   * enum. What a filter, a facet or a shape may name. Needs the read role.
+   */
+  async getSchema(tenant: string): Promise<AttributeRecord[]> {
+    const response = await this.retry(() => this.#shapes.getSchema({ tenant }));
+    return response.attributes.map(attributeRecordOut);
   }
 
   /**

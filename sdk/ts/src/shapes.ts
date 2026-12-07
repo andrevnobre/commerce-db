@@ -32,8 +32,15 @@ export interface ShapeInfo {
   attributes: string[];
   /** Seconds since the Unix epoch; 0 when only validated. */
   registeredAt: number;
-  /** What it costs the tenant, estimated from its catalog now. */
+  /** What it costs the tenant, estimated from its catalog now; empty from listShapes. */
   cost: ShapeCost;
+  /** The method that calls it: "Storefront.Call" for a registered shape. */
+  method: string;
+  /** A built-in shape, answered by its own method's typed message, named in `answer`. */
+  builtIn: boolean;
+  answer: string;
+  /** For a registered shape that no longer compiles: why. */
+  problems: ShapeProblem[];
 }
 
 /** What a shape costs, from the tenant's catalog now: answers and fan-out are upper bounds; bytes an estimate. */
@@ -57,7 +64,7 @@ export interface ShapeCost {
   warnings: string[];
 }
 
-export type ParamTypeName = "text" | "integer" | "bool" | "textList" | "filters";
+export type ParamTypeName = "text" | "integer" | "bool" | "textList" | "filters" | "facets" | "sort";
 
 /** One column of a registered shape's rows. */
 export interface Column {
@@ -115,6 +122,8 @@ const paramTypes: Record<ParamType, ParamTypeName | undefined> = {
   [ParamType.BOOL]: "bool",
   [ParamType.TEXT_LIST]: "textList",
   [ParamType.FILTERS]: "filters",
+  [ParamType.FACETS]: "facets",
+  [ParamType.SORT]: "sort",
 };
 
 const columnTypes: Record<ColumnType, Column["type"] | undefined> = {
@@ -157,6 +166,31 @@ export function shapeInfoOut(info: WireShapeInfo): ShapeInfo {
       productsRead: toNumber(info.cost?.productsRead ?? 0n),
       warnings: info.cost?.warnings ?? [],
     },
+    method: info.method,
+    builtIn: info.builtIn,
+    answer: info.answer,
+    problems: info.problems.map(problemOut),
+  };
+}
+
+/** @internal */
+export function problemOut(p: {
+  message: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  why: string;
+  instead: string;
+}): ShapeProblem {
+  return {
+    message: p.message,
+    line: p.line,
+    column: p.column,
+    endLine: p.endLine,
+    endColumn: p.endColumn,
+    why: p.why,
+    instead: p.instead,
   };
 }
 

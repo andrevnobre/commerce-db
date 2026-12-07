@@ -3530,6 +3530,33 @@ from its catalog at that moment (#106). Five decisions:
    answers, fan-out 2 of 2, 8 of 10 — and bytes were within 25% of the
    largest answer ([benchmarks](benchmarks.md#cost-estimated-and-measured-2026-12-07-106)).
 
+### Introspection of shapes and schema
+
+A caller that knows nothing of a tenant can learn what it may ask (#107).
+Five decisions:
+
+1. **Two calls on the Shapes service, with the read role.**
+   `ListShapes` and `GetSchema` describe what a storefront may call and
+   filter on, so a storefront's credential can read them. They answer
+   for a suspended tenant too: they describe it, they don't serve it.
+2. **Built-in shapes are listed beside registered ones**, first, with
+   their parameters and types, a description, and the method that calls
+   each — `Storefront.GetProduct` and so on, with the typed message it
+   answers — while a registered shape names `Storefront.Call` and lists
+   its columns. One list is the whole surface. Parameter types gained
+   `facets` and `sort`, which only built-in shapes take.
+3. **A shape that no longer compiles is listed with its problems**, so
+   a provider finds it before a shopper's call fails on it.
+4. **The schema is every attribute, with every enum value.** Enum
+   values are what a storefront shows as filters; a page of them would
+   complicate every client for a case not yet seen — an attribute with
+   thousands of values. That stays an open question.
+5. **The demo store reads both.** Its filter panel is each store's enum
+   and bool attributes from `GetSchema` — the wine store's had been
+   asking for the clothes store's size and colour, attributes it doesn't
+   have — and its home page calls a registered shape. Its manage page
+   lists attributes from the schema rather than through inspection.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3972,6 +3999,8 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How shape versions are reported across nodes, and whether a shape
   registered per store type (wine shops, shoe shops) rather than per
   tenant is worth its own object ([§14](#registering-shapes))
+- Whether the schema's enum values need paging, for an attribute with
+  thousands of them, such as brands ([§14](#introspection-of-shapes-and-schema))
 - Whether shapes may order by an attribute: it needs a sort index per
   attribute, built while writes arrive, which no registration builds yet
   ([§14](#registered-shapes))

@@ -3899,6 +3899,73 @@ export declare type TenantInfo = Message<"commerce.v1.TenantInfo"> & {
 export declare const TenantInfoSchema: GenMessage<TenantInfo>;
 
 /**
+ * @generated from message commerce.v1.ListShapesRequest
+ */
+export declare type ListShapesRequest = Message<"commerce.v1.ListShapesRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message commerce.v1.ListShapesRequest.
+ * Use `create(ListShapesRequestSchema)` to create a new message.
+ */
+export declare const ListShapesRequestSchema: GenMessage<ListShapesRequest>;
+
+/**
+ * @generated from message commerce.v1.ListShapesResponse
+ */
+export declare type ListShapesResponse = Message<"commerce.v1.ListShapesResponse"> & {
+  /**
+   * @generated from field: repeated commerce.v1.ShapeInfo shapes = 1;
+   */
+  shapes: ShapeInfo[];
+};
+
+/**
+ * Describes the message commerce.v1.ListShapesResponse.
+ * Use `create(ListShapesResponseSchema)` to create a new message.
+ */
+export declare const ListShapesResponseSchema: GenMessage<ListShapesResponse>;
+
+/**
+ * @generated from message commerce.v1.GetSchemaRequest
+ */
+export declare type GetSchemaRequest = Message<"commerce.v1.GetSchemaRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message commerce.v1.GetSchemaRequest.
+ * Use `create(GetSchemaRequestSchema)` to create a new message.
+ */
+export declare const GetSchemaRequestSchema: GenMessage<GetSchemaRequest>;
+
+/**
+ * @generated from message commerce.v1.GetSchemaResponse
+ */
+export declare type GetSchemaResponse = Message<"commerce.v1.GetSchemaResponse"> & {
+  /**
+   * By name. Every value of an enum: they are what a storefront shows as
+   * filters.
+   *
+   * @generated from field: repeated commerce.v1.AttributeRecord attributes = 1;
+   */
+  attributes: AttributeRecord[];
+};
+
+/**
+ * Describes the message commerce.v1.GetSchemaResponse.
+ * Use `create(GetSchemaResponseSchema)` to create a new message.
+ */
+export declare const GetSchemaResponseSchema: GenMessage<GetSchemaResponse>;
+
+/**
  * @generated from message commerce.v1.ValidateShapeRequest
  */
 export declare type ValidateShapeRequest = Message<"commerce.v1.ValidateShapeRequest"> & {
@@ -4048,11 +4115,41 @@ export declare type ShapeInfo = Message<"commerce.v1.ShapeInfo"> & {
   registeredAt: bigint;
 
   /**
-   * What it costs the tenant, estimated from its catalog now.
+   * What it costs the tenant, estimated from its catalog now; set by
+   * ValidateShape and RegisterShape, not by ListShapes.
    *
    * @generated from field: commerce.v1.ShapeCost cost = 10;
    */
   cost?: ShapeCost | undefined;
+
+  /**
+   * The method that calls it, such as "Storefront.GetProduct", or
+   * "Storefront.Call" for a registered shape.
+   *
+   * @generated from field: string method = 11;
+   */
+  method: string;
+
+  /**
+   * A built-in shape: answered by its own method's typed message, named
+   * in `answer`, rather than by rows of `columns`.
+   *
+   * @generated from field: bool built_in = 12;
+   */
+  builtIn: boolean;
+
+  /**
+   * @generated from field: string answer = 13;
+   */
+  answer: string;
+
+  /**
+   * For a registered shape that no longer compiles: why. Its calls fail
+   * until it is registered again.
+   *
+   * @generated from field: repeated commerce.v1.ShapeProblem problems = 14;
+   */
+  problems: ShapeProblem[];
 };
 
 /**
@@ -4465,6 +4562,20 @@ export enum ParamType {
    * @generated from enum value: PARAM_TYPE_FILTERS = 5;
    */
   FILTERS = 5,
+
+  /**
+   * What to count, as FacetCounts takes them: built-in shapes only.
+   *
+   * @generated from enum value: PARAM_TYPE_FACETS = 6;
+   */
+  FACETS = 6,
+
+  /**
+   * A search's order: built-in shapes only.
+   *
+   * @generated from enum value: PARAM_TYPE_SORT = 7;
+   */
+  SORT = 7,
 }
 
 /**
@@ -4835,13 +4946,38 @@ export declare const Admin: GenService<{
  * tenant's attributes and the rules of what the engine can keep fresh.
  * A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
  *
- * Role: validate for ValidateShape; register for RegisterShape and
+ * Role: read for ListShapes and GetSchema, which describe what a caller
+ * may ask; validate for ValidateShape; register for RegisterShape and
  * DropShape. An agent or a junior developer may hold validate and try
  * shapes freely; only a person or a pipeline needs register.
  *
  * @generated from service commerce.v1.Shapes
  */
 export declare const Shapes: GenService<{
+  /**
+   * Every shape the tenant can be asked: the built-in ones, and those
+   * registered for it, with their parameters, what they answer, what
+   * they are for, and the method that calls each. Built-in shapes come
+   * first; registered ones by name.
+   *
+   * @generated from rpc commerce.v1.Shapes.ListShapes
+   */
+  listShapes: {
+    methodKind: "unary";
+    input: typeof ListShapesRequestSchema;
+    output: typeof ListShapesResponseSchema;
+  },
+  /**
+   * The tenant's attributes: their types, and for enums their values, in
+   * the order they were added. What a filter, a facet or a shape may name.
+   *
+   * @generated from rpc commerce.v1.Shapes.GetSchema
+   */
+  getSchema: {
+    methodKind: "unary";
+    input: typeof GetSchemaRequestSchema;
+    output: typeof GetSchemaResponseSchema;
+  },
   /**
    * What registering the text would make — its parameters and their
    * types, its columns, whether its answers are kept — or why it would

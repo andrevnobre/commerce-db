@@ -1,6 +1,7 @@
 import { Flash } from "@/components/format";
 import { Hidden } from "@/components/Hidden";
 import { allRecords } from "@/lib/catalog";
+import { conn } from "@/lib/db";
 
 import { addEnumValue, createProduct, defineAttribute, putCategory, renameEnumValue } from "./actions";
 
@@ -17,12 +18,12 @@ export default async function Manage({
   const { ok, error } = await searchParams;
   const base = `/s/${encodeURIComponent(tenant)}`;
   const back = `${base}/manage`;
-  const [products, categories, attributes] = await Promise.all([
+  const [products, categories, schema] = await Promise.all([
     allRecords(tenant, "product"),
     allRecords(tenant, "category"),
-    allRecords(tenant, "attribute"),
+    conn().getSchema(tenant),
   ]);
-  const enums = attributes.filter((a) => a.label === "enum" || a.label === "enum set");
+  const enums = schema.filter((a) => a.kind === "enum" || a.kind === "enumSet");
 
   return (
     <main>
@@ -139,16 +140,19 @@ export default async function Manage({
         </section>
 
         <section>
-          <h2>Attributes ({attributes.length})</h2>
+          <h2>Attributes ({schema.length})</h2>
           <div className="scroll">
             <table>
               <tbody>
-                {attributes.map((a) => (
-                  <tr key={a.id}>
+                {schema.map((a) => (
+                  <tr key={a.name}>
                     <td className="mono">
-                      <a href={`${base}/inspect/attribute/${encodeURIComponent(a.id)}`}>{a.id}</a>
+                      <a href={`${base}/inspect/attribute/${encodeURIComponent(a.name)}`}>{a.name}</a>
                     </td>
-                    <td className="muted">{a.label}</td>
+                    <td className="muted">
+                      {typeof a.kind === "string" ? a.kind : `integer, ${a.kind.integer.scale} decimals`}
+                      {a.values.length > 0 ? `: ${a.values.join(", ")}` : ""}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -182,7 +186,7 @@ export default async function Manage({
                 <Hidden tenant={tenant} back={back} />
                 <select name="attribute">
                   {enums.map((a) => (
-                    <option key={a.id}>{a.id}</option>
+                    <option key={a.name}>{a.name}</option>
                   ))}
                 </select>
                 <input name="value" required placeholder="new value" />
@@ -192,7 +196,7 @@ export default async function Manage({
                 <Hidden tenant={tenant} back={back} />
                 <select name="attribute">
                   {enums.map((a) => (
-                    <option key={a.id}>{a.id}</option>
+                    <option key={a.name}>{a.name}</option>
                   ))}
                 </select>
                 <input name="from" required placeholder="from" />

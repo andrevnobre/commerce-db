@@ -4,7 +4,8 @@ import { Cards } from "@/components/Cards";
 import { Facets } from "@/components/Facets";
 import { AnswerFooter } from "@/components/format";
 import { readAsVisitor, store } from "@/lib/db";
-import { FACETS, filtersOf, type Params } from "@/lib/filters";
+import { facetsOfStore } from "@/lib/catalog";
+import { facetsOf, filtersOf, type Params } from "@/lib/filters";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,9 @@ export default async function CategoryPage({
   const [tenant, category] = [decodeURIComponent(t), decodeURIComponent(c)];
   const query = await searchParams;
   const page = Math.max(0, Number(query["page"] ?? 0) || 0);
-  const filters = filtersOf(query);
+  const values = await facetsOfStore(tenant);
+  const filters = filtersOf(query, values);
+  const FACETS = facetsOf(values);
   const s = store(tenant);
   const listing = await readAsVisitor(tenant, (options) =>
     s.listCategoryPage(category, { page, size: SIZE, ...options }),
@@ -71,7 +74,7 @@ export default async function CategoryPage({
         The counts include subcategories.
       </p>
       <div className="with-facets">
-        <Facets facets={facets} params={query} />
+        <Facets facets={facets} params={query} values={values} />
         <div>
           {(filtered?.products ?? listing.products).length === 0 ? (
             <p className="muted">Nothing on this page.</p>

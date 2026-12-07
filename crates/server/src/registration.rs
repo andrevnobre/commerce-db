@@ -14,6 +14,66 @@ use crate::{Inner, Service, auth, convert, failure, proto};
 
 #[tonic::async_trait]
 impl<S: Storage + 'static> Shapes for Service<S> {
+    async fn list_shapes(
+        &self,
+        call: Call<proto::ListShapesRequest>,
+    ) -> Result<Response<proto::ListShapesResponse>, Status> {
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Read, &request.tenant)?;
+            let mut shapes = built_in();
+            for registered in service
+                .engine
+                .shapes(tenant)
+                .map_err(failure::from_shapes)?
+            {
+                shapes.push(match registered {
+                    Registered::Ready {
+                        definition,
+                        version,
+                        registered_at,
+                    } => info(&definition, version, registered_at),
+                    Registered::Broken {
+                        name,
+                        text,
+                        version,
+                        refused,
+                    } => proto::ShapeInfo {
+                        problems: failure::problems(&text, &refused),
+                        method: "Storefront.Call".into(),
+                        answer: "CallResponse".into(),
+                        name,
+                        text,
+                        version,
+                        ..Default::default()
+                    },
+                });
+            }
+            Ok(Response::new(proto::ListShapesResponse { shapes }))
+        })
+        .await
+    }
+
+    async fn get_schema(
+        &self,
+        call: Call<proto::GetSchemaRequest>,
+    ) -> Result<Response<proto::GetSchemaResponse>, Status> {
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            let tenant = service.managed(caller, Role::Read, &request.tenant)?;
+            let attributes = service
+                .engine
+                .catalog()
+                .read(tenant)
+                .and_then(|reader| reader.attributes())
+                .map_err(failure::from_catalog)?;
+            Ok(Response::new(proto::GetSchemaResponse {
+                attributes: attributes.into_iter().map(convert::attribute_def).collect(),
+            }))
+        })
+        .await
+    }
+
     async fn validate_shape(
         &self,
         call: Call<proto::ValidateShapeRequest>,
@@ -104,7 +164,90 @@ pub(crate) fn info(definition: &Definition, version: u64, registered_at: u64) ->
         attributes: definition.attributes.iter().cloned().collect(),
         registered_at,
         cost: None,
+        method: "Storefront.Call".into(),
+        built_in: false,
+        answer: "CallResponse".into(),
+        problems: Vec::new(),
     }
+}
+
+/// The built-in shapes, as introspection describes them: each answered by
+/// a method of its own, with a typed message.
+fn built_in() -> Vec<proto::ShapeInfo> {
+    use proto::ParamType::{Bool, Facets, Filters, Integer, Sort, Text};
+    let shape = |name: &str,
+                 method: &str,
+                 answer: &str,
+                 description: &str,
+                 params: &[(&str, proto::ParamType)]| {
+        proto::ShapeInfo {
+            name: name.into(),
+            description: description.into(),
+            params: params
+                .iter()
+                .map(|(name, kind)| proto::ShapeParam {
+                    name: (*name).into(),
+                    r#type: *kind as i32,
+                })
+                .collect(),
+            kept: !matches!(name, "facet_counts" | "search_products"),
+            method: format!("Storefront.{method}"),
+            built_in: true,
+            answer: answer.into(),
+            ..Default::default()
+        }
+    };
+    vec![
+        shape(
+            "get_product",
+            "GetProduct",
+            "GetProductResponse",
+            "A product page: its attributes, variants with their prices and stock, and a breadcrumb per category.",
+            &[("product", Text)],
+        ),
+        shape(
+            "list_category_page",
+            "ListCategoryPage",
+            "ListCategoryPageResponse",
+            "One page of the products directly in a category, by the merchant's rank, with the category's breadcrumb.",
+            &[("category", Text), ("page", Integer), ("size", Integer)],
+        ),
+        shape(
+            "related_block",
+            "RelatedBlock",
+            "RelatedBlockResponse",
+            "The first products of a product's related block, in the merchant's order.",
+            &[("product", Text), ("limit", Integer)],
+        ),
+        shape(
+            "facet_counts",
+            "FacetCounts",
+            "FacetCountsResponse",
+            "How many products of a category and its subcategories carry each value of each facet, under filters.",
+            &[
+                ("category", Text),
+                ("filters", Filters),
+                ("facets", Facets),
+                ("only_purchasable", Bool),
+            ],
+        ),
+        shape(
+            "search_products",
+            "SearchProducts",
+            "SearchProductsResponse",
+            "Products whose text has every word typed, narrowed by filters, in an order, a page at a time, with facet counts.",
+            &[
+                ("text", Text),
+                ("category", Text),
+                ("filters", Filters),
+                ("facets", Facets),
+                ("only_purchasable", Bool),
+                ("sort", Sort),
+                ("page", Integer),
+                ("size", Integer),
+            ],
+        ),
+    ]
 }
 
 /// What `definition` costs `tenant`, on the wire.

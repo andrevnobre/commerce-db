@@ -6,7 +6,10 @@ A Next.js app on commerce-db, in three areas:
   related blocks, a search box and facet filters, each read through a
   built-in shape, with the version it is correct at and a link to what it
   is made of (or a note that it was computed for this read from the
-  index, for facets and search).
+  index, for facets and search). The facet filters are each store's own
+  attributes, read from its schema (`GetSchema`); the home page's offers
+  are a shape the store registered in the shape language, called by
+  name.
 - **Manage** — forms over typed writes: products and variants, prices,
   stock, availability, categories, links, attributes. Each form is one
   atomic, idempotent request; the page shows its Ack or its error.
@@ -17,8 +20,9 @@ A Next.js app on commerce-db, in three areas:
 `npm run seed` makes two stores, two tenants of one server: `loja-demo`
 sells clothes, sized and coloured; `adega-demo` sells wine, by bottle and
 grape. Each has its own attributes, catalog and versions, and neither
-sees the other's products. `npm run seed -- <store> [roupas|adega]` makes
-one more.
+sees the other's products. Both register the same shape, `ofertas` — the
+cheapest products a shopper can buy now — checked against each store's
+own schema. `npm run seed -- <store> [roupas|adega]` makes one more.
 
 Change a price in Manage, and Store shows it on the next page — while
 Inspect shows the write dropping exactly the answers that showed the old

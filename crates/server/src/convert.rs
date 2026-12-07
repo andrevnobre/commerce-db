@@ -453,22 +453,25 @@ pub(crate) fn record(record: Record) -> proto::get_record_response::Record {
             rank: c.rank,
             depth: u32::try_from(c.depth).unwrap_or(u32::MAX),
         }),
-        Record::Attribute(a) => {
-            use proto::AttributeKind as Kind;
-            let (kind, scale) = match a.kind {
-                AttributeKind::Enum => (Kind::Enum, 0),
-                AttributeKind::EnumSet => (Kind::EnumSet, 0),
-                AttributeKind::Integer { scale } => (Kind::Integer, scale),
-                AttributeKind::Bool => (Kind::Bool, 0),
-                AttributeKind::Text => (Kind::Text, 0),
-            };
-            Wire::Attribute(proto::AttributeRecord {
-                name: a.name,
-                kind: kind as i32,
-                scale,
-                values: a.values,
-            })
-        }
+        Record::Attribute(a) => Wire::Attribute(attribute_def(a)),
+    }
+}
+
+/// An attribute's definition on the wire.
+pub(crate) fn attribute_def(a: catalog::AttributeDef) -> proto::AttributeRecord {
+    use proto::AttributeKind as Kind;
+    let (kind, scale) = match a.kind {
+        AttributeKind::Enum => (Kind::Enum, 0),
+        AttributeKind::EnumSet => (Kind::EnumSet, 0),
+        AttributeKind::Integer { scale } => (Kind::Integer, scale),
+        AttributeKind::Bool => (Kind::Bool, 0),
+        AttributeKind::Text => (Kind::Text, 0),
+    };
+    proto::AttributeRecord {
+        name: a.name,
+        kind: kind as i32,
+        scale,
+        values: a.values,
     }
 }
 
