@@ -3012,9 +3012,11 @@ business. Three decisions:
 Every call names the provider service making it
 ([§7](#applications-authenticate-as-services)), and does only what that
 service may, for only the tenants it may (#83). A credential has a name,
-roles — `read` (Storefront, Invalidations), `write` (Apply), `import`
-(Import), `inspect`, `admin`, and `validate` and `register` for M5, named
-now so credentials need not be made again — and a scope: a set of
+roles — `read` (Storefront, Invalidations, and since M5 ListShapes and
+GetSchema), `write` (Apply), `import` (Import), `inspect`, `admin`, and
+`validate` and `register`, named before M5 used them (ValidateShape;
+RegisterShape and DropShape) so credentials need not be made again — and
+a scope: a set of
 tenants, or every tenant. Four decisions:
 
 1. **Bearer tokens, stored as hashes.** A token is 32 random bytes from

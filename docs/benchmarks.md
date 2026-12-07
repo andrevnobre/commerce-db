@@ -692,6 +692,49 @@ cargo run --release -p bench --example shape_cost
   the example set the same prices in every round, so from the second on
   a "change" changed nothing and dropped nothing — correctly.
 
+### Kept reads, built-in and registered, 2026-12-07 (#108)
+
+`list_category_page` and `related_block` against the same shapes written
+in the shape language (`listing`, `related`), on the benchmark catalog
+(10,000 products, 300 categories). Every answer of both is first
+compared: 900 listing pages and 10,000 related blocks answer the same
+cards, with the same tags but the breadcrumb's and the shape's own. Then
+kept reads are timed in alternating rounds, every answer warm (no read
+missed). Same machine.
+
+```sh
+cargo run --release -p bench --example registered
+cargo run --release -p server --example call_latency
+```
+
+In the engine — the built-in through `Engine::answer`; the registered
+shape as the server calls it, looked up by name, its values bound, then
+`Engine::call`:
+
+| | p50 | p90 | p99 |
+|---|---|---|---|
+| `list_category_page` | 208 ns | 250 ns | 417 ns |
+| `listing`, registered | 333 ns | 375 ns | 543 ns |
+| `related_block` | 167 ns | 250 ns | 375 ns |
+| `related`, registered | 293 ns | 335 ns | 501 ns |
+
+Through the server, as a client reads them — a page of 24 cards, kept,
+over gRPC on loopback, 20,000 alternating calls, three runs:
+
+| | p50 | p90 | p99 |
+|---|---|---|---|
+| `ListCategoryPage` | 160.8 µs | 167.9–169.0 µs | 183.3–192.5 µs |
+| `Call(listing)` | 164.9–165.9 µs | 172.0–173.1 µs | 188.4–198.7 µs |
+
+- **Through the server, a registered shape's kept read is within 3% at
+  the median and 4% at the p99** of the built-in it copies: M5's target
+  of 10% is met where a client sees it.
+- **In the engine it costs about 125 ns more (1.6×)**: finding the shape
+  by name (about 40 ns) and binding its values (about 80 ns), which a
+  typed method doesn't do. Sharing the values with the engine's key, so
+  that keeping an answer copies a pointer rather than the values, did
+  not change it. Against a call of 160 µs, it is noise.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

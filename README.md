@@ -15,19 +15,20 @@ shows it on the next read; Inspect shows that write's closure — what it
 changed, and the kept answers it dropped before it was acknowledged.*
 
 > **Status: early — not for production.** Built so far (milestones M0 to
-> M4): products, categories and edges; read shapes kept materialized and
+> M5): products, categories and edges; read shapes kept materialized and
 > invalidated before each write is acknowledged, facet counts and search
 > among them; typed, idempotent writes and a streaming bulk import; a gRPC
 > server with Go and TypeScript SDKs; an LSM storage layer written here,
-> crash-tested on a simulated file system, with group commit; and
+> crash-tested on a simulated file system, with group commit;
 > multi-tenancy — tenants with their own settings and versions,
 > credentials scoped to tenants and roles, an audited inspection API,
-> quotas on write rate and stored bytes, and memory shared fairly between
-> tenants. Beside a big tenant, small tenants' writes are still 2.5–3.4
-> times slower at the p99 than alone ([benchmarks](docs/benchmarks.md#tenants));
-> that is open. Not built yet: registering custom shapes (M5) and the
-> comparison benchmark against a typical stack (M6). See the
-> [roadmap](docs/roadmap.md).
+> quotas, and memory and writes shared fairly between tenants; and
+> **shapes a provider registers** in a small SQL-flavoured language
+> ([shapes.md](docs/shapes.md)), checked against each tenant's schema,
+> kept fresh like the built-in ones, with refusals that say why and what
+> to write instead, a cost estimate before registering, and introspection
+> of every shape and attribute. Not built yet: the comparison benchmark
+> against a typical stack (M6). See the [roadmap](docs/roadmap.md).
 
 ## The problem
 

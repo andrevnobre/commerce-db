@@ -6,6 +6,49 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+## v0.5.0 — 2026-12-07
+
+M5: shapes a provider registers. A small language — `DEFINE SHAPE`,
+SQL-flavoured, with domain verbs (`IN CATEGORY`, `TRAVERSE`, `MATCHES`) —
+checked against each tenant's attributes; its answers kept fresh by the
+same closure as the built-in shapes, or computed from the indexes. SQL it
+doesn't have is refused with why and what to write instead. Validating
+tells what a shape would cost before it is registered; introspection lists
+every shape and attribute. And M4's latency target turned out to be met:
+the benchmark had been slowing itself. The language is in
+`docs/shapes.md`; numbers in `docs/benchmarks.md`.
+
+### Shape registration (M5)
+- The `define` crate: `DEFINE SHAPE` parsed by a hand-written recursive
+  descent parser into a syntax tree, printed back in one canonical
+  layout; common SQL the language refuses (joins, `OR`, aggregates,
+  subqueries, `LIKE`, `OFFSET`…) recognized so that it can be explained;
+  errors with line and column (#101).
+- A checker against the tenant's schema: parameter types inferred from
+  use, every problem reported with why and what instead; plans built only
+  from reads the catalog already does — kept walks (one product, a
+  category's members, a related block) and index plans computed per
+  call (#102).
+- Registered shapes run through the engine like the built-in ones:
+  kept, coalesced, budgeted and dropped by the closure, each step
+  recording what it read (#103).
+- `Shapes.ValidateShape`, `RegisterShape`, `DropShape`, with the
+  `validate` and `register` roles: shapes stored per tenant as text,
+  compiled again after a start, versioned; renaming an enum value a
+  registered shape names is refused (`FAILED_PRECONDITION`); refusals as
+  a `ShapeRefused` detail (#104).
+- `Storefront.Call`: a registered shape by name, every parameter by name
+  as a typed value; rows of typed cells with their columns. Go
+  `Store.Call`, TypeScript `store.call` (#105).
+- What a shape would cost — answers it can keep, bytes per answer,
+  fan-out of one product write — from a census of the tenant's index
+  records; checked against keeping every answer on the benchmark catalog
+  (#106).
+- `Shapes.ListShapes` and `GetSchema`: every built-in and registered
+  shape with its parameters, description and method, and every
+  attribute with its values. The demo store builds its filters from each
+  store's schema and shows a registered shape (#107).
+
 ### Fixed
 - The neighbours benchmark slowed itself: its counting allocator added
   to shared counters on every allocation of every thread, and the
