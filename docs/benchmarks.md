@@ -493,6 +493,32 @@ after group commit and fair backpressure (#88). Same machine.
   read. The big tenant's own ack p99 stays near a minute, behind its own
   import at its tenant lock.
 
+### Neighbours on Linux, 2026-12-07 (#88)
+
+The same command on a temporary AWS `c7gd.4xlarge` (16 Graviton vCPUs,
+Ubuntu 24.04, ext4), three runs on its local NVMe SSD and three on an
+EBS gp3 volume — a durable network disk, what most deployments use. A
+sync there is `fdatasync`, which flushes the file, not the drive's whole
+cache.
+
+| disk | ack p99 alone | ack p99 beside | × (three runs) | page × | listing × |
+|---|---|---|---|---|---|
+| local NVMe | 8.5–9.8 ms | 29.2–33.4 ms | 3.4, 3.5, 3.4 | 3.2–3.4 | 3.1–3.8 |
+| EBS gp3 | 13.6–14.9 ms | 34.1–37.8 ms | 2.5, 2.5, 2.5 | 2.5–2.6 | 2.5–2.7 |
+| *macOS, internal SSD (above)* | *27–37 ms* | *72–126 ms* | *1.9, 3.3, 4.1* | | |
+
+- **The ratio is steady on Linux, and still over 2×**: 3.4 on NVMe, 2.5 on
+  EBS. M4's target is not met there either.
+- **In absolute terms the small tenants do far better**: their p99
+  beside the big tenant is 29–38 ms, against 72–126 ms on the Mac, and
+  the runs agree within a few milliseconds. The ratio is higher on NVMe
+  because alone is so fast (8.5 ms) — the median moves too, from 4.3 to
+  15.9 ms, so it is not a tail of slow syncs but a cost every write
+  pays beside the big tenant.
+- The big tenant's import ran at 520–690 products/s (240–250 on the Mac).
+  Some writes stopped at level 0's limit (1–2 per run), none was refused
+  with `Busy`, and no read was stale.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

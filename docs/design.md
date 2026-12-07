@@ -3203,7 +3203,12 @@ What remains is the sync itself: timed inside the log, one sync took
 for whatever a flush or a compaction left there. Syncing tables as they
 are written, every MiB (RocksDB's `bytes_per_sync`), gave 3.0 to 3.2 in
 three runs: no clear gain, and not kept. Whether the same holds on Linux,
-where a sync is a flush of the file and not of the drive, is not measured.
+where a sync is a flush of the file and not of the drive, was measured
+next on AWS ([benchmarks](benchmarks.md#neighbours-on-linux-2026-12-07-88)):
+3.4 on a local NVMe SSD and 2.5 on EBS gp3, steady across runs, with
+small tenants' p99 beside the big one at 29–38 ms. Over 2× there too, and
+not from a tail: the median moves as much as the p99, so every write pays
+something beside the big tenant — the next thing to find.
 
 
 ## 15. Behaviour under load
