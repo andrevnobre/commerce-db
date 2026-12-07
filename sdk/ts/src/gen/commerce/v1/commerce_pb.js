@@ -909,8 +909,10 @@ export const Invalidations = /*@__PURE__*/
  * the ad-hoc query"): which tenants and records exist, what a record looks
  * like as stored, what an answer is made from, and what recent writes
  * dropped. A closed set of questions, never a query language: no call
- * takes a key range or a predicate. Every call is logged. It will sit
- * behind its own role once credentials exist; storefronts never need it.
+ * takes a key range or a predicate. Every call is audited once decided —
+ * the credential's name and id, the tenant, what was asked, and the
+ * outcome — refused calls and calls without a credential too; the token
+ * never. Storefronts never need it.
  * Role: inspect, for the tenant named. ListTenants lists the tenants the
  * credential covers; GetStats without a tenant, which adds up every
  * tenant's work, needs a credential over every tenant.
