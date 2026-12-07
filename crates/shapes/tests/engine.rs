@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use catalog::{
     AttributeKind, AttributeValue, Attributes, Catalog, CategoryInput, Facet, FacetCount,
@@ -615,4 +615,35 @@ fn searches_are_computed_on_every_read_and_see_a_write_at_once() {
     let ids: Vec<&str> = after.products.iter().map(|card| card.id.as_str()).collect();
     assert_eq!(ids, ["p2", "p1"]);
     assert_eq!(engine.stats().computed, 2);
+}
+
+#[test]
+fn write_to_visible_is_kept_per_tenant_from_when_the_write_arrived() {
+    let (engine, acme, zeta) = engine(Budget::default());
+    assert_eq!(engine.tenant_stats(acme).write_to_visible, None);
+    let price = |key: &str, amount| {
+        request(
+            key,
+            WriteOp::SetPrice {
+                sku: "p1-G".into(),
+                price: Price {
+                    amount_minor: amount,
+                    currency: "BRL".into(),
+                },
+            },
+        )
+    };
+    // Arrived 50 ms ago: the wait before the engine counts.
+    let received = Instant::now() - Duration::from_millis(50);
+    engine
+        .apply_received(acme, &price("a", 100), received)
+        .unwrap();
+    engine.apply(acme, &price("b", 200)).unwrap();
+    // A retry applies nothing, so it is not a write to be seen.
+    engine.apply(acme, &price("b", 200)).unwrap();
+
+    let seen = engine.tenant_stats(acme).write_to_visible.unwrap();
+    assert_eq!(seen.count(), 2);
+    assert!(seen.max() >= Duration::from_millis(50));
+    assert_eq!(engine.tenant_stats(zeta).write_to_visible, None);
 }

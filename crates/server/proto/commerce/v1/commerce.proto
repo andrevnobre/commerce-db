@@ -683,8 +683,10 @@ message Tag {
 // the ad-hoc query"): which tenants and records exist, what a record looks
 // like as stored, what an answer is made from, and what recent writes
 // dropped. A closed set of questions, never a query language: no call
-// takes a key range or a predicate. Every call is logged. It will sit
-// behind its own role once credentials exist; storefronts never need it.
+// takes a key range or a predicate. Every call is audited once decided —
+// the credential's name and id, the tenant, what was asked, and the
+// outcome — refused calls and calls without a credential too; the token
+// never. Storefronts never need it.
 // Role: inspect, for the tenant named. ListTenants lists the tenants the
 // credential covers; GetStats without a tenant, which adds up every
 // tenant's work, needs a credential over every tenant.
@@ -904,6 +906,34 @@ message TenantStats {
   uint64 budget = 2;
   // Tags whose last change is remembered.
   uint64 remembered = 3;
+  // How long its writes took to be visible to every read, from when the
+  // node received each Apply to its acknowledgement — the closure runs
+  // before it, so nothing is seen stale after. Since the node started;
+  // absent before the tenant's first write. Imports are not counted.
+  optional Latency write_to_visible = 4;
+}
+
+// A distribution of durations, since the node started. Percentiles are
+// within 12.5% of the truth. The buckets only grow: subtract two readings
+// bucket by bucket for what happened between them.
+message Latency {
+  // How many samples.
+  uint64 count = 1;
+  uint64 p50_ns = 2;
+  uint64 p90_ns = 3;
+  uint64 p99_ns = 4;
+  uint64 p999_ns = 5;
+  // The largest, exactly.
+  uint64 max_ns = 6;
+  // The buckets holding a sample, smallest first.
+  repeated LatencyBucket buckets = 7;
+}
+
+message LatencyBucket {
+  // The largest duration the bucket holds.
+  uint64 le_ns = 1;
+  // How many samples it holds.
+  uint64 count = 2;
 }
 
 // ---- Administration ---------------------------------------------------------

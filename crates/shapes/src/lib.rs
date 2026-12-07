@@ -44,6 +44,7 @@ use catalog::{Catalog, Reader, Tag, TenantId, Version};
 use storage::{Snapshot, Storage};
 
 pub use engine::{Budget, Closure, Engine, Explanation, RECENT_CLOSURES, Stats, TenantStats};
+pub use measure::Coarse;
 
 pub use facet_counts::FacetCountsShape;
 pub use get_product::GetProduct;

@@ -43,6 +43,7 @@ export {
   type CategoryRecord,
   type Closure,
   type EngineStats,
+  type Latency,
   type Explanation,
   type ProductRecord,
   type RawEntry,

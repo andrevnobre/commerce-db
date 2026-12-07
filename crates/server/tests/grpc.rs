@@ -2,6 +2,7 @@
 //! port.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use server::proto::admin_client::AdminClient;
 use server::proto::inspection_client::InspectionClient;
@@ -9,7 +10,7 @@ use server::proto::invalidations_client::InvalidationsClient;
 use server::proto::storefront_client::StorefrontClient;
 use server::proto::writes_client::WritesClient;
 use server::proto::{self, write_op::Op};
-use server::{Service, bind};
+use server::{Audit, AuditEntry, Service, bind};
 use storage::MemoryStorage;
 use tonic::Code;
 use tonic::metadata::{Ascii, MetadataValue};
@@ -73,8 +74,16 @@ async fn start() -> Clients {
 /// A server on a free port, with [`ADMIN`] as its first credential, and a
 /// channel to it.
 async fn serve() -> Channel {
+    serve_audited(Arc::new(Recorded::default())).await
+}
+
+/// As [`serve`], recording Inspection calls in `audit`.
+async fn serve_audited(audit: Arc<dyn Audit>) -> Channel {
     let (listener, addr) = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-    let service = Service::on(MemoryStorage::new());
+    let service = Service::audited(
+        shapes::Engine::new(catalog::Catalog::new(MemoryStorage::new())),
+        audit,
+    );
     service.bootstrap(Some(ADMIN)).unwrap();
     tokio::spawn(service.serve(listener));
     Channel::from_shared(format!("http://{addr}"))
@@ -82,6 +91,23 @@ async fn serve() -> Channel {
         .connect()
         .await
         .unwrap()
+}
+
+/// The audit entries a server made, kept for a test to read.
+#[derive(Default)]
+struct Recorded(Mutex<Vec<AuditEntry>>);
+
+impl Audit for Recorded {
+    fn record(&self, entry: &AuditEntry) {
+        self.0.lock().unwrap().push(entry.clone());
+    }
+}
+
+impl Recorded {
+    /// The entries made since the last call.
+    fn take(&self) -> Vec<AuditEntry> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
 }
 
 /// `message` as a call that carries [`ADMIN`], for a service called
@@ -143,7 +169,15 @@ fn in_category(product: &str, category: &str) -> Op {
 /// Tenant acme with size M, roupas > camisetas, p1 and p2 in camisetas with
 /// stock 5, and p1 showing p2.
 async fn storefront() -> (Clients, Vec<u8>) {
-    let mut clients = start().await;
+    storefront_on(start().await).await
+}
+
+/// As [`storefront`], on a server that records Inspection calls in `audit`.
+async fn storefront_audited(audit: Arc<dyn Audit>) -> (Clients, Vec<u8>) {
+    storefront_on(Clients::on(serve_audited(audit).await, ADMIN)).await
+}
+
+async fn storefront_on(mut clients: Clients) -> (Clients, Vec<u8>) {
     clients
         .admin
         .create_tenant(proto::CreateTenantRequest {
@@ -1545,7 +1579,8 @@ fn every_call_of_the_contract_has_a_rule() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
-    let (mut admin, _) = storefront().await;
+    let audit = Arc::new(Recorded::default());
+    let (mut admin, _) = storefront_audited(audit.clone()).await;
     // "inside" is acme, set up by storefront(); "outside" exists but no
     // narrow credential covers it; "ghost" does not exist.
     admin
@@ -1591,8 +1626,27 @@ async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
                     Rule::Listing(needed) => (needed, true),
                 };
                 let allowed = *role == needed && allowed_scope;
+                audit.take();
                 let result = call(clients, rpc, rule, tenant, n).await;
                 let code = result.as_ref().err().map(tonic::Status::code);
+                // Every Inspection call, and only those, leaves one entry
+                // naming its credential and how it ended.
+                let entries = audit.take();
+                if rpc.starts_with("Inspection/") {
+                    assert_eq!(entries.len(), 1, "{rpc} by {role:?}: {entries:?}");
+                    let entry = &entries[0];
+                    assert_eq!(
+                        entry.caller.as_ref().map(|(_, name)| name.as_str()),
+                        Some(format!("{role:?}-{all}").as_str()),
+                        "{rpc}: {entry:?}"
+                    );
+                    assert_eq!(entry.outcome, code.unwrap_or(Code::Ok), "{rpc}: {entry:?}");
+                    if matches!(rule, Rule::Tenant(_)) {
+                        assert_eq!(entry.tenant, tenant, "{rpc}: {entry:?}");
+                    }
+                } else {
+                    assert!(entries.is_empty(), "{rpc}: {entries:?}");
+                }
                 if allowed {
                     assert!(
                         !code.is_some_and(is_auth),
@@ -1616,12 +1670,20 @@ async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
         let mut clients = Clients::with(channel.clone(), token);
         for (rpc, rule) in rules() {
             n += 1;
+            audit.take();
             let result = call(&mut clients, rpc, rule, "acme", n).await;
             assert_eq!(
                 result.as_ref().err().map(tonic::Status::code),
                 Some(Code::Unauthenticated),
                 "{rpc} with {token:?}: {result:?}"
             );
+            // Refused before anyone is known, and audited all the same.
+            let entries = audit.take();
+            if rpc.starts_with("Inspection/") {
+                assert_eq!(entries.len(), 1, "{rpc}: {entries:?}");
+                assert_eq!(entries[0].caller, None);
+                assert_eq!(entries[0].outcome, Code::Unauthenticated);
+            }
         }
     }
 }
@@ -1840,4 +1902,79 @@ async fn the_first_credential_is_made_once() {
             .bootstrap(Some("short"))
             .is_err()
     );
+}
+
+/// The issue's own words (#84): the storefront's credential is refused,
+/// and the audit names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_storefronts_credential_may_not_inspect_and_the_audit_says_who_tried() {
+    let audit = Arc::new(Recorded::default());
+    let (mut admin, _) = storefront_audited(audit.clone()).await;
+    let made = credential(&mut admin, "storefront", &[proto::Role::Read], &["acme"]).await;
+    let mut storefront = Clients::on(admin.channel.clone(), &made.token);
+    let support = credential(&mut admin, "support-console", &[proto::Role::Inspect], &[]).await;
+    let mut support = Clients::on(admin.channel.clone(), &support.token);
+    audit.take();
+
+    let refused = storefront
+        .inspection
+        .get_record(proto::GetRecordRequest {
+            tenant: "acme".into(),
+            kind: proto::RecordKind::Product as i32,
+            id: "p1".into(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::PermissionDenied);
+    support
+        .inspection
+        .get_record(proto::GetRecordRequest {
+            tenant: "acme".into(),
+            kind: proto::RecordKind::Product as i32,
+            id: "p1".into(),
+        })
+        .await
+        .unwrap();
+
+    let entries = audit.take();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let id = made.credential.as_ref().unwrap().id.parse().unwrap();
+    assert_eq!(entries[0].caller, Some((id, "storefront".into())));
+    assert_eq!(entries[0].outcome, Code::PermissionDenied);
+    assert_eq!(entries[1].caller.as_ref().unwrap().1, "support-console");
+    assert_eq!(entries[1].outcome, Code::Ok);
+    for entry in &entries {
+        assert_eq!(entry.call, "get_record");
+        assert_eq!(entry.tenant, "acme");
+        assert_eq!(entry.what, r#"kind=Product id="p1""#);
+        // The token is never written down.
+        assert!(!entry.to_string().contains(&made.token), "{entry}");
+    }
+}
+
+/// Write-to-visible per tenant, as Inspection reports it: counted for
+/// Apply, from when it arrived, and only for its own tenant.
+#[tokio::test(flavor = "multi_thread")]
+async fn inspection_reports_each_tenants_write_to_visible() {
+    let (mut clients, _) = storefront().await;
+    let before = tenant_stats(&mut clients)
+        .await
+        .write_to_visible
+        .map_or(0, |latency| latency.count);
+    for i in 0..5 {
+        clients
+            .writes
+            .apply(price_of("acme", &format!("visible-{i}"), "p1-M", 1_000 + i))
+            .await
+            .unwrap();
+    }
+    let latency = tenant_stats(&mut clients).await.write_to_visible.unwrap();
+    assert_eq!(latency.count, before + 5);
+    assert!(latency.p50_ns > 0 && latency.p50_ns <= latency.p99_ns);
+    assert!(latency.p99_ns <= latency.max_ns);
+    assert_eq!(
+        latency.buckets.iter().map(|b| b.count).sum::<u64>(),
+        latency.count
+    );
+    assert!(latency.buckets.windows(2).all(|w| w[0].le_ns < w[1].le_ns));
 }

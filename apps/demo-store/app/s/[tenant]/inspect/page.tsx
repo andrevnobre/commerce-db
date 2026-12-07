@@ -19,12 +19,13 @@ export default async function Inspect({ params }: { params: Promise<{ tenant: st
   ]);
   const base = `/s/${encodeURIComponent(tenant)}`;
   const reads = stats.hits + stats.misses;
+  const visible = stats.tenant?.writeToVisible;
   return (
     <main>
       <h1>Inspect</h1>
       <p className="muted">
-        Read-only questions for operators, answered by the engine's inspection API. Every call is logged by the
-        server.
+        Read-only questions for operators, answered by the engine's inspection API. Every call is audited by the
+        server: which credential asked, what for, and the answer.
       </p>
 
       <h2>Engine</h2>
@@ -42,6 +43,15 @@ export default async function Inspect({ params }: { params: Promise<{ tenant: st
             {stats.tenant?.kept ?? 0} / {stats.tenant?.budget ?? 0} answers
           </span>
           <span className="muted">{stats.tenant?.remembered ?? 0} tag changes remembered</span>
+        </div>
+        <div className="card">
+          <span className="muted">this store's writes visible in (p99)</span>
+          <span className="title">{visible ? ms(visible.p99Ms) : "—"}</span>
+          <span className="muted">
+            {visible
+              ? `${visible.count} writes · p50 ${ms(visible.p50Ms)} · max ${ms(visible.maxMs)}`
+              : "no writes since the server started"}
+          </span>
         </div>
         <div className="card">
           <span className="muted">closures (all stores)</span>

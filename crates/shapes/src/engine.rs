@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use catalog::{Ack, Catalog, Observer, Request, Tag, TenantId, Version};
+use measure::Coarse;
 use storage::Storage;
 
 use crate::store::{Answers, Inserted, Key, Output};
@@ -90,6 +91,10 @@ struct Shared {
 /// One tenant's answers and the answers being computed.
 struct Tenant {
     state: Mutex<TenantState>,
+    /// How long its writes took to be visible, since the node started:
+    /// made on its first write, so a tenant that never writes costs
+    /// nothing. Its own lock, so recording never waits on reads.
+    visible: Mutex<Option<Box<Coarse>>>,
 }
 
 struct TenantState {
@@ -130,7 +135,7 @@ pub struct Explanation {
 }
 
 /// One tenant's share of the engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantStats {
     /// Answers kept.
     pub kept: usize,
@@ -138,6 +143,10 @@ pub struct TenantStats {
     pub budget: usize,
     /// Tags whose last change is remembered, to keep stale answers out.
     pub remembered: usize,
+    /// How long its writes took to be visible to every read, since the
+    /// node started; `None` before its first write. See
+    /// [`Engine::apply_received`].
+    pub write_to_visible: Option<Coarse>,
 }
 
 /// An answer being computed: those who want it wait until it is done.
@@ -240,7 +249,31 @@ impl<S: Storage> Engine<S> {
     /// Applies a request, as [`Catalog::apply`]. Once it returns, no read
     /// gets an answer it changed.
     pub fn apply(&self, tenant: TenantId, request: &Request) -> Result<Ack> {
-        Ok(self.catalog.apply(tenant, request)?)
+        self.apply_received(tenant, request, Instant::now())
+    }
+
+    /// Applies a request that arrived at `received`, and records for the
+    /// tenant how long it took to be visible: the closure runs before this
+    /// returns, so from `received` to now is the write's write-to-visible
+    /// latency as the node sees it (`docs/design.md` §5.1) — waiting for
+    /// the tenant's write lock, the durable write and the closure. A
+    /// retry's answer applied nothing and is not counted, nor is a failed
+    /// request.
+    pub fn apply_received(
+        &self,
+        tenant: TenantId,
+        request: &Request,
+        received: Instant,
+    ) -> Result<Ack> {
+        let ack = self.catalog.apply(tenant, request)?;
+        if !ack.replayed {
+            let took = received.elapsed();
+            let state = self.shared.tenant(tenant);
+            lock(&state.visible)
+                .get_or_insert_with(Box::default)
+                .record(took);
+        }
+        Ok(ack)
     }
 
     /// Answers shape `Sh` for `tenant`: from its materialized answer if one
@@ -363,11 +396,13 @@ impl<S: Storage> Engine<S> {
     /// `tenant`'s share of the engine.
     pub fn tenant_stats(&self, tenant: TenantId) -> TenantStats {
         let tenant = self.shared.tenant(tenant);
+        let write_to_visible = lock(&tenant.visible).as_deref().cloned();
         let state = lock(&tenant.state);
         TenantStats {
             kept: state.answers.len(),
             budget: state.answers.budget(),
             remembered: state.answers.remembered(),
+            write_to_visible,
         }
     }
 
@@ -442,6 +477,7 @@ impl Shared {
                     flights: HashMap::new(),
                     closures: VecDeque::new(),
                 }),
+                visible: Mutex::new(None),
             })
         }))
     }

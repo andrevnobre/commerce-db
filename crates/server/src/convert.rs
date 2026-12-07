@@ -531,7 +531,28 @@ pub(crate) fn stats(
             kept: t.kept as u64,
             budget: t.budget as u64,
             remembered: t.remembered as u64,
+            write_to_visible: t.write_to_visible.as_ref().map(latency),
         }),
+    }
+}
+
+fn latency(distribution: &shapes::Coarse) -> proto::Latency {
+    let nanos = |d: std::time::Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+    let at = |quantile| nanos(distribution.quantile(quantile));
+    proto::Latency {
+        count: distribution.count(),
+        p50_ns: at(0.5),
+        p90_ns: at(0.9),
+        p99_ns: at(0.99),
+        p999_ns: at(0.999),
+        max_ns: nanos(distribution.max()),
+        buckets: distribution
+            .buckets()
+            .map(|(le, count)| proto::LatencyBucket {
+                le_ns: nanos(le),
+                count,
+            })
+            .collect(),
     }
 }
 
