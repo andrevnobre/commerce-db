@@ -122,6 +122,22 @@ it("works against the server", { skip: !addr && "set COMMERCEDB_ADDR to a runnin
     assert.equal(reset.inEffect.maxAnswers, 10_000);
     assert.equal((await conn.getTenant(tenant)).changedAt, reset.changedAt);
 
+    // A full store may not add, but may still change a price.
+    await conn.setTenantSettings(tenant, { maxStoredBytes: 1 });
+    await assert.rejects(
+      store.apply(undefined, op.putCategory({ id: "bones", name: "Bonés", slug: "bones" })),
+      (error) => {
+        assert.ok(error instanceof CommerceDbError);
+        assert.equal(error.code, Code.ResourceExhausted);
+        assert.deepEqual(error.quotaExceeded, { quota: "storedBytes", retryAfterMs: 0 });
+        return true;
+      },
+    );
+    await store.setPrice("CB-M", { amountMinor: 4190, currency: "BRL" });
+    const usage = (await inspector.stats(tenant)).tenant?.usage;
+    assert.ok(usage && usage.storedBytes > 0 && usage.refusedForBytes === 1 && usage.maxStoredBytes === 1);
+    await conn.setTenantSettings(tenant, {});
+
     // Without a credential, nothing goes through.
     const anonymous = connect(addr!);
     try {

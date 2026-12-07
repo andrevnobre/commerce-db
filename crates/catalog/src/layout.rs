@@ -20,6 +20,11 @@ fn key(space: impl Into<Space>, record: RecordType) -> Key {
     Key::new(space.into()).u64(record.number())
 }
 
+/// The prefix every key of `tenant` starts with.
+pub(crate) fn tenant_space(tenant: TenantId) -> Vec<u8> {
+    Key::new(Space::Tenant(tenant)).finish()
+}
+
 // ---- System space -----------------------------------------------------------
 
 pub(crate) fn tenant(id: TenantId) -> Vec<u8> {

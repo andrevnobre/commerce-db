@@ -335,6 +335,29 @@ pub enum WriteOp {
     Unlink(Unlink),
 }
 
+impl WriteOp {
+    /// Whether it may add data: refused for a tenant at its storage quota.
+    /// The others change a value in place or remove data, so a full shop
+    /// can still change a price, a stock or a name, and delete.
+    pub fn may_add_data(&self) -> bool {
+        match self {
+            WriteOp::UpsertProduct(_)
+            | WriteOp::PutCategory(_)
+            | WriteOp::DefineAttribute { .. }
+            | WriteOp::AddEnumValue { .. }
+            | WriteOp::Link(_) => true,
+            WriteOp::DeleteProduct { .. }
+            | WriteOp::SetPrice { .. }
+            | WriteOp::AdjustStock { .. }
+            | WriteOp::SetAvailability { .. }
+            | WriteOp::MoveCategory { .. }
+            | WriteOp::DeleteCategory { .. }
+            | WriteOp::RenameEnumValue { .. }
+            | WriteOp::Unlink(_) => false,
+        }
+    }
+}
+
 /// An edge to create.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {

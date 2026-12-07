@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::io;
+use std::ops::Bound;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -12,7 +13,7 @@ use super::cache::BlockCache;
 use super::format::{BLOCK_TRAILER_LEN, FOOTER_LEN, Footer, Handle, check_block};
 use super::{Entry, compare};
 use crate::vfs::File;
-use crate::{Error, Result, SeqNo};
+use crate::{Error, KeyRange, Result, SeqNo};
 
 /// An open table: its index and filter in memory, its blocks on disk.
 #[derive(Debug)]
@@ -116,6 +117,31 @@ impl Table {
                 .iter()
                 .map(|entry| entry.key.len() + std::mem::size_of::<IndexEntry>())
                 .sum::<usize>()
+    }
+
+    /// Bytes of the data blocks that may hold keys in `range`, from the
+    /// index alone: exact but for the blocks at either end, which may hold
+    /// keys outside it too.
+    pub fn approximate_size(&self, range: &KeyRange) -> u64 {
+        // Block i holds the keys after block i-1's last and up to its own.
+        let first = match range.start() {
+            Bound::Included(start) => self.index.partition_point(|e| e.key < *start),
+            Bound::Excluded(start) => self.index.partition_point(|e| e.key <= *start),
+            Bound::Unbounded => 0,
+        };
+        // The first block whose predecessor ends at or past the end.
+        let past = match range.end() {
+            Bound::Included(end) => self.index.partition_point(|e| e.key <= *end) + 1,
+            Bound::Excluded(end) => self.index.partition_point(|e| e.key < *end) + 1,
+            Bound::Unbounded => self.index.len(),
+        }
+        .min(self.index.len());
+        self.index
+            .get(first..past)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| entry.handle.len + BLOCK_TRAILER_LEN as u64)
+            .sum()
     }
 
     /// Whether the table may hold a version of `key`. `false` is certain.

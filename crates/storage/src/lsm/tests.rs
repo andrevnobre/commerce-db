@@ -646,3 +646,81 @@ fn bulk_writes_stop_first_and_never_hold_up_typed_ones() {
     let stats = storage.stats().unwrap();
     assert_eq!((stats.stalls.stopped, stats.stalls.delayed), (1, 1));
 }
+
+/// What a quota on stored bytes reads (#86): each of three tenants' size,
+/// from the indexes, within two blocks per table of its live keys and
+/// values once compacted, and counting the old versions compaction has
+/// not removed yet.
+#[test]
+fn approximate_size_follows_each_range_within_a_block_per_end_per_table() {
+    let dir = TempDir::new().unwrap();
+    let options = LsmOptions {
+        memtable_size: 64 * 1024,
+        table: TableOptions {
+            block_size: 1024,
+            ..TableOptions::default()
+        },
+        background: false,
+        ..LsmOptions::default()
+    };
+    let storage = open_with(&dir, options);
+    // Tenant 2 holds ten times what 1 and 3 hold.
+    let sizes = [(b'1', 200), (b'2', 2_000), (b'3', 200)];
+    // In batches of 100: one sync each.
+    let write = |prefix: &str, count: usize, value: u8| {
+        for chunk in (0..count).collect::<Vec<_>>().chunks(100) {
+            let mut batch = WriteBatch::new();
+            for i in chunk {
+                batch
+                    .put(format!("{prefix}/product/{i:06}"), vec![value; 100])
+                    .unwrap();
+            }
+            storage.write(batch).unwrap();
+        }
+    };
+    for &(tenant, count) in &sizes {
+        write(&(tenant as char).to_string(), count, b'v');
+    }
+    let range = |tenant: u8| KeyRange::prefix(vec![tenant, b'/']);
+    let exact = |storage: &LsmStorage, tenant| {
+        scan(
+            &storage.snapshot().unwrap(),
+            range(tenant),
+            Direction::Forward,
+        )
+        .iter()
+        .map(|(k, v)| (k.len() + v.len()) as u64)
+        .sum::<u64>()
+    };
+
+    storage.compact().unwrap();
+    let tables_now = storage.stats().unwrap().tables.iter().sum::<usize>() as u64;
+    for &(tenant, _) in &sizes {
+        let truth = exact(&storage, tenant);
+        let estimate = storage.approximate_size(&range(tenant)).unwrap();
+        // Prefix compression makes blocks smaller than the raw bytes, and
+        // each block carries a trailer and restart points.
+        let slack = 2 * 1024 * tables_now + truth / 10;
+        assert!(
+            estimate.abs_diff(truth) <= slack,
+            "tenant {}: estimate {estimate}, exact {truth}, slack {slack}",
+            tenant as char
+        );
+    }
+    // The big tenant reads as about ten times a small one.
+    let big = storage.approximate_size(&range(b'2')).unwrap();
+    let small = storage.approximate_size(&range(b'1')).unwrap();
+    assert!((7..=13).contains(&(big / small)), "{big} vs {small}");
+
+    // Rewriting every key doubles what is kept until compaction.
+    write("1", 200, b'w');
+    let before = storage.approximate_size(&range(b'1')).unwrap();
+    assert!(before > small * 3 / 2, "{before} vs {small}");
+    storage.compact().unwrap();
+    // Compaction only removes the old versions where it merges them with
+    // the new: what it has not reached still takes room, and counts.
+    let after = storage.approximate_size(&range(b'1')).unwrap();
+    assert!(after <= before, "{after} vs {before}");
+    // A range nothing is in is empty, but for the blocks at its edge.
+    assert!(storage.approximate_size(&range(b'9')).unwrap() <= 2 * 1024 * tables_now);
+}

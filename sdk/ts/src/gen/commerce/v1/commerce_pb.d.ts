@@ -2074,6 +2074,12 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
      */
     value: TenantSuspended;
     case: "tenantSuspended";
+  } | {
+    /**
+     * @generated from field: commerce.v1.QuotaExceeded quota_exceeded = 4;
+     */
+    value: QuotaExceeded;
+    case: "quotaExceeded";
   } | { case: undefined; value?: undefined };
 };
 
@@ -2082,6 +2088,42 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
  * Use `create(ErrorDetailSchema)` to create a new message.
  */
 export declare const ErrorDetailSchema: GenMessage<ErrorDetail>;
+
+/**
+ * The tenant is over a quota: the call failed with RESOURCE_EXHAUSTED.
+ * For the write rate, the same request goes through after retry_after_ms;
+ * for stored bytes, once the tenant deletes data or is given more room —
+ * meanwhile, writes that only change values in place or remove data
+ * (prices, stock, availability, deletes, unlinks, moves and renames) still
+ * go through.
+ *
+ * @generated from message commerce.v1.QuotaExceeded
+ */
+export declare type QuotaExceeded = Message<"commerce.v1.QuotaExceeded"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * @generated from field: commerce.v1.Quota quota = 2;
+   */
+  quota: Quota;
+
+  /**
+   * How long to wait before sending the request again; 0 when waiting
+   * alone will not help.
+   *
+   * @generated from field: uint64 retry_after_ms = 3;
+   */
+  retryAfterMs: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.QuotaExceeded.
+ * Use `create(QuotaExceededSchema)` to create a new message.
+ */
+export declare const QuotaExceededSchema: GenMessage<QuotaExceeded>;
 
 /**
  * The tenant is suspended: its Storefront and Writes calls fail with
@@ -2986,6 +3028,13 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
    * @generated from field: optional commerce.v1.Latency write_to_visible = 4;
    */
   writeToVisible?: Latency | undefined;
+
+  /**
+   * What it uses of its quotas.
+   *
+   * @generated from field: commerce.v1.TenantUsage usage = 5;
+   */
+  usage?: TenantUsage | undefined;
 };
 
 /**
@@ -2993,6 +3042,64 @@ export declare type TenantStats = Message<"commerce.v1.TenantStats"> & {
  * Use `create(TenantStatsSchema)` to create a new message.
  */
 export declare const TenantStatsSchema: GenMessage<TenantStats>;
+
+/**
+ * @generated from message commerce.v1.TenantUsage
+ */
+export declare type TenantUsage = Message<"commerce.v1.TenantUsage"> & {
+  /**
+   * About how many bytes its data takes in storage: older versions not
+   * yet compacted away included, and within a block or two per table file
+   * of the truth. Measured at most a second ago.
+   *
+   * @generated from field: uint64 stored_bytes = 1;
+   */
+  storedBytes: bigint;
+
+  /**
+   * Its quotas in effect; not set: no limit.
+   *
+   * @generated from field: optional uint64 max_stored_bytes = 2;
+   */
+  maxStoredBytes?: bigint | undefined;
+
+  /**
+   * @generated from field: optional uint64 max_write_rate = 3;
+   */
+  maxWriteRate?: bigint | undefined;
+
+  /**
+   * Operations it may write at once now; negative while it pays back a
+   * request larger than a second's worth. 0 with no rate quota.
+   *
+   * @generated from field: int64 write_tokens = 4;
+   */
+  writeTokens: bigint;
+
+  /**
+   * Since the node started: Apply calls refused for the write rate, calls
+   * refused for stored bytes, and the time Import chunks waited.
+   *
+   * @generated from field: uint64 refused_for_rate = 5;
+   */
+  refusedForRate: bigint;
+
+  /**
+   * @generated from field: uint64 refused_for_bytes = 6;
+   */
+  refusedForBytes: bigint;
+
+  /**
+   * @generated from field: uint64 import_waited_ms = 7;
+   */
+  importWaitedMs: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.TenantUsage.
+ * Use `create(TenantUsageSchema)` to create a new message.
+ */
+export declare const TenantUsageSchema: GenMessage<TenantUsage>;
 
 /**
  * A distribution of durations, since the node started. Percentiles are
@@ -3327,6 +3434,25 @@ export declare type TenantSettings = Message<"commerce.v1.TenantSettings"> & {
    * @generated from field: optional uint64 max_answers = 1;
    */
   maxAnswers?: bigint | undefined;
+
+  /**
+   * Most write operations a second, from 1 to 1,000,000: an Apply of n
+   * operations takes n, refused with RESOURCE_EXHAUSTED over it; an Import
+   * chunk's operations wait their turn instead. A burst of one second's
+   * worth goes at once. Not set: no limit.
+   *
+   * @generated from field: optional uint64 max_write_rate = 2;
+   */
+  maxWriteRate?: bigint | undefined;
+
+  /**
+   * Most bytes it may store, from 1 to 2^50, as the storage estimates its
+   * data (TenantUsage.stored_bytes). At or over it, writes that may add
+   * data are refused with RESOURCE_EXHAUSTED. Not set: no limit.
+   *
+   * @generated from field: optional uint64 max_stored_bytes = 3;
+   */
+  maxStoredBytes?: bigint | undefined;
 };
 
 /**
@@ -3480,6 +3606,35 @@ export enum AttributeKind {
  * Describes the enum commerce.v1.AttributeKind.
  */
 export declare const AttributeKindSchema: GenEnum<AttributeKind>;
+
+/**
+ * @generated from enum commerce.v1.Quota
+ */
+export enum Quota {
+  /**
+   * @generated from enum value: QUOTA_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Operations a second, from TenantSettings.max_write_rate.
+   *
+   * @generated from enum value: QUOTA_WRITE_RATE = 1;
+   */
+  WRITE_RATE = 1,
+
+  /**
+   * Bytes stored, from TenantSettings.max_stored_bytes.
+   *
+   * @generated from enum value: QUOTA_STORED_BYTES = 2;
+   */
+  STORED_BYTES = 2,
+}
+
+/**
+ * Describes the enum commerce.v1.Quota.
+ */
+export declare const QuotaSchema: GenEnum<Quota>;
 
 /**
  * @generated from enum commerce.v1.RecordKind

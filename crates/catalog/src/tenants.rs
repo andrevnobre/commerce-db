@@ -28,6 +28,12 @@ use crate::{Error, History, Result, layout, stored};
 /// sensible budget.
 pub const MAX_ANSWERS_SETTING: u64 = 1_000_000;
 
+/// The highest write rate a tenant may be given, in operations a second.
+pub const MAX_WRITE_RATE_SETTING: u64 = 1_000_000;
+
+/// The most bytes a tenant may be given: 1 PiB, a typo guard.
+pub const MAX_STORED_BYTES_SETTING: u64 = 1 << 50;
+
 /// A tenant as the system space holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tenant {
@@ -59,6 +65,12 @@ pub enum TenantStatus {
 pub struct TenantSettings {
     /// Most answers it may keep, up to [`MAX_ANSWERS_SETTING`].
     pub max_answers: Option<u64>,
+    /// Most write operations a second, from 1 to
+    /// [`MAX_WRITE_RATE_SETTING`]: its write quota.
+    pub max_write_rate: Option<u64>,
+    /// Most bytes it may store, from 1 to [`MAX_STORED_BYTES_SETTING`]: its
+    /// storage quota, as [`Catalog::stored_bytes`] counts.
+    pub max_stored_bytes: Option<u64>,
 }
 
 impl<S: Storage> Catalog<S> {
@@ -76,6 +88,8 @@ impl<S: Storage> Catalog<S> {
                 status: stored::TenantStatus::Active.into(),
                 max_answers: None,
                 changed_at: tx.allocate(RecordType::ConfigVersion)?,
+                max_write_rate: None,
+                max_stored_bytes: None,
             };
             tx.put(layout::tenant(id), &record)?;
             tx.put(
@@ -122,8 +136,30 @@ impl<S: Storage> Catalog<S> {
                 "max_answers must be at most {MAX_ANSWERS_SETTING}, got {max}"
             )));
         }
+        for (setting, value, most) in [
+            (
+                "max_write_rate",
+                settings.max_write_rate,
+                MAX_WRITE_RATE_SETTING,
+            ),
+            (
+                "max_stored_bytes",
+                settings.max_stored_bytes,
+                MAX_STORED_BYTES_SETTING,
+            ),
+        ] {
+            if let Some(value) = value
+                && !(1..=most).contains(&value)
+            {
+                return Err(Error::Invalid(format!(
+                    "{setting} must be from 1 to {most}, got {value}"
+                )));
+            }
+        }
         self.change_tenant(name, |record| {
             record.max_answers = settings.max_answers;
+            record.max_write_rate = settings.max_write_rate;
+            record.max_stored_bytes = settings.max_stored_bytes;
         })
     }
 
@@ -137,6 +173,16 @@ impl<S: Storage> Catalog<S> {
             }
             .into();
         })
+    }
+
+    /// About how many bytes `tenant`'s data takes in storage: its key
+    /// range, as [`Storage::approximate_size`] counts it — older versions
+    /// not yet compacted away included, and off by a block at each end of
+    /// the range per table. What a storage quota counts. Reads no data.
+    pub fn stored_bytes(&self, tenant: TenantId) -> Result<u64> {
+        Ok(self
+            .storage()
+            .approximate_size(&storage::KeyRange::prefix(layout::tenant_space(tenant)))?)
     }
 
     /// The node's config version: how many changes to tenant records it
@@ -241,6 +287,8 @@ fn tenant(id: TenantId, record: stored::TenantRecord) -> Result<Tenant> {
         status,
         settings: TenantSettings {
             max_answers: record.max_answers,
+            max_write_rate: record.max_write_rate,
+            max_stored_bytes: record.max_stored_bytes,
         },
         changed_at: record.changed_at,
     })

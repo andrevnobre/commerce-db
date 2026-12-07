@@ -72,6 +72,47 @@ pub(crate) fn suspended(tenant: &str) -> Status {
     )
 }
 
+/// What a quota refusal names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Over {
+    Rate(std::time::Duration),
+    Bytes { stored: u64, quota: u64 },
+}
+
+/// A call over one of its tenant's quotas.
+pub(crate) fn over_quota(tenant: &str, over: Over) -> Status {
+    let (quota, wait, message) = match over {
+        Over::Rate(wait) => (
+            proto::Quota::WriteRate,
+            wait,
+            format!(
+                "tenant {tenant:?} is over its write rate: retry in {} ms",
+                wait.as_millis().max(1)
+            ),
+        ),
+        Over::Bytes { stored, quota } => (
+            proto::Quota::StoredBytes,
+            std::time::Duration::ZERO,
+            format!(
+                "tenant {tenant:?} stores {stored} bytes, at or over its quota of {quota}: \
+                 only writes that change values in place or remove data go through"
+            ),
+        ),
+    };
+    let detail = proto::ErrorDetail {
+        op_index: None,
+        reason: Some(proto::error_detail::Reason::QuotaExceeded(
+            proto::QuotaExceeded {
+                tenant: tenant.to_owned(),
+                quota: quota as i32,
+                // Rounded up, so a client that waits this long gets in.
+                retry_after_ms: u64::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(u64::MAX),
+            },
+        )),
+    };
+    with_detail(Code::ResourceExhausted, message, &detail)
+}
+
 /// The type URL of an [`ErrorDetail`](proto::ErrorDetail) in an `Any`.
 pub(crate) const ERROR_DETAIL_TYPE: &str = "type.googleapis.com/commerce.v1.ErrorDetail";
 

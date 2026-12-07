@@ -36,7 +36,7 @@ export {
   type Tenant,
   type TenantSettings,
 } from "./client.ts";
-export { Code, CommerceDbError, type InsufficientStock } from "./errors.ts";
+export { Code, CommerceDbError, type InsufficientStock, type QuotaExceeded } from "./errors.ts";
 export {
   Inspector,
   type AttributeRecord,
@@ -44,6 +44,7 @@ export {
   type Closure,
   type EngineStats,
   type Latency,
+  type TenantUsage,
   type Explanation,
   type ProductRecord,
   type RawEntry,

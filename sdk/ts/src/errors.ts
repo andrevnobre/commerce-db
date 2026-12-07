@@ -1,5 +1,5 @@
 import { Code, ConnectError } from "@connectrpc/connect";
-import { ErrorDetailSchema } from "./gen/commerce/v1/commerce_pb.js";
+import { ErrorDetailSchema, Quota } from "./gen/commerce/v1/commerce_pb.js";
 import { toNumber } from "./convert.ts";
 
 export { Code };
@@ -9,6 +9,13 @@ export interface InsufficientStock {
   sku: string;
   /** The stock before the refused decrease. */
   stock: number;
+}
+
+/** Which quota a call went over (`ResourceExhausted`). */
+export interface QuotaExceeded {
+  quota: "writeRate" | "storedBytes";
+  /** How long to wait before sending the same call again; 0 when waiting alone will not help. */
+  retryAfterMs: number;
 }
 
 /** A call the server refused or could not complete. */
@@ -25,6 +32,8 @@ export class CommerceDbError extends Error {
   readonly insufficientStock: InsufficientStock | undefined;
   /** Whether the call's tenant is suspended. */
   readonly tenantSuspended: boolean;
+  /** Set when the tenant is over a quota. */
+  readonly quotaExceeded: QuotaExceeded | undefined;
 
   constructor(
     code: Code,
@@ -32,6 +41,7 @@ export class CommerceDbError extends Error {
     opIndex?: number,
     insufficientStock?: InsufficientStock,
     tenantSuspended = false,
+    quotaExceeded?: QuotaExceeded,
   ) {
     super(`commerce-db: ${Code[code]}: ${message}`);
     this.name = "CommerceDbError";
@@ -39,6 +49,7 @@ export class CommerceDbError extends Error {
     this.opIndex = opIndex;
     this.insufficientStock = insufficientStock;
     this.tenantSuspended = tenantSuspended;
+    this.quotaExceeded = quotaExceeded;
   }
 
   /** Whether the same call may succeed later. */
@@ -52,11 +63,16 @@ export function convert(error: unknown): unknown {
   if (!(error instanceof ConnectError)) return error;
   const [detail] = error.findDetails(ErrorDetailSchema);
   const stock = detail?.reason.case === "insufficientStock" ? detail.reason.value : undefined;
+  const quota = detail?.reason.case === "quotaExceeded" ? detail.reason.value : undefined;
   return new CommerceDbError(
     error.code,
     error.rawMessage,
     detail?.opIndex,
     stock && { sku: stock.sku, stock: toNumber(stock.stock) },
     detail?.reason.case === "tenantSuspended",
+    quota && {
+      quota: quota.quota === Quota.WRITE_RATE ? "writeRate" : "storedBytes",
+      retryAfterMs: toNumber(quota.retryAfterMs),
+    },
   );
 }

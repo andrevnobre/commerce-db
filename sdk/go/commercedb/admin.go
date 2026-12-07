@@ -12,6 +12,13 @@ type TenantSettings struct {
 	// MaxAnswers is the most answers the tenant may keep in memory, up to
 	// 1,000,000.
 	MaxAnswers *uint64
+	// MaxWriteRate is its write quota, in operations a second (1 to
+	// 1,000,000): an Apply over it fails with ResourceExhausted, an import
+	// waits. Nil: no limit.
+	MaxWriteRate *uint64
+	// MaxStoredBytes is its storage quota (1 to 2^50): at or over it,
+	// writes that may add data fail with ResourceExhausted. Nil: no limit.
+	MaxStoredBytes *uint64
 }
 
 // Tenant is a tenant as the server holds it.
@@ -40,8 +47,12 @@ func (c *Conn) GetTenant(ctx context.Context, name string) (*Tenant, error) {
 // a tenant already has changes nothing, so it is retried like a read.
 func (c *Conn) SetTenantSettings(ctx context.Context, name string, settings TenantSettings) (*Tenant, error) {
 	request := &pb.SetTenantSettingsRequest{
-		Name:     name,
-		Settings: &pb.TenantSettings{MaxAnswers: settings.MaxAnswers},
+		Name: name,
+		Settings: &pb.TenantSettings{
+			MaxAnswers:     settings.MaxAnswers,
+			MaxWriteRate:   settings.MaxWriteRate,
+			MaxStoredBytes: settings.MaxStoredBytes,
+		},
 	}
 	return c.admin1(ctx, func(ctx context.Context) (*pb.TenantInfo, error) {
 		return c.admin.SetTenantSettings(ctx, request)
@@ -82,7 +93,11 @@ func (c *Conn) admin1(ctx context.Context, call func(context.Context) (*pb.Tenan
 
 func tenantOut(info *pb.TenantInfo) *Tenant {
 	settings := func(s *pb.TenantSettings) TenantSettings {
-		return TenantSettings{MaxAnswers: s.MaxAnswers}
+		return TenantSettings{
+			MaxAnswers:     s.MaxAnswers,
+			MaxWriteRate:   s.MaxWriteRate,
+			MaxStoredBytes: s.MaxStoredBytes,
+		}
 	}
 	return &Tenant{
 		Name:          info.GetName(),

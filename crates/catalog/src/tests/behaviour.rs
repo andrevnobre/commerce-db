@@ -75,6 +75,7 @@ fn tenant_settings_change_and_take_config_versions() {
 
     let set = TenantSettings {
         max_answers: Some(50),
+        ..TenantSettings::default()
     };
     let changed = catalog.set_tenant_settings("acme", set).unwrap();
     assert_eq!((changed.settings, changed.changed_at), (set, 3));
@@ -115,11 +116,28 @@ fn tenant_settings_change_and_take_config_versions() {
     ));
     let too_many = TenantSettings {
         max_answers: Some(crate::MAX_ANSWERS_SETTING + 1),
+        ..TenantSettings::default()
     };
     assert!(matches!(
         catalog.set_tenant_settings("acme", too_many),
         Err(Error::Invalid(_))
     ));
+    // A quota of 0 would refuse everything: suspend the tenant instead.
+    for bad in [
+        TenantSettings {
+            max_write_rate: Some(0),
+            ..TenantSettings::default()
+        },
+        TenantSettings {
+            max_stored_bytes: Some(crate::MAX_STORED_BYTES_SETTING + 1),
+            ..TenantSettings::default()
+        },
+    ] {
+        assert!(matches!(
+            catalog.set_tenant_settings("acme", bad),
+            Err(Error::Invalid(_))
+        ));
+    }
     assert_eq!(catalog.config_version().unwrap(), 5);
 }
 
@@ -155,6 +173,8 @@ fn tenant_settings_survive_a_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let set = TenantSettings {
         max_answers: Some(7),
+        max_write_rate: Some(50),
+        max_stored_bytes: Some(1 << 20),
     };
     let before = {
         let catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());

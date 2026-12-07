@@ -50,7 +50,10 @@ pub use import::{Import, ImportMode, ImportSummary, MAX_CHUNK_OPS};
 pub use inspect::{MAX_RECORDS_PAGE, RawEntry, RecordKind, RecordSummary};
 pub use keys::TenantId;
 pub use model::*;
-pub use tenants::{MAX_ANSWERS_SETTING, Tenant, TenantSettings, TenantStatus};
+pub use tenants::{
+    MAX_ANSWERS_SETTING, MAX_STORED_BYTES_SETTING, MAX_WRITE_RATE_SETTING, Tenant, TenantSettings,
+    TenantStatus,
+};
 pub use writes::Applied;
 
 /// What can go wrong reading or writing the catalog.

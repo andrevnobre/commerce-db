@@ -169,6 +169,17 @@ impl Memtable {
         (found.key == key).then(|| value.clone())
     }
 
+    /// Bytes of the versions in `range`, with their overhead, as
+    /// [`Memtable::size`] counts them.
+    pub(super) fn size_of(&self, range: &KeyRange) -> u64 {
+        self.read()
+            .range(bounds(range))
+            .map(|(key, value)| {
+                (key.key.len() + value.as_ref().map_or(0, Bytes::len) + OVERHEAD) as u64
+            })
+            .sum()
+    }
+
     /// Whether it holds any version of `key`.
     pub(super) fn holds(&self, key: &[u8]) -> bool {
         self.get(key, SeqNo::new(u64::MAX)).is_some()

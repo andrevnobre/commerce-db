@@ -510,7 +510,7 @@ pub(crate) fn closure(closure: &shapes::Closure, history: History) -> proto::Clo
 
 pub(crate) fn stats(
     stats: &shapes::Stats,
-    tenant: Option<shapes::TenantStats>,
+    tenant: Option<(shapes::TenantStats, proto::TenantUsage)>,
     config_version: u64,
 ) -> proto::EngineStats {
     proto::EngineStats {
@@ -527,7 +527,8 @@ pub(crate) fn stats(
         closure_ns: u64::try_from(stats.closure_time.as_nanos()).unwrap_or(u64::MAX),
         cleared: stats.cleared,
         computed: stats.computed,
-        tenant: tenant.map(|t| proto::TenantStats {
+        tenant: tenant.map(|(t, usage)| proto::TenantStats {
+            usage: Some(usage),
             kept: t.kept as u64,
             budget: t.budget as u64,
             remembered: t.remembered as u64,
@@ -606,6 +607,8 @@ pub(crate) fn from_tenant_status(status: i32) -> Result<catalog::TenantStatus, F
 pub(crate) fn tenant_settings(settings: catalog::TenantSettings) -> proto::TenantSettings {
     proto::TenantSettings {
         max_answers: settings.max_answers,
+        max_write_rate: settings.max_write_rate,
+        max_stored_bytes: settings.max_stored_bytes,
     }
 }
 
@@ -615,6 +618,8 @@ pub(crate) fn from_tenant_settings(
     let settings = settings.unwrap_or_default();
     catalog::TenantSettings {
         max_answers: settings.max_answers,
+        max_write_rate: settings.max_write_rate,
+        max_stored_bytes: settings.max_stored_bytes,
     }
 }
 

@@ -62,6 +62,12 @@ pub(crate) struct TenantRecord {
     /// The config version of the last change; 0 before #82.
     #[prost(uint64, tag = "4")]
     pub changed_at: u64,
+    /// Operations a second; unset: the node's default (#86).
+    #[prost(uint64, optional, tag = "5")]
+    pub max_write_rate: Option<u64>,
+    /// Bytes; unset: the node's default (#86).
+    #[prost(uint64, optional, tag = "6")]
+    pub max_stored_bytes: Option<u64>,
 }
 
 /// A tenant's status. Active is 0, so that a record without one is active.

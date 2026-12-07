@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/andrevnobre/commerce-db/sdk/go/commercedb"
+	pb "github.com/andrevnobre/commerce-db/sdk/go/commercev1"
 )
 
 // TestAgainstTheServer runs against a real server at $COMMERCEDB_ADDR, as
@@ -175,6 +176,25 @@ func TestAgainstTheServer(t *testing.T) {
 	got, err := conn.GetTenant(ctx, tenant)
 	if err != nil || got.Suspended || *got.Settings.MaxAnswers != 1 {
 		t.Fatalf("tenant %+v, %v", got, err)
+	}
+
+	// A full store may not add, but may still change a price.
+	if _, err := conn.SetTenantSettings(ctx, tenant, commercedb.TenantSettings{MaxStoredBytes: &one}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Apply(ctx, "", commercedb.PutCategory(commercedb.Category{ID: "bones", Name: "Bonés", Slug: "bones"}))
+	if !errors.As(err, &e) || e.Code != codes.ResourceExhausted || e.QuotaExceeded == nil ||
+		e.QuotaExceeded.Quota != pb.Quota_QUOTA_STORED_BYTES {
+		t.Fatalf("full: %v (%+v)", err, e)
+	}
+	if _, err := store.Apply(ctx, "", commercedb.SetPrice("CB-M", commercedb.Price{AmountMinor: 4190, Currency: "BRL"})); err != nil {
+		t.Fatal(err)
+	}
+	if stats, err := inspector.Stats(ctx, tenant); err != nil || stats.Tenant.Usage.RefusedForBytes != 1 {
+		t.Fatalf("usage %v, %v", stats, err)
+	}
+	if _, err := conn.SetTenantSettings(ctx, tenant, commercedb.TenantSettings{}); err != nil {
+		t.Fatal(err)
 	}
 
 	// Without a credential, nothing goes through.
