@@ -103,6 +103,10 @@ pub struct Config {
     pub look: Look,
     /// Threads looking at each surface.
     pub lookers: usize,
+    /// How long the background readers read before the first write, so
+    /// that caches hold answers of every age, as in a shop that has been
+    /// open a while, rather than all filled when the run starts.
+    pub warmup: Duration,
     /// Products to bulk-import while the probe runs, in categories and
     /// with words of their own, so they change nothing the probes read but
     /// compete with their writes for the tenant, the storage and the
@@ -126,16 +130,17 @@ impl Default for Config {
             cap: Duration::from_secs(10),
             look: Look::EAGER,
             lookers: 1,
+            warmup: Duration::ZERO,
             import: 0,
             import_chunk: 100,
         }
     }
 }
 
-/// When to look again at a surface for a write it has not shown: after
-/// `first`, or after `share` of the write's age, whichever is longer; and
-/// once more as soon as the write is acknowledged, the moment it may
-/// first show. A
+/// When to look again at a surface for a write it has not shown: first
+/// as soon as the write is acknowledged, the moment it may first show;
+/// then after `first`, or after `share` of the write's age, whichever is
+/// longer. A
 /// write that shows at age *t* is then measured to within the larger of
 /// `first` and `share` × *t*, and a write that takes long is looked at a
 /// few dozen times, not thousands.
@@ -312,7 +317,8 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
     check(config)?;
     let mut rng = Rng::new(config.seed);
     let zipf = Zipf::new(config.products, config.skew, &mut rng);
-    let start = Instant::now();
+    // The first write is due after the warmup; readers start now.
+    let start = Instant::now() + config.warmup;
     let state = State::new(config, start);
     let world = World {
         target,
@@ -650,11 +656,14 @@ impl<T: Target> World<'_, T> {
             wait_until(due);
             let p = self.zipf.sample(&mut rng);
             for pending in &state.pending {
+                // Not looked at before the acknowledgement: a look then
+                // tells nothing, and on a cache it would fill the cache
+                // with the old answer just before the write.
                 lock(pending)
                     .entry(p)
                     .or_insert_with(|| Watch {
                         writes: VecDeque::new(),
-                        next: due,
+                        next: due + self.config.cap,
                         busy: false,
                     })
                     .writes

@@ -8,14 +8,18 @@
 //!
 //! - [`engine::Grpc`]: this engine through its gRPC server, as a
 //!   storefront reads it;
-//! - the stack: Redis, Postgres and Elasticsearch, as a storefront backend
-//!   reads them (#120).
+//! - [`typical::Stack`]: the typical stack, read and written through the
+//!   storefront backend of `stack::app`.
+//!
+//! [`agree`] checks the two give the same answers on a fresh catalog.
 //!
 //! Both are loaded from the same catalog file ([`catalog`]), the probe's
 //! own catalog, before anything is timed.
 
+pub mod agree;
 pub mod catalog;
 pub mod engine;
+pub mod typical;
 
 /// What can go wrong.
 #[derive(Debug, thiserror::Error)]

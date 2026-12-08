@@ -22,7 +22,7 @@ const CHUNK: usize = 500;
 
 /// Sends a bearer token with every call.
 #[derive(Clone)]
-struct Bearer(MetadataValue<Ascii>);
+pub struct Bearer(MetadataValue<Ascii>);
 
 impl Interceptor for Bearer {
     fn call(&mut self, mut call: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
@@ -31,7 +31,8 @@ impl Interceptor for Bearer {
     }
 }
 
-type Authed = InterceptedService<Channel, Bearer>;
+/// A channel that sends the credential with every call.
+pub type Authed = InterceptedService<Channel, Bearer>;
 
 /// Where the server is and how to talk to it.
 #[derive(Debug, Clone)]
@@ -45,14 +46,19 @@ pub struct Server {
     pub tenant: String,
 }
 
-struct Clients {
-    storefront: StorefrontClient<Authed>,
-    writes: WritesClient<Authed>,
-    admin: AdminClient<Authed>,
+/// Clients of the engine's services that send the server's credential.
+pub struct Clients {
+    /// The storefront's reads.
+    pub storefront: StorefrontClient<Authed>,
+    /// Writes and imports.
+    pub writes: WritesClient<Authed>,
+    /// Tenants.
+    pub admin: AdminClient<Authed>,
 }
 
 impl Clients {
-    async fn connect(server: &Server) -> Result<Clients> {
+    /// Connects to `server`.
+    pub async fn connect(server: &Server) -> Result<Clients> {
         let channel = Endpoint::from_shared(server.endpoint.clone())
             .map_err(|e| Error::Other(format!("{}: {e}", server.endpoint)))?
             .tcp_nodelay(true)

@@ -7,9 +7,14 @@
 //! - [`file`]: the catalog file both systems are loaded from;
 //! - [`export`]: the benchmark catalog written as that file;
 //! - [`load`]: the file loaded into Postgres;
-//! - [`sync`]: the worker that keeps Elasticsearch following Postgres —
-//!   the glue code a team writes, and the comparison counts.
+//! - [`sync`]: the worker that keeps Elasticsearch following Postgres;
+//! - [`app`]: the storefront backend: cache-aside reads, searches, and
+//!   price changes that delete cached answers.
+//!
+//! [`sync`] and [`app`] are the glue code a team writes, and the
+//! comparison counts.
 
+pub mod app;
 pub mod doc;
 pub mod export;
 pub mod file;
@@ -46,6 +51,12 @@ pub enum Error {
     /// Elasticsearch refused something.
     #[error("elasticsearch: {0}")]
     Elasticsearch(String),
+    /// Redis.
+    #[error("redis: {0}")]
+    Redis(#[from] redis::RedisError),
+    /// The backend was asked for something that does not exist.
+    #[error("{0}")]
+    App(String),
     /// A change event the worker does not understand.
     #[error("event: {0}")]
     Event(String),

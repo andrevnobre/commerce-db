@@ -4035,6 +4035,68 @@ per surface. Acknowledgement p50 3.1–3.6 ms, p99 6–8 ms. Every surface
 visible at p50 3.7–4.7 ms, p99 7–10 ms. No stale read and no write
 unseen. Reads take 230 µs at p50.
 
+### The stack as a target
+
+#120 wrote the storefront backend a team runs on the stack
+(`crates/stack/src/app.rs`) and made it a probe `Target`
+(`compare::typical::Stack`). Five decisions:
+
+1. **TTL 300 s,** Django's default cache timeout. Rails, Laravel and
+   Spring have no default. It is the one documented number, so we did
+   not have to pick our own. #121 also runs shorter TTLs.
+2. **Two write policies.** *Median*: the write deletes the product's
+   page, and listings and related blocks wait for their TTL. *Tuned*: it
+   also deletes every cached page of the product's categories, and every
+   related block that shows it, found by a reverse lookup. Each cached
+   key is remembered in a Redis set named after its owner, so the tuned
+   write can find it without scanning keys. Neither policy refreshes
+   Elasticsearch on a write: the pipeline does that.
+3. **Cache-aside for pages, listings and related blocks. Elasticsearch
+   on every request for search and facets.** Elasticsearch is already
+   their cache. The race of cache-aside is kept: a reader can store an
+   answer it read just before a write. Most backends keep it too.
+4. **Queries that follow the engine's rules.** Every word must match
+   in some field, and a last word still being typed is a prefix.
+   Facets are counted per variant, against every filter but their
+   own, and counted back to products. The card price is the lowest
+   among variants in stock. This lets both systems give the same answers
+   before anything is timed. Ranking stays Elasticsearch's own.
+5. **Agreeing before comparing.** `compare agree` loads the benchmark
+   catalog into both systems from one file, then compares 1,509 answers
+   across all five surfaces: pages, listings, related blocks, facet
+   counts with and without filters, and search result sets. On
+   2026-12-08 every answer agreed. A price changed in Postgres alone
+   made it fail on six answers, so the check can fail. The probe's own
+   check (200 products, five surfaces) runs on the stack as well.
+
+Measuring a cache taught the probe two things. First, a look before the
+acknowledgement filled the cache with the old answer just before the
+write, so the probe no longer looks before the acknowledgement. Second,
+caches all filled at the start of a run expire in step. Writes that
+span less than one TTL all meet answers of about the same age. The
+listing then looked stale for 270 s at the median instead of about
+150 s. So the writes now span a whole TTL (15,000 writes at 50 a
+second), after 30 s of readers warming the caches.
+
+First runs (M3 Pro, the stack in Docker with 8 GB, 2026-12-08;
+10,000 products, 50 price changes a second for 300 s, 4 readers,
+4 lookers per surface; p50 / p99):
+
+| | engine (gRPC) | stack, tuned | stack, median |
+|---|---|---|---|
+| acknowledgement | 3.8 / 4.9 ms | 6.6 / 23 ms | 3.6 / 8.3 ms |
+| page | 4.2 / 5.4 ms | 9.6 / 30 ms | 6.7 / 14 ms |
+| listing | 4.8 / 6.4 ms | 11 / 33 ms | 156 / 318 s |
+| related | 4.2 / 5.5 ms | 11 / 32 ms | 154 / 318 s |
+| facets | 4.5 / 6.1 ms | 1.2 / 272 s | 1.2 / 277 s |
+| search | 4.2 / 5.6 ms | 1.2 / 272 s | 1.2 / 281 s |
+| stale reads after an ack | 0 | 852,931 | 2,172,571 |
+
+These are not the published comparison (#121, #126). Search and
+facets have a tail far beyond a 1 s refresh: the pipeline fell behind
+under the probe's load. Whether that is Docker on a Mac or the
+pipeline itself is #121's first question.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in
