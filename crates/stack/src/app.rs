@@ -440,16 +440,34 @@ impl App {
         self.forget(&owners).await
     }
 
-    /// Deletes every key remembered under `owners`, and the owners.
+    /// Deletes every key remembered under `owners`.
+    ///
+    /// The owner sets themselves are kept. A reader may fill a key and add
+    /// it to its owner between this write's two steps; deleting the set
+    /// then would leave that key in no set, out of reach of every later
+    /// write, and stale until its TTL. A set lives as long as the keys it
+    /// lists (its TTL is renewed with each), so keeping it costs nothing.
     async fn forget(&self, owners: &[String]) -> Result<()> {
+        let keys = self.owned(owners).await?;
+        self.delete(keys).await
+    }
+
+    /// The first step of [`App::forget`]: the keys remembered under
+    /// `owners`.
+    async fn owned(&self, owners: &[String]) -> Result<Vec<String>> {
         let mut redis = self.redis.clone();
         let mut keys: Vec<String> = Vec::new();
         for owner in owners {
             let members: Vec<String> = redis.smembers(owner).await?;
             keys.extend(members);
-            keys.push(owner.clone());
         }
+        Ok(keys)
+    }
+
+    /// The second step of [`App::forget`]: delete them.
+    async fn delete(&self, keys: Vec<String>) -> Result<()> {
         if !keys.is_empty() {
+            let mut redis = self.redis.clone();
             let _: () = redis.del(keys).await?;
         }
         Ok(())
@@ -659,5 +677,38 @@ fn card(row: &tokio_postgres::Row) -> Card {
         id: row.get(0),
         title: row.get(1),
         price_from: row.get::<_, Option<i64>>(2).map(|p| p as u64),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs the stack: `stack/run.sh up`, then
+    /// `cargo test -p stack -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs the stack running"]
+    async fn a_key_filled_while_a_write_forgets_stays_within_reach() {
+        let app = App::connect(Config::local(Policy::Tuned)).await.unwrap();
+        let owner = "keys:test:race".to_owned();
+        let key = "test:race".to_owned();
+        let mut redis = app.redis.clone();
+        let _: () = redis.del(&[&owner, &key]).await.unwrap();
+
+        // A write reads the owner set: nothing is cached yet.
+        let keys = app.owned(std::slice::from_ref(&owner)).await.unwrap();
+        // A reader misses, and fills the key, before the write deletes.
+        let filled = app
+            .cached(&key, &owner, async { Ok(Some(1u64)) })
+            .await
+            .unwrap();
+        assert_eq!(filled, Some(1));
+        app.delete(keys).await.unwrap();
+
+        // The next write must still find the key.
+        app.forget(std::slice::from_ref(&owner)).await.unwrap();
+        let left: Option<String> = redis.get(&key).await.unwrap();
+        assert_eq!(left, None, "the key was left in no owner set");
+        let _: () = redis.del(&[&owner, &key]).await.unwrap();
     }
 }
