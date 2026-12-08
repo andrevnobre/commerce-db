@@ -1,8 +1,30 @@
 import "server-only";
 
-import type { RecordKind, RecordSummary } from "@commerce-db/sdk";
+import { cache } from "react";
+
+import { Code, CommerceDbError, type RecordKind, type RecordSummary, type Rows } from "@commerce-db/sdk";
 
 import { conn, readAsVisitor, store } from "./db";
+import { valueFacets, type ValueFacet } from "./filters";
+
+/** The store's facets, from its attribute schema: read once per request. */
+export const facetsOfStore = cache(async (tenant: string): Promise<ValueFacet[]> => {
+  return valueFacets(await conn().getSchema(tenant));
+});
+
+/**
+ * The store's offers: a shape the seed registered for it, in the shape
+ * language, called by name like any read. Undefined for a store seeded
+ * before shapes could be registered.
+ */
+export async function offers(tenant: string): Promise<Rows | undefined> {
+  try {
+    return await readAsVisitor(tenant, (options) => store(tenant).call("ofertas", { n: 4 }, options));
+  } catch (error) {
+    if (error instanceof CommerceDbError && error.code === Code.NotFound) return undefined;
+    throw error;
+  }
+}
 
 /** Every record of a kind, following pages. */
 export async function allRecords(tenant: string, kind: RecordKind): Promise<RecordSummary[]> {

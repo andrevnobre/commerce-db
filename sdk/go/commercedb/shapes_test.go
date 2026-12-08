@@ -62,6 +62,16 @@ func TestShapesAgainstTheServer(t *testing.T) {
 	if info.Version == 0 || !info.Kept || len(info.Params) != 2 {
 		t.Fatalf("info: %v", info)
 	}
+	shapes, err := conn.ListShapes(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shapes) != 6 || !shapes[0].BuiltIn || shapes[5].Name != "listing" || shapes[5].Method != "Storefront.Call" {
+		t.Fatalf("shapes: %v", shapes)
+	}
+	if schema, err := conn.GetSchema(ctx, tenant); err != nil || len(schema) != 0 {
+		t.Fatalf("schema: %v %v", schema, err)
+	}
 	rows, err := store.Call(ctx, "listing", commercedb.Params{
 		"category": commercedb.TextArg("camisetas"),
 		"n":        commercedb.IntArg(10),

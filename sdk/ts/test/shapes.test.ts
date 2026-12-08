@@ -49,6 +49,21 @@ it("registers and calls shapes against the server", { skip: !addr && "set COMMER
       { name: "n", type: "integer" },
     ]);
 
+    const shapes = await conn.listShapes(tenant);
+    assert.deepEqual(
+      shapes.map((s) => [s.name, s.builtIn]),
+      [
+        ["get_product", true],
+        ["list_category_page", true],
+        ["related_block", true],
+        ["facet_counts", true],
+        ["search_products", true],
+        ["listing", false],
+      ],
+    );
+    assert.equal(shapes[5]!.method, "Storefront.Call");
+    assert.deepEqual(await conn.getSchema(tenant), []);
+
     const rows = await store.call("listing", { category: "camisetas", n: 10 });
     assert.equal(rows.found, true);
     assert.deepEqual(rows.rows, [["camiseta-basica", brl(4990)]]);

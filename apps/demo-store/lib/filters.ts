@@ -2,21 +2,34 @@
 // parameter per enum attribute (repeated for each ticked value) and
 // "preco" for a price band, "min-max" in centavos with either end open.
 
-import type { Facet, FacetCount, Filter } from "@commerce-db/sdk";
+import type { AttributeRecord, Facet, FacetCount, Filter } from "@commerce-db/sdk";
 
-/** The enum attributes the store shows as facets, with their labels. */
-export const VALUE_FACETS = [
-  { attribute: "tamanho", label: "Size" },
-  { attribute: "cor", label: "Colour" },
-] as const;
+/** An attribute the store shows as a facet, with its label. */
+export interface ValueFacet {
+  attribute: string;
+  label: string;
+}
+
+/**
+ * The attributes a store shows as facets: every enum, enum set and bool
+ * attribute of its schema, read from the engine — each store its own.
+ */
+export function valueFacets(schema: AttributeRecord[]): ValueFacet[] {
+  return schema
+    .filter((a) => a.kind === "enum" || a.kind === "enumSet" || a.kind === "bool")
+    .map((a) => ({ attribute: a.name, label: a.name.charAt(0).toUpperCase() + a.name.slice(1) }));
+}
 
 /** Where the price bands are cut, in centavos: values on the 1-2-5 series cost no scan. */
 export const PRICE_BOUNDARIES = [5000, 10000, 20000];
 
-export const FACETS: Facet[] = [
-  ...VALUE_FACETS.map(({ attribute }): Facet => ({ kind: "values", attribute })),
-  { kind: "price", currency: "BRL", boundaries: PRICE_BOUNDARIES },
-];
+/** What to count: each facet's values, then the price bands. */
+export function facetsOf(values: ValueFacet[]): Facet[] {
+  return [
+    ...values.map(({ attribute }): Facet => ({ kind: "values", attribute })),
+    { kind: "price", currency: "BRL", boundaries: PRICE_BOUNDARIES },
+  ];
+}
 
 export type Params = Record<string, string | string[] | undefined>;
 
@@ -32,9 +45,9 @@ function parseBand(value: string): { min?: number; max?: number } | undefined {
 }
 
 /** The filters the parameters tick. */
-export function filtersOf(params: Params): Filter[] {
+export function filtersOf(params: Params, values: ValueFacet[]): Filter[] {
   const filters: Filter[] = [];
-  for (const { attribute } of VALUE_FACETS) {
+  for (const { attribute } of values) {
     const values = all(params[attribute]);
     if (values.length > 0) filters.push({ kind: "values", attribute, values });
   }

@@ -8,7 +8,7 @@
 
 import { connect } from "@commerce-db/sdk";
 
-import { catalogs, seed } from "../lib/seed.ts";
+import { catalogs, OFFERS, seed } from "../lib/seed.ts";
 
 const [named, catalogName] = process.argv.slice(2);
 const stores: [string, string][] = named
@@ -28,7 +28,8 @@ try {
     }
     await conn.createTenant(tenant);
     const products = await seed(conn.store(tenant), catalog);
-    console.log(`created ${tenant} with ${products} products (${name})`);
+    await conn.registerShape(tenant, OFFERS);
+    console.log(`created ${tenant} with ${products} products (${name}), and the shape ofertas`);
   }
 } finally {
   conn.close();

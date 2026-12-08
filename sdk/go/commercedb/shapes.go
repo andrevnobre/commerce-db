@@ -19,6 +19,40 @@ type (
 	ShapeColumn = pb.ShapeColumn
 )
 
+// AttributeRecord is one attribute of a tenant's schema: its type and,
+// for enums, every value in the order they were added.
+type AttributeRecord = pb.AttributeRecord
+
+// ListShapes lists every shape a tenant can be asked: the built-in ones
+// first, then those registered for it, by name, each with the method that
+// calls it (Method) and, for registered ones that no longer compile, why
+// (Problems). Needs the read role.
+func (c *Conn) ListShapes(ctx context.Context, tenant string) ([]*ShapeInfo, error) {
+	var resp *pb.ListShapesResponse
+	err := c.retry(ctx, func(ctx context.Context) (err error) {
+		resp, err = c.shapes.ListShapes(ctx, &pb.ListShapesRequest{Tenant: tenant})
+		return err
+	})
+	if err != nil {
+		return nil, convert(err)
+	}
+	return resp.Shapes, nil
+}
+
+// GetSchema reads a tenant's attributes, by name: what a filter, a facet
+// or a shape may name. Needs the read role.
+func (c *Conn) GetSchema(ctx context.Context, tenant string) ([]*AttributeRecord, error) {
+	var resp *pb.GetSchemaResponse
+	err := c.retry(ctx, func(ctx context.Context) (err error) {
+		resp, err = c.shapes.GetSchema(ctx, &pb.GetSchemaRequest{Tenant: tenant})
+		return err
+	})
+	if err != nil {
+		return nil, convert(err)
+	}
+	return resp.Attributes, nil
+}
+
 // ValidateShape checks a DEFINE SHAPE statement for a tenant, writing
 // nothing: what registering it would make, or an *Error whose
 // ShapeProblems say why it would be refused. Needs the validate role.

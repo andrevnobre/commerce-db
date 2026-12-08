@@ -1245,10 +1245,19 @@ message TenantInfo {
 // tenant's attributes and the rules of what the engine can keep fresh.
 // A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
 //
-// Role: validate for ValidateShape; register for RegisterShape and
+// Role: read for ListShapes and GetSchema, which describe what a caller
+// may ask; validate for ValidateShape; register for RegisterShape and
 // DropShape. An agent or a junior developer may hold validate and try
 // shapes freely; only a person or a pipeline needs register.
 service Shapes {
+  // Every shape the tenant can be asked: the built-in ones, and those
+  // registered for it, with their parameters, what they answer, what
+  // they are for, and the method that calls each. Built-in shapes come
+  // first; registered ones by name.
+  rpc ListShapes(ListShapesRequest) returns (ListShapesResponse);
+  // The tenant's attributes: their types, and for enums their values, in
+  // the order they were added. What a filter, a facet or a shape may name.
+  rpc GetSchema(GetSchemaRequest) returns (GetSchemaResponse);
   // What registering the text would make — its parameters and their
   // types, its columns, whether its answers are kept — or why it would
   // be refused. Writes nothing.
@@ -1259,6 +1268,24 @@ service Shapes {
   rpc RegisterShape(RegisterShapeRequest) returns (ShapeInfo);
   // Drops the shape and its kept answers. NOT_FOUND if there is none.
   rpc DropShape(DropShapeRequest) returns (DropShapeResponse);
+}
+
+message ListShapesRequest {
+  string tenant = 1;
+}
+
+message ListShapesResponse {
+  repeated ShapeInfo shapes = 1;
+}
+
+message GetSchemaRequest {
+  string tenant = 1;
+}
+
+message GetSchemaResponse {
+  // By name. Every value of an enum: they are what a storefront shows as
+  // filters.
+  repeated AttributeRecord attributes = 1;
 }
 
 message ValidateShapeRequest {
@@ -1302,8 +1329,19 @@ message ShapeInfo {
   // When it was registered, in seconds since the Unix epoch; 0 when only
   // validated.
   uint64 registered_at = 9;
-  // What it costs the tenant, estimated from its catalog now.
+  // What it costs the tenant, estimated from its catalog now; set by
+  // ValidateShape and RegisterShape, not by ListShapes.
   ShapeCost cost = 10;
+  // The method that calls it, such as "Storefront.GetProduct", or
+  // "Storefront.Call" for a registered shape.
+  string method = 11;
+  // A built-in shape: answered by its own method's typed message, named
+  // in `answer`, rather than by rows of `columns`.
+  bool built_in = 12;
+  string answer = 13;
+  // For a registered shape that no longer compiles: why. Its calls fail
+  // until it is registered again.
+  repeated ShapeProblem problems = 14;
 }
 
 // What a shape costs, from the tenant's catalog now: answers and fan-out
@@ -1349,6 +1387,10 @@ enum ParamType {
   PARAM_TYPE_TEXT_LIST = 4;
   // Filters a shopper ticked, as FacetCounts takes them.
   PARAM_TYPE_FILTERS = 5;
+  // What to count, as FacetCounts takes them: built-in shapes only.
+  PARAM_TYPE_FACETS = 6;
+  // A search's order: built-in shapes only.
+  PARAM_TYPE_SORT = 7;
 }
 
 message ShapeColumn {

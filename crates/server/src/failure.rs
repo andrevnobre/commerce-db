@@ -155,7 +155,27 @@ pub(crate) fn from_shape_text(text: &str, error: shapes::Error) -> Status {
     let shapes::Error::Refused(refused) = error else {
         return from_shapes(error);
     };
-    let problems = refused
+    let detail = proto::ErrorDetail {
+        op_index: None,
+        reason: Some(proto::error_detail::Reason::ShapeRefused(
+            proto::ShapeRefused {
+                problems: problems(text, &refused),
+            },
+        )),
+    };
+    with_detail(
+        Code::InvalidArgument,
+        format!("the shape was refused:\n{}", refused.render(text)),
+        &detail,
+    )
+}
+
+/// A refusal's problems on the wire, placed in `text`.
+pub(crate) fn problems(
+    text: &str,
+    refused: &shapes::registered::Refused,
+) -> Vec<proto::ShapeProblem> {
+    refused
         .problems
         .iter()
         .map(|problem| {
@@ -172,16 +192,5 @@ pub(crate) fn from_shape_text(text: &str, error: shapes::Error) -> Status {
                 instead: problem.instead.clone().unwrap_or_default(),
             }
         })
-        .collect();
-    let detail = proto::ErrorDetail {
-        op_index: None,
-        reason: Some(proto::error_detail::Reason::ShapeRefused(
-            proto::ShapeRefused { problems },
-        )),
-    };
-    with_detail(
-        Code::InvalidArgument,
-        format!("the shape was refused:\n{}", refused.render(text)),
-        &detail,
-    )
+        .collect()
 }

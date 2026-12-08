@@ -104,6 +104,19 @@ const adega: Catalog = {
 /** The catalogs a store can be seeded with, by name. */
 export const catalogs: Record<string, Catalog> = { roupas, adega };
 
+/**
+ * A shape of the store's own, in the shape language (docs/shapes.md): the
+ * home page's offers. Every store registers the same text; it is checked
+ * against each one's own schema.
+ */
+export const OFFERS = `DEFINE SHAPE ofertas (n)
+  DESCRIPTION 'The cheapest products a shopper can buy now, for the home page'
+AS
+  SELECT product.id, product.title, product.price FROM product
+  WHERE PURCHASABLE
+  ORDER BY product.price['BRL']
+  LIMIT $n`;
+
 const slug = (text: string) =>
   text
     .normalize("NFD")

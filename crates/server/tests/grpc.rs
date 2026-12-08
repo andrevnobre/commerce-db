@@ -1364,6 +1364,8 @@ fn rules() -> Vec<(&'static str, Rule)> {
         ("Admin/CreateCredential", Everything(Admin)),
         ("Admin/ListCredentials", Everything(Admin)),
         ("Admin/RevokeCredential", Everything(Admin)),
+        ("Shapes/ListShapes", Tenant(Read)),
+        ("Shapes/GetSchema", Tenant(Read)),
         ("Shapes/ValidateShape", Tenant(Validate)),
         ("Shapes/RegisterShape", Tenant(Register)),
         ("Shapes/DropShape", Tenant(Register)),
@@ -1568,6 +1570,16 @@ async fn call(
             })
             .await
             .map(drop),
+        ("Shapes/ListShapes", _) => clients
+            .shapes
+            .list_shapes(proto::ListShapesRequest { tenant: t() })
+            .await
+            .map(drop),
+        ("Shapes/GetSchema", _) => clients
+            .shapes
+            .get_schema(proto::GetSchemaRequest { tenant: t() })
+            .await
+            .map(drop),
         ("Shapes/ValidateShape", _) => clients
             .shapes
             .validate_shape(proto::ValidateShapeRequest {
@@ -1714,7 +1726,7 @@ async fn every_call_succeeds_exactly_when_its_credential_allows_it() {
             }
         }
     }
-    assert_eq!(checked, 924, "every rule × credential × tenant");
+    assert_eq!(checked, 1008, "every rule × credential × tenant");
 
     // Without a credential, or with an unknown one, nothing goes through.
     for token in [None, Some("not-a-token-this-server-ever-made-0000")] {
@@ -2547,4 +2559,76 @@ async fn a_registered_shape_is_called_with_typed_values() {
         .await
         .unwrap_err();
     assert_eq!(unknown.code(), Code::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shapes_and_the_schema_are_introspected() {
+    let (mut clients, _) = storefront().await;
+    let schema = clients
+        .shapes
+        .get_schema(proto::GetSchemaRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        schema.attributes,
+        [proto::AttributeRecord {
+            name: "size".into(),
+            kind: proto::AttributeKind::Enum as i32,
+            scale: 0,
+            values: vec!["M".into()],
+        }]
+    );
+
+    clients
+        .shapes
+        .register_shape(proto::RegisterShapeRequest {
+            tenant: "acme".into(),
+            text: "DEFINE SHAPE medium (n) DESCRIPTION 'Size M' AS
+                     SELECT * FROM product WHERE product.size = 'M' LIMIT $n"
+                .into(),
+        })
+        .await
+        .unwrap();
+    let shapes = clients
+        .shapes
+        .list_shapes(proto::ListShapesRequest {
+            tenant: "acme".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .shapes;
+    let listed: Vec<_> = shapes
+        .iter()
+        .map(|s| (s.name.as_str(), s.method.as_str(), s.built_in))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("get_product", "Storefront.GetProduct", true),
+            ("list_category_page", "Storefront.ListCategoryPage", true),
+            ("related_block", "Storefront.RelatedBlock", true),
+            ("facet_counts", "Storefront.FacetCounts", true),
+            ("search_products", "Storefront.SearchProducts", true),
+            ("medium", "Storefront.Call", false),
+        ]
+    );
+    let medium = &shapes[5];
+    assert_eq!(medium.description, "Size M");
+    assert!(
+        !medium.kept,
+        "a search over the catalog is computed per call"
+    );
+    assert!(medium.version > 0 && medium.cost.is_none());
+    assert_eq!(medium.columns.len(), 4);
+    let search = &shapes[4];
+    assert!(
+        search
+            .params
+            .iter()
+            .any(|p| p.r#type() == proto::ParamType::Sort)
+    );
 }
