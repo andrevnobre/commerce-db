@@ -16,15 +16,21 @@ use catalog::{
     Version, WriteOp,
 };
 use proptest::prelude::*;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use catalog::Tag;
+use shapes::registered::{self, Call, Cell, Definition, Input, Rows};
 use shapes::{
-    Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
-    RelatedParams, SearchProducts, Shape, answer,
+    Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, ProductCard,
+    RelatedBlock, RelatedParams, SearchProducts, Shape, answer,
 };
 use storage::MemoryStorage;
 
 const PRODUCTS: [&str; 4] = ["p0", "p1", "p2", "p3"];
 const CATEGORIES: [&str; 3] = ["c0", "c1", "c2"];
 const SIZES: [&str; 4] = ["P", "M", "G", "X"];
+const FITS: [&str; 2] = ["slim", "loose"];
 
 fn product() -> impl Strategy<Value = String> {
     prop::sample::select(&PRODUCTS[..]).prop_map(String::from)
@@ -66,8 +72,9 @@ fn upsert() -> impl Strategy<Value = WriteOp> {
         prop::sample::select(&["Cotton", "Linen"][..]),
         prop::sample::subsequence(&SIZES[..3], 1..=3),
         proptest::option::of(price()),
+        proptest::option::of(prop::sample::select(&FITS[..])),
     )
-        .prop_map(|(id, status, title, description, sizes, price)| {
+        .prop_map(|(id, status, title, description, sizes, price, fit)| {
             WriteOp::UpsertProduct(ProductInput {
                 variants: sizes
                     .into_iter()
@@ -84,7 +91,9 @@ fn upsert() -> impl Strategy<Value = WriteOp> {
                 status,
                 title: title.into(),
                 description: description.into(),
-                attributes: Attributes::new(),
+                attributes: fit
+                    .map(|fit| Attributes::from([("fit".into(), AttributeValue::Enum(fit.into()))]))
+                    .unwrap_or_default(),
             })
         })
 }
@@ -136,6 +145,12 @@ fn op() -> impl Strategy<Value = WriteOp> {
                 from: from.into(),
                 to: to.into(),
             }),
+        1 => (prop::sample::select(&FITS[..]), prop::sample::select(&["slim", "loose", "tight"][..]))
+            .prop_map(|(from, to)| WriteOp::RenameEnumValue {
+                attribute: "fit".into(),
+                from: from.into(),
+                to: to.into(),
+            }),
     ]
 }
 
@@ -149,6 +164,12 @@ fn engine(budget: usize) -> (Engine<MemoryStorage>, TenantId) {
         .unwrap();
     for size in &SIZES[..3] {
         catalog.add_enum_value(t, "size", size).unwrap();
+    }
+    catalog
+        .define_attribute(t, "fit", AttributeKind::Enum)
+        .unwrap();
+    for fit in FITS {
+        catalog.add_enum_value(t, "fit", fit).unwrap();
     }
     for (category, parent) in [("c0", None), ("c1", Some("c0")), ("c2", None)] {
         catalog
@@ -173,7 +194,15 @@ fn engine(budget: usize) -> (Engine<MemoryStorage>, TenantId) {
                     status: Status::Active,
                     title: "Plain".into(),
                     description: "Cotton".into(),
-                    attributes: Attributes::new(),
+                    attributes: match i {
+                        0 | 2 => {
+                            Attributes::from([("fit".into(), AttributeValue::Enum("slim".into()))])
+                        }
+                        1 => {
+                            Attributes::from([("fit".into(), AttributeValue::Enum("loose".into()))])
+                        }
+                        _ => Attributes::new(),
+                    },
                     variants: SIZES[..3]
                         .iter()
                         .map(|size| VariantInput {
@@ -316,16 +345,410 @@ fn check_every_answer(
             )?;
         }
         for (page, size) in [(0, 1), (1, 1), (0, 3)] {
-            same::<ListCategoryPage>(
-                engine,
-                t,
-                at_least,
-                PageParams {
-                    category: category.into(),
-                    page,
-                    size,
-                },
-            )?;
+            let params = PageParams {
+                category: category.into(),
+                page,
+                size,
+            };
+            same::<ListCategoryPage>(engine, t, at_least, params.clone())?;
+            listing_in_the_language(engine, t, &params)?;
+        }
+    }
+    for product in PRODUCTS {
+        related_in_the_language(engine, t, product, 2)?;
+    }
+    Ok(())
+}
+
+/// A registered shape, checked against the tenant's schema.
+fn define(engine: &Engine<MemoryStorage>, t: TenantId, text: &str) -> Arc<Definition> {
+    let schema = |name: &str| engine.catalog().attribute(t, name);
+    match registered::check(text, &schema) {
+        Ok(definition) => Arc::new(definition),
+        Err(shapes::Error::Refused(refused)) => panic!("{}", refused.render(text)),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn card_row(card: &ProductCard) -> Vec<Cell> {
+    vec![
+        Cell::Text(card.id.clone()),
+        Cell::Text(card.title.clone()),
+        card.price_from.clone().map_or(Cell::Absent, Cell::Money),
+        Cell::Bool(card.purchasable),
+    ]
+}
+
+fn tags(engine: &Engine<MemoryStorage>, t: TenantId, call: &Call) -> BTreeSet<Tag> {
+    engine
+        .explain_call(t, call)
+        .unwrap()
+        .tags
+        .into_iter()
+        .collect()
+}
+
+/// `list_category_page` written in the language answers the same cards,
+/// and depends on the same tags but the breadcrumb's, which it doesn't
+/// show (#103).
+fn listing_in_the_language(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    params: &PageParams,
+) -> Result<(), TestCaseError> {
+    let definition = define(
+        engine,
+        t,
+        "DEFINE SHAPE listing (category, page, size) AS
+           SELECT * FROM product WHERE product IN CATEGORY $category
+           PAGE $page SIZE $size",
+    );
+    let call = Call::new(
+        definition,
+        1,
+        vec![
+            Input::Text(params.category.clone()),
+            Input::Integer(params.page.into()),
+            Input::Integer(params.size.into()),
+        ],
+    )
+    .unwrap();
+    let built_in = engine.answer::<ListCategoryPage>(t, params, None).unwrap();
+    let registered = engine.call(t, &call, None).unwrap();
+    let expected = built_in.output.as_ref().as_ref().map(|page| Rows {
+        rows: page.products.iter().map(card_row).collect(),
+        has_next: page.has_next,
+    });
+    prop_assert_eq!(registered.output.as_ref(), &expected);
+
+    let built_in_tags: BTreeSet<Tag> = engine
+        .explain::<ListCategoryPage>(t, params)
+        .unwrap()
+        .tags
+        .into_iter()
+        .collect();
+    let registered_tags = tags(engine, t, &call);
+    prop_assert!(registered_tags.is_subset(&built_in_tags));
+    for tag in built_in_tags.difference(&registered_tags) {
+        prop_assert!(
+            matches!(tag, Tag::Category(_)),
+            "only the breadcrumb's: {:?}",
+            tag
+        );
+    }
+    Ok(())
+}
+
+/// `related_block` written in the language: the same cards and the same
+/// tags (#103).
+fn related_in_the_language(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    product: &str,
+    limit: u32,
+) -> Result<(), TestCaseError> {
+    let definition = define(
+        engine,
+        t,
+        "DEFINE SHAPE also (product, limit) AS TRAVERSE RELATED_TO FROM $product LIMIT $limit",
+    );
+    let call = Call::new(
+        definition,
+        1,
+        vec![Input::Text(product.into()), Input::Integer(limit.into())],
+    )
+    .unwrap();
+    let params = RelatedParams {
+        product: product.into(),
+        limit,
+    };
+    let built_in = engine.answer::<RelatedBlock>(t, &params, None).unwrap();
+    let registered = engine.call(t, &call, None).unwrap();
+    let expected = built_in.output.as_ref().as_ref().map(|cards| Rows {
+        rows: cards.iter().map(card_row).collect(),
+        has_next: false,
+    });
+    prop_assert_eq!(registered.output.as_ref(), &expected);
+    let built_in_tags: BTreeSet<Tag> = engine
+        .explain::<RelatedBlock>(t, &params)
+        .unwrap()
+        .tags
+        .into_iter()
+        .collect();
+    prop_assert_eq!(tags(engine, t, &call), built_in_tags);
+    Ok(())
+}
+
+// ---- generated registered shapes (#103) ----
+
+/// One generated shape: its text, and the values to call it with.
+#[derive(Debug, Clone)]
+struct Generated {
+    text: String,
+    calls: Vec<Vec<(String, Input)>>,
+}
+
+/// Values each parameter name may take in a call.
+fn inputs(name: &str) -> BoxedStrategy<Input> {
+    match name {
+        "c" => prop::sample::select(&CATEGORIES[..])
+            .prop_map(|c| Input::Text(c.into()))
+            .boxed(),
+        "p" => prop::sample::select(&PRODUCTS[..])
+            .prop_map(|p| Input::Text(p.into()))
+            .boxed(),
+        "q" => prop::sample::select(&["plain", "p", "cotton linen", ""][..])
+            .prop_map(|q| Input::Text(q.into()))
+            .boxed(),
+        "s" => prop::sample::select(&SIZES[..])
+            .prop_map(|s| Input::Text(s.into()))
+            .boxed(),
+        "sizes" => prop::sample::subsequence(&SIZES[..3], 1..=2)
+            .prop_map(|s| Input::TextList(s.into_iter().map(String::from).collect()))
+            .boxed(),
+        "max" => prop::sample::select(&[1000i64, 2000, 4000][..])
+            .prop_map(Input::Integer)
+            .boxed(),
+        "f" => prop_oneof![
+            Just(Input::Filters(vec![])),
+            Just(Input::Filters(vec![Filter::Values {
+                attribute: "fit".into(),
+                values: vec!["slim".into()],
+            }])),
+            Just(Input::Filters(vec![Filter::Price {
+                currency: "BRL".into(),
+                min: Some(2000),
+                max: None,
+            }])),
+        ]
+        .boxed(),
+        "n" => (1i64..4).prop_map(Input::Integer).boxed(),
+        "pg" => (0i64..2).prop_map(Input::Integer).boxed(),
+        _ => unreachable!("{name}"),
+    }
+}
+
+fn generated() -> impl Strategy<Value = Generated> {
+    let source = prop_oneof![
+        Just(("product IN CATEGORY $c", "walk")),
+        Just(("product IN CATEGORY TREE $c", "tree")),
+        Just(("product MATCHES TEXT $q", "text")),
+        Just(("", "catalog")),
+        Just(("product.id = $p", "one")),
+        Just(("", "related")),
+    ];
+    let conditions = prop::sample::subsequence(
+        &[
+            "product.size IN ('P', 'M')",
+            "product.size = $s",
+            "product.size IN $sizes",
+            "product.fit = 'slim'",
+            "product.price['BRL'] BETWEEN 1000 AND $max",
+            "PURCHASABLE",
+            "product MATCHES $f",
+        ][..],
+        0..=3,
+    );
+    let fields = prop_oneof![
+        Just(vec!["*"]),
+        prop::sample::subsequence(
+            &[
+                "product.id",
+                "product.title",
+                "product.description",
+                "product.price",
+                "product.purchasable",
+                "product.fit",
+            ][..],
+            1..=4,
+        ),
+    ];
+    let order = prop::sample::select(
+        &[
+            "",
+            "newest",
+            "product.price['BRL'] DESC",
+            "rank",
+            "relevance",
+        ][..],
+    );
+    let size = prop::sample::select(&["LIMIT $n", "PAGE $pg SIZE $n"][..]);
+    (source, conditions, fields, order, size)
+        .prop_filter_map(
+            "a shape the checker accepts",
+            |((source, kind), conditions, fields, order, size)| {
+                // Conditions on one attribute once.
+                let sizes = conditions
+                    .iter()
+                    .filter(|c| c.starts_with("product.size"))
+                    .count();
+                if sizes > 1 {
+                    return None;
+                }
+                let mut body = match kind {
+                    "related" => format!("TRAVERSE RELATED_TO FROM $p {size}"),
+                    "one" => format!("SELECT {} FROM product WHERE {source}", fields.join(", ")),
+                    _ => {
+                        let mut wheres: Vec<&str> = Vec::new();
+                        if !source.is_empty() {
+                            wheres.push(source);
+                        }
+                        wheres.extend(&conditions);
+                        let mut body = format!("SELECT {} FROM product", fields.join(", "));
+                        if !wheres.is_empty() {
+                            body.push_str(&format!(" WHERE {}", wheres.join(" AND ")));
+                        }
+                        let order_ok = match (kind, order) {
+                            (_, "") => true,
+                            ("walk", "rank") => true,
+                            ("walk", _) => false,
+                            ("tree", "relevance")
+                            | ("catalog", "relevance")
+                            | ("catalog", "rank") => false,
+                            ("text", "rank") => false,
+                            _ => true,
+                        };
+                        if !order_ok {
+                            return None;
+                        }
+                        if !order.is_empty() {
+                            body.push_str(&format!(" ORDER BY {order}"));
+                        }
+                        body.push_str(&format!(" {size}"));
+                        body
+                    }
+                };
+                let params: Vec<&str> = ["c", "p", "q", "s", "sizes", "max", "f", "n", "pg"]
+                    .into_iter()
+                    .filter(|p| {
+                        body.contains(&format!("${p} "))
+                            || body.ends_with(&format!("${p}"))
+                            || body.contains(&format!("${p})"))
+                    })
+                    .collect();
+                body = format!("DEFINE SHAPE generated ({}) AS {body}", params.join(", "));
+                Some((
+                    body,
+                    params.into_iter().map(String::from).collect::<Vec<_>>(),
+                ))
+            },
+        )
+        .prop_flat_map(|(text, params)| {
+            let call = params
+                .iter()
+                .map(|p| {
+                    let name = p.clone();
+                    inputs(p).prop_map(move |input| (name.clone(), input))
+                })
+                .collect::<Vec<_>>();
+            (Just(text), prop::collection::vec(call, 2..=2))
+        })
+        .prop_map(|(text, calls)| Generated { text, calls })
+}
+
+/// Every generated shape's answers, kept or computed, against the same
+/// answers from scratch; both fail alike when the values are refused.
+fn check_generated(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    shapes: &[(Arc<Definition>, Vec<Vec<Input>>)],
+) -> Result<(), TestCaseError> {
+    for (definition, calls) in shapes {
+        for args in calls {
+            let call = Call::new(definition.clone(), 1, args.clone()).unwrap();
+            let kept = engine.call(t, &call, None);
+            let fresh = registered::call_fresh(engine.catalog(), t, &call, None);
+            match (kept, fresh) {
+                (Ok(kept), Ok(fresh)) => prop_assert_eq!(
+                    kept.output.as_ref(),
+                    &fresh.output,
+                    "{}\n{:?}",
+                    definition.text,
+                    args
+                ),
+                (Err(_), Err(_)) => {}
+                (kept, fresh) => prop_assert!(
+                    false,
+                    "{}\n{:?}: kept {:?}, fresh {:?}",
+                    definition.text,
+                    args,
+                    kept.map(drop),
+                    fresh.map(drop)
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A walk over a category without subcategories and a search over the
+/// same category as a tree, in rank order, answer the same: the walk's
+/// filters mean what the index's do (#103).
+fn walk_and_search(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+) -> (Arc<Definition>, Arc<Definition>) {
+    let conditions = "AND product.size IN ('P', 'M') AND product.price['BRL'] BETWEEN 1000 AND 3000 AND PURCHASABLE AND product MATCHES $f";
+    let walk = define(
+        engine,
+        t,
+        &format!(
+            "DEFINE SHAPE walk (c, f) AS SELECT * FROM product WHERE product IN CATEGORY $c {conditions} LIMIT 10"
+        ),
+    );
+    let search = define(
+        engine,
+        t,
+        &format!(
+            "DEFINE SHAPE search (c, f) AS SELECT * FROM product WHERE product IN CATEGORY TREE $c {conditions} ORDER BY rank LIMIT 10"
+        ),
+    );
+    (walk, search)
+}
+
+fn walk_agrees_with_search(
+    engine: &Engine<MemoryStorage>,
+    t: TenantId,
+    (walk, search): &(Arc<Definition>, Arc<Definition>),
+) -> Result<(), TestCaseError> {
+    for category in CATEGORIES {
+        // A deleted category has no children to list, and is answered
+        // `None` by both.
+        if engine
+            .catalog()
+            .children(t, Some(category))
+            .is_ok_and(|children| !children.is_empty())
+        {
+            continue;
+        }
+        for f in [
+            vec![],
+            vec![Filter::Values {
+                attribute: "fit".into(),
+                values: vec!["slim".into()],
+            }],
+        ] {
+            let args = vec![Input::Text(category.into()), Input::Filters(f)];
+            let walked = engine.call(t, &Call::new(walk.clone(), 1, args.clone()).unwrap(), None);
+            let searched = engine.call(t, &Call::new(search.clone(), 1, args).unwrap(), None);
+            match (walked, searched) {
+                (Ok(walked), Ok(searched)) => {
+                    prop_assert_eq!(
+                        walked.output.as_ref(),
+                        searched.output.as_ref(),
+                        "{}",
+                        category
+                    )
+                }
+                (Err(_), Err(_)) => {}
+                (walked, searched) => prop_assert!(
+                    false,
+                    "{}: walk {:?}, search {:?}",
+                    category,
+                    walked.map(drop),
+                    searched.map(drop)
+                ),
+            }
         }
     }
     Ok(())
@@ -384,6 +807,43 @@ proptest! {
         if budget > 100 {
             let stats = engine.stats();
             prop_assert!(stats.hits > 0, "nothing was answered from a kept answer");
+        }
+    }
+
+    /// Four generated shapes a case, 64 cases: 256 shapes, each called
+    /// with two sets of values after every request (#103).
+    #[test]
+    fn every_registered_answer_equals_the_answer_from_scratch(
+        budget in prop_oneof![Just(4usize), Just(10_000)],
+        generated in prop::collection::vec(generated(), 4),
+        requests in prop::collection::vec(
+            (prop::collection::vec(op(), 1..3), any::<bool>()),
+            1..30,
+        ),
+    ) {
+        let (engine, t) = engine(budget);
+        let shapes: Vec<(Arc<Definition>, Vec<Vec<Input>>)> = generated
+            .iter()
+            .map(|g| {
+                let definition = define(&engine, t, &g.text);
+                let calls = g
+                    .calls
+                    .iter()
+                    .map(|call| call.iter().map(|(_, input)| input.clone()).collect())
+                    .collect();
+                (definition, calls)
+            })
+            .collect();
+        let pair = walk_and_search(&engine, t);
+        check_generated(&engine, t, &shapes)?;
+        walk_agrees_with_search(&engine, t, &pair)?;
+        for (i, (ops, direct)) in requests.into_iter().enumerate() {
+            if !(direct && ops.len() == 1 && write_directly(engine.catalog(), t, &ops[0])) {
+                let request = Request { idempotency_key: format!("r{i}"), ops };
+                let _ = engine.apply(t, &request);
+            }
+            check_generated(&engine, t, &shapes)?;
+            walk_agrees_with_search(&engine, t, &pair)?;
         }
     }
 }

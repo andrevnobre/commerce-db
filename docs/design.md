@@ -3375,6 +3375,54 @@ refusal are listed in [shapes.md](shapes.md). Seven decisions:
    can refuse to drop or retype an attribute a registered shape uses
    (#104).
 
+### Running registered shapes
+
+A call binds a definition's parameters to values and runs its plan on one
+snapshot (#103). Six decisions:
+
+1. **Two shapes for the engine, not a second engine.** The `Engine`
+   is generic over `Shape`, so registered shapes are two Rust types of
+   their own: a walk, kept, and an index plan, computed per call. Their
+   parameters are the call — the definition, its version and the values
+   — and everything M1 built works unchanged for them: kept answers,
+   in-flight coalescing, the closure, budgets in bytes, explanation.
+2. **A call is found by name, version, text and values.** Name and
+   version should name one definition, but kept answers do not rely on
+   it: two definitions with different text never share an answer. The
+   generated oracle found this the first time it ran, with every shape
+   named alike.
+3. **Each step records what it read.** One product: its card, or the
+   whole product if a column is off the card. A category walk: the
+   category, its members, and every product walked past — the whole
+   product when the shape filters, since filters read attributes. A
+   related block: the product's card, its related list, and each card
+   shown. And the definitions of the attributes a walk filters on or
+   shows, since renaming an enum value changes both.
+4. **A walk's filters mean what the index's mean.** A product passes
+   when one variant — its attributes over the product's — passes every
+   filter, and can be bought if asked; a walk checks its filters against
+   the schema as a search does, so both refuse the same ones. A test
+   runs a walk and a search over the same category and checks they
+   agree.
+5. **`has_next` answers `PAGE` only.** `LIMIT n` is the first `n`, and
+   looks no further: one product past them would be one more thing the
+   answer depends on. That is what makes `related_block` and its
+   rewrite depend on exactly the same tags.
+6. **Rows of cells.** Each row holds the definition's columns in order:
+   text, a list of text, a decimal (an integer attribute with its
+   scale), a bool, money, or absent when the product has no value.
+
+**Tests.** `list_category_page` and `related_block`, written in the
+language, answer the same cards as the Rust shapes after every request of
+the oracle; the rewrite of `related_block` depends on the same tags, and
+that of `list_category_page` on the same but the breadcrumb's, which it
+doesn't show. 256 generated shapes — walks, trees, text, the whole
+catalog, one product, related blocks, with filters, orders and pages —
+answer like the answer from scratch after every request. Removing any
+one of ten tag recordings from the plan fails the oracle; the last of
+them did only once the oracle renamed values of an attribute shapes
+show.
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
