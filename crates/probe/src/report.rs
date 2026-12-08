@@ -32,7 +32,7 @@ impl Report {
             json,
             "{{\"target\":{:?},\"config\":{{\"products\":{},\"per_category\":{},\"writes\":{},\
              \"rate\":{},\"readers\":{},\"skew\":{},\"seed\":{},\"answers_per_tenant\":{},\
-             \"cap_ns\":{},\"look_first_ns\":{},\"look_share\":{},\"lookers\":{},\"warmup_ns\":{}}},",
+             \"cap_ns\":{},\"look_first_ns\":{},\"look_share\":{},\"lookers\":{},\"writers\":{},\"warmup_ns\":{}}},",
             self.target,
             c.products,
             c.per_category,
@@ -46,6 +46,7 @@ impl Report {
             c.look.first.as_nanos(),
             c.look.share,
             c.lookers,
+            c.writers,
             c.warmup.as_nanos()
         );
         let _ = write!(
@@ -140,6 +141,13 @@ impl fmt::Display for Report {
                 c.look.share * 100.0,
                 c.lookers,
                 short(c.cap)
+            )?;
+        }
+        if c.writers > 1 {
+            writeln!(
+                f,
+                "{} writers, each product always through the same one",
+                c.writers
             )?;
         }
         if !c.warmup.is_zero() {

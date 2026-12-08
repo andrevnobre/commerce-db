@@ -103,6 +103,11 @@ pub struct Config {
     pub look: Look,
     /// Threads looking at each surface.
     pub lookers: usize,
+    /// Threads writing, each sending its writes one at a time: one is a
+    /// single client, as the probe always was; more let the target take
+    /// writes at once, as a busy shop sends them. A product's writes all
+    /// go through the same writer.
+    pub writers: usize,
     /// How long the background readers read before the first write, so
     /// that caches hold answers of every age, as in a shop that has been
     /// open a while, rather than all filled when the run starts.
@@ -130,6 +135,7 @@ impl Default for Config {
             cap: Duration::from_secs(10),
             look: Look::EAGER,
             lookers: 1,
+            writers: 1,
             warmup: Duration::ZERO,
             import: 0,
             import_chunk: 100,
@@ -327,6 +333,15 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
         state: &state,
     };
 
+    // The products to write, in order, then split among the writers:
+    // each product always to the same one, so that its writes stay in
+    // order, as one client per product would send them.
+    let writers = config.writers.max(1);
+    let mut schedules: Vec<Vec<(usize, usize)>> = vec![Vec::new(); writers];
+    for n in 0..config.writes {
+        let p = zipf.sample(&mut rng);
+        schedules[p % writers].push((n, p));
+    }
     let finished = thread::scope(|scope| -> Result<(Instant, Option<Imported>)> {
         let lookers: Vec<_> = Surface::ALL
             .into_iter()
@@ -340,7 +355,18 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
             })
             .collect();
         let importer = (config.import > 0).then(|| scope.spawn(move || target.import(config)));
-        let written = world.write(rng);
+        let mut handles: Vec<_> = schedules
+            .iter()
+            .skip(1)
+            .map(|schedule| scope.spawn(move || world.write(schedule)))
+            .collect();
+        let mut written = world.write(&schedules[0]);
+        for handle in handles.drain(..) {
+            let joined = handle.join().expect("writers do not panic");
+            if written.is_ok() {
+                written = joined;
+            }
+        }
         let finished = match &written {
             Ok(()) => world.settle(),
             Err(_) => Instant::now(),
@@ -648,13 +674,12 @@ impl<T> Clone for World<'_, T> {
 impl<T> Copy for World<'_, T> {}
 
 impl<T: Target> World<'_, T> {
-    /// Makes every write on schedule.
-    fn write(&self, mut rng: Rng) -> Result<()> {
+    /// Makes every write of `schedule` (write number, product) on time.
+    fn write(&self, schedule: &[(usize, usize)]) -> Result<()> {
         let state = self.state;
-        for n in 0..self.config.writes {
+        for &(n, p) in schedule {
             let due = state.due(n);
             wait_until(due);
-            let p = self.zipf.sample(&mut rng);
             for pending in &state.pending {
                 // Not looked at before the acknowledgement: a look then
                 // tells nothing, and on a cache it would fill the cache
@@ -778,6 +803,13 @@ impl<T: Target> World<'_, T> {
         }
     }
 
+    /// The oldest write to `p` that `surface` has not shown yet.
+    fn oldest_pending(&self, surface: Surface, p: usize) -> Option<usize> {
+        lock(&self.state.pending[surface.index()])
+            .get(&p)
+            .and_then(|watch| watch.writes.iter().min().copied())
+    }
+
     /// Reads random surfaces of products picked with the writer's skew,
     /// until stopped, checking each read for violations.
     fn read(&self, mut rng: Rng) -> Result<()> {
@@ -821,36 +853,49 @@ impl<T: Target> World<'_, T> {
                 Ok(written(self.target.price(surface, p)?))
             }
             Surface::Search => {
-                // At least the newest acknowledged write's price: a fresh
-                // index cannot leave the product out.
-                let min = WRITTEN + floor.saturating_sub(1) as u64;
+                // From the oldest write no look has seen yet, or the newest
+                // acknowledged one if older: the card then tells which
+                // write the index holds. Asking for at least the newest
+                // acknowledged write instead would find nothing on an index
+                // that is always a little behind a product written often,
+                // and the older writes it does hold would never count as
+                // seen. Holding none of them leaves the product out: stale.
+                let pending = self.oldest_pending(surface, p);
+                let from = match (pending, floor.checked_sub(1)) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (a, b) => a.or(b).unwrap_or(0),
+                };
+                let min = WRITTEN + from as u64;
                 Ok(self.target.search(p, min)?.and_then(written))
             }
             Surface::Facets => {
-                // The writes in question, as band boundaries: the newest
-                // acknowledged one, always, so that a fresh count is never
-                // below it; and the newest of those no probe has seen past
-                // it, up to the cap. Older ones need no boundary: a fresh
-                // count is past them.
+                // The writes in question, as band boundaries, up to the
+                // cap: the oldest no look has seen, for the same reason as
+                // in search; the newest acknowledged, so that a fresh count
+                // is never below it; then the newest of those not yet seen.
+                // The band that counts the product says the newest of these
+                // the index holds; below them all, or in no band, it holds
+                // none: stale.
                 let acknowledged = floor.checked_sub(1);
-                let mut newer: Vec<usize> = lock(&self.state.pending[surface.index()])
+                let mut pending: Vec<usize> = lock(&self.state.pending[surface.index()])
                     .get(&p)
-                    .map(|watch| {
-                        watch
-                            .writes
-                            .iter()
-                            .copied()
-                            .filter(|&n| acknowledged.is_none_or(|a| n > a))
-                            .collect()
-                    })
+                    .map(|watch| watch.writes.iter().copied().collect())
                     .unwrap_or_default();
-                newer.sort_unstable();
-                newer.dedup();
-                let room = catalog::MAX_BOUNDARIES - usize::from(acknowledged.is_some());
-                if newer.len() > room {
-                    newer.drain(..newer.len() - room);
-                }
-                let writes: Vec<usize> = acknowledged.into_iter().chain(newer).collect();
+                pending.sort_unstable();
+                pending.dedup();
+                let mut writes: Vec<usize> = pending.first().copied().into_iter().collect();
+                writes.extend(acknowledged);
+                let room = catalog::MAX_BOUNDARIES.saturating_sub(writes.len());
+                let newest: Vec<usize> = pending
+                    .iter()
+                    .rev()
+                    .copied()
+                    .filter(|n| !writes.contains(n))
+                    .take(room)
+                    .collect();
+                writes.extend(newest);
+                writes.sort_unstable();
+                writes.dedup();
                 let boundaries: Vec<u64> = if writes.is_empty() {
                     vec![WRITTEN]
                 } else {

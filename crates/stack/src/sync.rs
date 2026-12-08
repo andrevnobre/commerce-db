@@ -15,7 +15,9 @@
 //! accepted the batch, so a worker that stops mid-batch does it again.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use measure::{Histogram, short};
 
 use futures_util::FutureExt;
 use rdkafka::Message;
@@ -75,6 +77,7 @@ pub async fn run(config: &Config) -> Result<()> {
     let mut stats = Stats::default();
     loop {
         let first = consumer.recv().await?;
+        let received = wall_ms();
         let mut touched = Touched::default();
         touched.add(&first)?;
         let mut events = 1;
@@ -94,10 +97,11 @@ pub async fn run(config: &Config) -> Result<()> {
                 .products
                 .extend(doc::in_subtrees(&client, &categories).await?);
         }
-        let ids: Vec<String> = touched.products.into_iter().collect();
+        let work = Instant::now();
+        let ids: Vec<String> = touched.products.iter().cloned().collect();
         let sent = index(&http, config, &client, &fields, &parents, &ids).await?;
         consumer.commit_consumer_state(CommitMode::Async)?;
-        stats.add(events, sent);
+        stats.add(events, sent, &touched, received, work.elapsed());
     }
 }
 
@@ -178,6 +182,11 @@ async fn index(
 struct Touched {
     products: BTreeSet<String>,
     categories: BTreeSet<String>,
+    /// The oldest commit in Postgres among the batch's events, in ms
+    /// since the epoch (Debezium's `source.ts_ms`).
+    committed: Option<i64>,
+    /// When Kafka received that event, in ms since the epoch.
+    produced: Option<i64>,
 }
 
 impl Touched {
@@ -188,6 +197,15 @@ impl Touched {
             return Ok(());
         };
         let event: Value = serde_json::from_slice(payload)?;
+        // Snapshot rows carry the snapshot's time, not a commit's: only
+        // changes say how far behind the pipeline is.
+        if event["op"] != "r"
+            && let Some(committed) = event["source"]["ts_ms"].as_i64()
+            && self.committed.is_none_or(|c| committed < c)
+        {
+            self.committed = Some(committed);
+            self.produced = message.timestamp().to_millis();
+        }
         let table = message.topic().rsplit('.').next().unwrap_or_default();
         let row = match &event["after"] {
             Value::Null => &event["before"],
@@ -216,13 +234,24 @@ impl Touched {
     }
 }
 
-/// A line on standard error every ten seconds of activity.
+/// A line on standard error every ten seconds of activity: what went
+/// through, and how far behind Postgres each step was, for the oldest
+/// change of each batch.
 #[derive(Debug)]
 struct Stats {
     since: Instant,
     batches: u64,
     events: u64,
     documents: u64,
+    /// From the commit to Kafka holding the change.
+    to_kafka: Histogram,
+    /// From the commit to the worker receiving it.
+    to_worker: Histogram,
+    /// From the commit to Elasticsearch accepting the document (not yet
+    /// searchable: that waits for the next refresh).
+    to_index: Histogram,
+    /// The worker's own work per batch: reading Postgres, the bulk request.
+    work: Histogram,
 }
 
 impl Default for Stats {
@@ -232,22 +261,64 @@ impl Default for Stats {
             batches: 0,
             events: 0,
             documents: 0,
+            to_kafka: Histogram::default(),
+            to_worker: Histogram::default(),
+            to_index: Histogram::default(),
+            work: Histogram::default(),
         }
     }
 }
 
+fn wall_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn since(from: i64, to: i64) -> Duration {
+    Duration::from_millis(to.saturating_sub(from).max(0) as u64)
+}
+
 impl Stats {
-    fn add(&mut self, events: usize, documents: usize) {
+    fn add(
+        &mut self,
+        events: usize,
+        documents: usize,
+        touched: &Touched,
+        received: i64,
+        work: Duration,
+    ) {
         self.batches += 1;
         self.events += events as u64;
         self.documents += documents as u64;
+        self.work.record(work);
+        if let Some(committed) = touched.committed {
+            if let Some(produced) = touched.produced {
+                self.to_kafka.record(since(committed, produced));
+            }
+            self.to_worker.record(since(committed, received));
+            self.to_index.record(since(committed, wall_ms()));
+        }
         if self.since.elapsed() >= Duration::from_secs(10) {
+            let line = |h: &Histogram| {
+                format!(
+                    "p50 {} p99 {} max {}",
+                    short(h.quantile(0.5)),
+                    short(h.quantile(0.99)),
+                    short(h.max())
+                )
+            };
             eprintln!(
-                "stack sync: {} batches, {} events, {} documents in {:.1} s",
+                "stack sync: {} batches, {} events, {} documents in {:.1} s; behind the commit: \
+                 in kafka {}; at the worker {}; indexed {}; work per batch {}",
                 self.batches,
                 self.events,
                 self.documents,
-                self.since.elapsed().as_secs_f64()
+                self.since.elapsed().as_secs_f64(),
+                line(&self.to_kafka),
+                line(&self.to_worker),
+                line(&self.to_index),
+                line(&self.work)
             );
             *self = Stats::default();
         }

@@ -309,3 +309,102 @@ fn a_cache_with_a_ttl_shows_as_stale_reads_and_late_pages() {
     assert!(page.quantile(0.9) > Duration::from_millis(10), "{report}");
     assert!(listing.quantile(0.9) < page.quantile(0.9), "{report}");
 }
+
+/// A target whose search and facet counts show every price as it was
+/// `lag` ago, as a search index fed by a pipeline does; its pages are
+/// fresh.
+struct Lagging {
+    lag: Duration,
+    /// Per product: every price it had, and since when.
+    prices: std::sync::Mutex<Vec<Vec<(std::time::Instant, u64)>>>,
+}
+
+impl Lagging {
+    fn new(products: usize, lag: Duration) -> Lagging {
+        let start = std::time::Instant::now() - Duration::from_secs(3600);
+        Lagging {
+            lag,
+            prices: std::sync::Mutex::new(
+                (0..products).map(|p| vec![(start, p as u64 + 1)]).collect(),
+            ),
+        }
+    }
+
+    fn price(&self, p: usize, lag: Duration) -> u64 {
+        let at = std::time::Instant::now() - lag;
+        let prices = self.prices.lock().unwrap();
+        prices[p]
+            .iter()
+            .rev()
+            .find(|(since, _)| *since <= at)
+            .map_or(prices[p][0].1, |(_, price)| *price)
+    }
+}
+
+impl probe::Target for Lagging {
+    fn name(&self) -> String {
+        "an index behind by a fixed lag".into()
+    }
+    fn set_price(&self, _write: usize, p: usize, price: u64) -> probe::Result<()> {
+        self.prices.lock().unwrap()[p].push((std::time::Instant::now(), price));
+        Ok(())
+    }
+    fn price(&self, _surface: probe::Surface, p: usize) -> probe::Result<u64> {
+        Ok(self.price(p, Duration::ZERO))
+    }
+    fn search(&self, p: usize, min: u64) -> probe::Result<Option<u64>> {
+        let price = self.price(p, self.lag);
+        Ok((price >= min).then_some(price))
+    }
+    fn facet_band(&self, p: usize, boundaries: &[u64]) -> probe::Result<probe::Band> {
+        let price = self.price(p, self.lag);
+        Ok(match boundaries.iter().rev().find(|&&b| b <= price) {
+            Some(&b) => probe::Band::From(b),
+            None => probe::Band::Below,
+        })
+    }
+}
+
+/// A product written more often than its index catches up is still seen
+/// on search and facets as soon as the index holds each write, not only
+/// once the writes to it stop.
+#[test]
+fn an_index_always_behind_a_hot_product_shows_each_write_after_its_lag() {
+    let config = Config {
+        products: 10,
+        per_category: 5,
+        writes: 600,
+        rate: 1_000.0,
+        readers: 1,
+        skew: 2.0,
+        look: probe::Look::NETWORK,
+        lookers: 2,
+        ..small()
+    };
+    let target = Lagging::new(config.products, Duration::from_millis(20));
+    let report = probe::measure_on(&target, &config).unwrap();
+    assert_eq!(report.unseen, [0; 5], "{report}");
+    for surface in [3, 4] {
+        let visible = &report.visible[surface];
+        assert!(
+            visible.quantile(0.5) >= Duration::from_millis(20),
+            "{report}"
+        );
+        assert!(
+            visible.quantile(0.99) < Duration::from_millis(200),
+            "{report}"
+        );
+    }
+    assert!(report.violations > 0, "{report}");
+}
+
+#[test]
+fn no_read_after_an_ack_is_stale_with_writers_at_once() {
+    let config = Config {
+        writers: 4,
+        ..small()
+    };
+    let report = run(MemoryStorage::new(), &config).unwrap();
+    assert_clean(&report);
+    assert!(report.to_string().contains("4 writers"), "{report}");
+}
