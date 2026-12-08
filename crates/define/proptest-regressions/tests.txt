@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 83d95c5d65563064a64e91e8adfa3bb41a48f22d3eb55cf90abbbdc73fa57e86 # shrinks to shape = Shape { name: Name { text: "RELATED_TO", span: 0..0 }, params: [Name { text: "a", span: 0..0 }, Name { text: "b", span: 0..0 }, Name { text: "limit", span: 0..0 }, Name { text: "category", span: 0..0 }], description: None, body: Select(Select { fields: All(0..0), from: Name { text: "RELATED_TO", span: 0..0 }, conditions: [InCategory { entity: Name { text: "product", span: 0..0 }, tree: true, category: Param(Name { text: "a", span: 0..0 }), span: 0..0 }], order: [], size: None, unsupported: [] }), span: 0..0 }

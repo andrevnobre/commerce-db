@@ -124,6 +124,7 @@ cargo run --release -p probe -- neighbours
 | [`crates/postings`](crates/postings) | sets of ids as compressed bitmaps: the posting lists of the indexes |
 | [`crates/text`](crates/text) | text analysis for search: product and query text into the same terms, Portuguese and English |
 | [`crates/catalog`](crates/catalog) | the commerce data model, typed writes, idempotency, the attribute and term indexes, inspection |
+| [`crates/define`](crates/define) | the shape language: `DEFINE SHAPE` text parsed into a syntax tree, with errors that point |
 | [`crates/shapes`](crates/shapes) | the built-in shapes, materialized answers, the invalidation closure, facet counts |
 | [`crates/server`](crates/server) | the gRPC server and the wire contract: credentials and roles, quotas, the inspection audit |
 | [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search; and the neighbours benchmark |
