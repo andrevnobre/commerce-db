@@ -31,6 +31,19 @@ const results = await store.search({
 // sending it again. Replace deletes the products it does not mention.
 const result = await store.import("erp-2026-12-06", ops, { mode: "replace" });
 
+// A shape of your own (docs/shapes.md), registered once, then called by
+// name; its answers are kept fresh like the built-in shapes'.
+await conn.registerShape(
+  "loja-demo",
+  `DEFINE SHAPE ofertas (categoria, n) AS
+     SELECT product.id, product.title, product.price FROM product
+     WHERE product IN CATEGORY TREE $categoria AND PURCHASABLE
+     ORDER BY product.price['BRL']
+     LIMIT $n`,
+);
+const offers = await store.call("ofertas", { categoria: "camisetas", n: 6 });
+// offers.rows: [["camiseta-basica", "Camiseta básica", { amountMinor: 3990, currency: "BRL" }], ...]
+
 // Errors say what to do next, and what failed.
 try {
   await store.adjustStock("CB-M", -50);
@@ -38,6 +51,8 @@ try {
   if (error instanceof CommerceDbError && error.insufficientStock) {
     console.log(error.insufficientStock.sku, "has", error.insufficientStock.stock);
   }
+  // A refused shape: each problem with its line, why, and what instead.
+  for (const p of (error as CommerceDbError).shapeProblems ?? []) console.log(`line ${p.line}: ${p.message}`);
 }
 ```
 

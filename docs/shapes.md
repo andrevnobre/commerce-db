@@ -112,6 +112,16 @@ While a shape is registered, the enum values it writes — `'red'` in
 `FAILED_PRECONDITION` naming the shape. Register the shape again without
 the value, or drop it, first.
 
+## Calling a shape
+
+`Storefront.Call` (role `read`) names the shape and passes every
+parameter by name, typed: text, integer, bool, list of text, or filters.
+The answer holds the columns and the rows; a cell is text, a list of
+text, an exact decimal, a bool, money, or empty when the product has no
+value there. `found` is false when what the shape starts from doesn't
+exist. In the SDKs: `store.Call(ctx, "name", commercedb.Params{…})` in
+Go, `store.call("name", { … })` in TypeScript.
+
 ## What the language refuses
 
 Every refusal names what it refuses, says why, and says what to write

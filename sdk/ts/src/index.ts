@@ -55,5 +55,16 @@ export {
   type Tag,
 } from "./inspector.ts";
 export { op, type Op } from "./ops.ts";
+export {
+  decimalText,
+  type Arg,
+  type Cell,
+  type Column,
+  type Decimal,
+  type ParamTypeName,
+  type Rows,
+  type ShapeInfo,
+  type ShapeProblem,
+} from "./shapes.ts";
 export { Version } from "./version.ts";
 export * from "./types.ts";

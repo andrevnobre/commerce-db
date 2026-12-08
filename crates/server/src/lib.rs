@@ -578,6 +578,18 @@ impl<S: Storage + 'static> Storefront for Service<S> {
         .await
     }
 
+    async fn call(
+        &self,
+        call: Call<proto::CallRequest>,
+    ) -> Result<Response<proto::CallResponse>, Status> {
+        let (token, request) = auth::split(call);
+        self.blocking(token, move |service, caller| {
+            let tenant = service.tenant(caller, Role::Read, &request.tenant)?;
+            registration::call(service, tenant, request).map(Response::new)
+        })
+        .await
+    }
+
     async fn related_block(
         &self,
         call: Call<proto::RelatedBlockRequest>,

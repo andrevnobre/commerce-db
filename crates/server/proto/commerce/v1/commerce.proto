@@ -27,7 +27,8 @@ package commerce.v1;
 
 // ---- Reads: the built-in shapes ---------------------------------------------
 
-// The built-in read shapes, one method each.
+// The built-in read shapes, one method each, and Call for the shapes a
+// provider registered (Shapes.RegisterShape).
 // Role: read, for the tenant named.
 service Storefront {
   // A product page. No `product` when the product does not exist or is
@@ -46,6 +47,81 @@ service Storefront {
   // order, a page at a time, with facet counts over the result. Computed
   // on every read from the index, never kept.
   rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse);
+  // Answers a registered shape: rows of its columns, in order. Kept
+  // answers are dropped by the writes that change them, as for the
+  // built-in shapes; a shape whose answers are not kept is computed from
+  // the indexes on every call. NOT_FOUND for a shape the tenant hasn't
+  // registered; INVALID_ARGUMENT naming the parameter when one is
+  // missing, unknown or of the wrong type; FAILED_PRECONDITION with a
+  // ShapeRefused detail for a shape that no longer compiles.
+  rpc Call(CallRequest) returns (CallResponse);
+}
+
+message CallRequest {
+  string tenant = 1;
+  // The registered shape's name.
+  string shape = 2;
+  // Every parameter of the shape, by name.
+  map<string, Value> params = 3;
+  bytes at_least = 4;
+}
+
+// A value for a parameter, of its type (ShapeParam.type).
+message Value {
+  oneof kind {
+    string text = 1;
+    // A size or page, minor units of a price, or an integer attribute's
+    // scaled value (75 for 0.75 at scale 2).
+    sint64 integer = 2;
+    bool boolean = 3;
+    TextList text_list = 4;
+    // Filters a shopper ticked, as FacetCounts takes them.
+    FilterList filters = 5;
+  }
+}
+
+message TextList {
+  repeated string values = 1;
+}
+
+message FilterList {
+  repeated Filter filters = 1;
+}
+
+message CallResponse {
+  // False when what the shape starts from doesn't exist: the product or
+  // the category it names, or a product not shown.
+  bool found = 1;
+  repeated Row rows = 2;
+  // Whether a later page has rows; always false for a shape with LIMIT.
+  bool has_next = 3;
+  bytes version = 4;
+  // The shape's columns, which each row follows.
+  repeated ShapeColumn columns = 5;
+  // The registration answered.
+  uint64 shape_version = 6;
+}
+
+message Row {
+  repeated Cell cells = 1;
+}
+
+// One value of a row. None set: the product has no value there, such as
+// an attribute it doesn't carry or a price it doesn't have.
+message Cell {
+  oneof value {
+    string text = 1;
+    TextList text_list = 2;
+    Decimal decimal = 3;
+    bool boolean = 4;
+    Price money = 5;
+  }
+}
+
+// units / 10^scale, exactly.
+message Decimal {
+  sint64 units = 1;
+  uint32 scale = 2;
 }
 
 message GetProductRequest {
