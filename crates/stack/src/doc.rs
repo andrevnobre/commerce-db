@@ -78,7 +78,9 @@ pub fn index_body(fields: &[Field]) -> Value {
                 "texts": { "properties": texts },
                 "categories": { "type": "keyword" },
                 "category_paths": { "type": "keyword" },
-                "price_min": { "type": "long" },
+                "price_from": { "type": "long" },
+                "skus": { "type": "text" },
+                "values": { "type": "text" },
                 "variants": {
                     "type": "nested",
                     "properties": {
@@ -189,7 +191,17 @@ pub async fn documents(
                 paths.push(c);
             }
         }
-        let price_min = variants.iter().map(|v| v.price_minor).min();
+        // The card's price, as the storefront shows it: the lowest among
+        // variants in stock, or among all when none is.
+        let price_from = variants
+            .iter()
+            .filter(|v| v.stock > 0)
+            .map(|v| v.price_minor)
+            .min()
+            .or_else(|| variants.iter().map(|v| v.price_minor).min());
+        let skus: Vec<&str> = variants.iter().map(|v| v.sku.as_str()).collect();
+        let skus = skus.join(" ");
+        let mut values: Vec<String> = Vec::new();
         let variants: Vec<Value> = variants
             .into_iter()
             .map(|v| {
@@ -197,6 +209,18 @@ pub async fn documents(
                 for (name, value) in v.attributes {
                     if matches!(kinds.get(name.as_str()), Some(k) if *k != Kind::Text) {
                         attributes.insert(name, value);
+                    }
+                }
+                // Enum values' names are searchable words, as in the
+                // engine: "linen" finds a product made of linen.
+                for (name, value) in &attributes {
+                    if matches!(kinds.get(name.as_str()), Some(Kind::Enum | Kind::EnumSet)) {
+                        match value {
+                            Value::String(v) => values.push(v.clone()),
+                            Value::Array(vs) => values
+                                .extend(vs.iter().filter_map(|v| v.as_str().map(str::to_owned))),
+                            _ => {}
+                        }
                     }
                 }
                 json!({
@@ -216,7 +240,9 @@ pub async fn documents(
             "texts": texts,
             "categories": categories,
             "category_paths": paths,
-            "price_min": price_min,
+            "price_from": price_from,
+            "skus": skus,
+            "values": values.join(" "),
             "variants": variants,
         });
         documents.insert(id, document);

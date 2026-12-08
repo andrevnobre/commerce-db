@@ -99,3 +99,22 @@ The glue code: our own, as every team's is.
 | `enable.auto.commit` | `false`; commits after Elasticsearch accepts a batch | reason — at least once: a worker stopped mid-batch does it again |
 | `auto.offset.reset` | `earliest` | reason — a new worker reads the snapshot from the start |
 | consumer fetching | librdkafka defaults | — a fetch returns as soon as one message is there (`fetch.min.bytes` 1) |
+
+## The storefront backend (`crates/stack/src/app.rs`)
+
+The code a shop runs on top of the parts: our own, as every team's is.
+The benchmark runs it in its own process, next to the probe. That saves
+the stack a network hop it would have in production.
+
+| Setting | Value | Source |
+|---|---|---|
+| reads of pages, listings, related blocks | cache-aside: Redis, then Postgres, stored back with a TTL | reason — the most common caching pattern; its race (a reader storing an answer read before a write) is kept, as most backends keep it |
+| search and facet counts | Elasticsearch on every request, not cached in Redis | reason — the search engine is their cache already, refreshed every second |
+| TTL | 300 s | docs — Django's default cache timeout ([Django: cache arguments](https://docs.djangoproject.com/en/stable/topics/cache/#cache-arguments)); Rails, Laravel and Spring have none. #121 also runs other values |
+| a price change, **median** policy | `UPDATE` the variant, then delete the product's page | reason — what most teams ship; listings and related blocks wait for their TTL |
+| a price change, **tuned** policy | also delete every cached page of the product's categories, and every related block that shows it (reverse lookup on `related_shown`) | reason — what a careful team ships |
+| finding the keys to delete | each cached key is remembered in a Redis set named after its owner (product, category) | reason — `KEYS`/`SCAN` by pattern is slow and discouraged ([Redis: KEYS](https://redis.io/docs/latest/commands/keys/)) |
+| Postgres connections | 8, used in turn | reason — enough that the probe's threads never wait for one |
+| text search | every word must match, in any of title, description, text attributes, SKUs and enum values (`multi_match`, `cross_fields`, `operator: and`); a last word still being typed is a prefix (`bool_prefix`) | reason — the engine's rule, so that both find the same products; ranking stays Elasticsearch's own |
+| facet counts | per facet, a nested aggregation over variants filtered by every *other* filter, counted back to products (`reverse_nested`) | reason — the engine's rule: a product counts if one variant has the value and passes the other filters |
+| card price | the lowest price among variants in stock, or among all when none is | reason — the engine's rule |

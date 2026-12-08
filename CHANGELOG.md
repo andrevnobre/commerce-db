@@ -24,6 +24,13 @@ SDKs without notice: nothing here is for production yet.
   catalog file. `compare load-engine` imports it into a tenant over gRPC.
   `compare probe --target engine` checks the tenant holds the catalog as
   loaded, then probes it over gRPC (#118).
+- The stack's storefront backend (`stack::app`). It reads pages,
+  listings and related blocks cache-aside with a 300 s TTL, and search
+  and facets from Elasticsearch. A price change deletes cached answers
+  under a median or a tuned policy. `compare probe --target stack`
+  measures it. `compare agree` checks that the engine and the stack give
+  the same answers on a fresh catalog. The probe gained a warmup, and
+  it no longer looks before an acknowledgement (#120).
 
 ## v0.5.0 — 2026-12-07
 

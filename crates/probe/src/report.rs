@@ -32,7 +32,7 @@ impl Report {
             json,
             "{{\"target\":{:?},\"config\":{{\"products\":{},\"per_category\":{},\"writes\":{},\
              \"rate\":{},\"readers\":{},\"skew\":{},\"seed\":{},\"answers_per_tenant\":{},\
-             \"cap_ns\":{},\"look_first_ns\":{},\"look_share\":{},\"lookers\":{}}},",
+             \"cap_ns\":{},\"look_first_ns\":{},\"look_share\":{},\"lookers\":{},\"warmup_ns\":{}}},",
             self.target,
             c.products,
             c.per_category,
@@ -45,7 +45,8 @@ impl Report {
             c.cap.as_nanos(),
             c.look.first.as_nanos(),
             c.look.share,
-            c.lookers
+            c.lookers,
+            c.warmup.as_nanos()
         );
         let _ = write!(
             json,
@@ -140,6 +141,9 @@ impl fmt::Display for Report {
                 c.lookers,
                 short(c.cap)
             )?;
+        }
+        if !c.warmup.is_zero() {
+            writeln!(f, "readers warmed the caches for {} first", short(c.warmup))?;
         }
         writeln!(
             f,

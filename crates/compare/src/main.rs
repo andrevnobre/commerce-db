@@ -3,18 +3,23 @@
 //! ```text
 //! compare export [--products N] [--per-category N]          > probe.jsonl
 //! compare load-engine --endpoint URL --tenant T [FILE]        (FILE or stdin)
-//! compare probe --target engine --endpoint URL --tenant T
+//! compare probe --target engine|stack [--endpoint URL --tenant T]
+//!               [--policy median|tuned] [--ttl SECONDS]
 //!               [--products N] [--per-category N] [--writes N] [--rate X]
 //!               [--readers N] [--skew X] [--seed N] [--cap SECONDS]
-//!               [--look-first MS] [--look-share X] [--lookers N] [--json]
+//!               [--look-first MS] [--look-share X] [--lookers N]
+//!               [--warmup SECONDS] [--json]
+//! compare agree --endpoint URL --tenant T [--policy P] [--sample N] FILE
 //! ```
 //!
 //! `export` writes the probe's catalog as a catalog file, which loads both
-//! the engine (`load-engine`) and the stack (`stack load`). The engine's
-//! credential is read from `COMMERCEDB_TOKEN`. `probe` checks that the
-//! target holds the catalog as loaded, then runs the probe and prints its
-//! report; the catalog flags must be those the file was exported with.
-//! Build with `--release`.
+//! the engine (`load-engine`) and the stack (`stack/run.sh load FILE`).
+//! The engine's credential is read from `COMMERCEDB_TOKEN`. `probe` checks
+//! that the target holds the catalog as loaded, then runs the probe and
+//! prints its report; the catalog flags must be those the file was
+//! exported with, and the target freshly loaded. `agree` compares the
+//! engine's tenant with the stack, both loaded from FILE, surface by
+//! surface, and fails on any difference. Build with `--release`.
 
 use std::io::{BufReader, stdin, stdout};
 use std::process::ExitCode;
@@ -22,13 +27,17 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use compare::engine::{self, Grpc, Server};
+use compare::typical::Stack;
 use probe::{Config, Look};
+use stack::app::{self, Policy};
 
 const USAGE: &str = "usage: compare export [--products N] [--per-category N]
        compare load-engine --endpoint URL --tenant T [FILE]
-       compare probe --target engine --endpoint URL --tenant T [--products N] \
-[--per-category N] [--writes N] [--rate X] [--readers N] [--skew X] [--seed N] \
-[--cap SECONDS] [--look-first MS] [--look-share X] [--lookers N] [--json]
+       compare probe --target engine|stack [--endpoint URL --tenant T] \
+[--policy median|tuned] [--ttl SECONDS] [--products N] [--per-category N] [--writes N] \
+[--rate X] [--readers N] [--skew X] [--seed N] [--cap SECONDS] [--look-first MS] \
+[--look-share X] [--lookers N] [--warmup SECONDS] [--json]
+       compare agree --endpoint URL --tenant T [--policy median|tuned] [--sample N] FILE
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
 /// Products whose five surfaces are checked before a run.
@@ -51,12 +60,19 @@ fn network_defaults() -> Config {
     Config {
         products: 10_000,
         per_category: 24,
-        writes: 3_000,
+        // Five minutes at 50 a second: one whole TTL of the stack, so the
+        // writes meet cached answers of every age, not one phase of their
+        // expiry.
+        writes: 15_000,
         rate: 50.0,
         readers: 4,
-        cap: Duration::from_secs(120),
+        // Longer than the stack's TTL, so an answer left to expire is
+        // measured rather than cut off.
+        cap: Duration::from_secs(360),
         look: Look::NETWORK,
         lookers: 4,
+        // Long enough for readers to fill the caches before the writes.
+        warmup: Duration::from_secs(30),
         ..Config::default()
     }
 }
@@ -70,6 +86,9 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let mut target = None;
     let mut json = false;
     let mut file = None;
+    let mut policy = Policy::Median;
+    let mut ttl = None;
+    let mut sample = 200;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -89,9 +108,19 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             }
             "--look-share" => config.look.share = parse(&flag, &value()?)?,
             "--lookers" => config.lookers = parse(&flag, &value()?)?,
+            "--warmup" => config.warmup = Duration::from_secs_f64(parse(&flag, &value()?)?),
             "--endpoint" => endpoint = value()?,
             "--tenant" => tenant = Some(value()?),
             "--target" => target = Some(value()?),
+            "--policy" => {
+                policy = match value()?.as_str() {
+                    "median" => Policy::Median,
+                    "tuned" => Policy::Tuned,
+                    other => return Err(format!("unknown policy {other}; known: median, tuned")),
+                }
+            }
+            "--ttl" => ttl = Some(Duration::from_secs(parse(&flag, &value()?)?)),
+            "--sample" => sample = parse(&flag, &value()?)?,
             "--json" => json = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -101,6 +130,13 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             _ => return Err(format!("unknown argument {flag}\n{USAGE}")),
         }
     }
+    let backend = || {
+        let mut config = app::Config::local(policy);
+        if let Some(ttl) = ttl {
+            config.ttl = ttl;
+        }
+        config
+    };
     let server = |tenant: Option<String>| -> Result<Server, String> {
         Ok(Server {
             endpoint: endpoint.clone(),
@@ -145,7 +181,11 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
                         Grpc::connect(&server(tenant)?, &config).map_err(|e| e.to_string())?;
                     run(&target, &config)?
                 }
-                Some(other) => return Err(format!("unknown target {other}; known: engine")),
+                Some("stack") => {
+                    let target = Stack::connect(backend(), &config).map_err(|e| e.to_string())?;
+                    run(&target, &config)?
+                }
+                Some(other) => return Err(format!("unknown target {other}; known: engine, stack")),
                 None => return Err(format!("--target is required\n{USAGE}")),
             };
             if json {
@@ -154,6 +194,32 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
                 println!("{report}");
             }
             Ok(())
+        }
+        "agree" => {
+            let server = server(tenant)?;
+            let path = file.ok_or_else(|| format!("agree needs the catalog file\n{USAGE}"))?;
+            let f = std::fs::File::open(&path).map_err(|e| format!("{path}: {e}"))?;
+            let lines = stack::file::read(BufReader::new(f)).map_err(|e| e.to_string())?;
+            let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            let agreement = runtime
+                .block_on(async {
+                    let app = app::App::connect(backend()).await?;
+                    compare::agree::agree(&server, &app, &lines, sample).await
+                })
+                .map_err(|e| e.to_string())?;
+            for (surface, compared) in agreement.compared {
+                println!("{surface:<8} {compared:>6} answers compared");
+            }
+            for difference in &agreement.differences {
+                println!("{difference}");
+            }
+            match agreement.differing {
+                0 => {
+                    println!("the engine and the stack agree on every answer compared");
+                    Ok(())
+                }
+                n => Err(format!("{n} answers differ")),
+            }
         }
         _ => Err(format!("unknown command {command}\n{USAGE}")),
     }

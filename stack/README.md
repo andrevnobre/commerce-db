@@ -47,3 +47,21 @@ Both systems are loaded from the same file, one JSON object per line:
 the attributes, then the categories, then each product with its
 variants, stock, categories and related products. `./run.sh export`
 writes the benchmark catalog; the same flags give the same file.
+
+## Measuring it
+
+The storefront backend on top of the stack is
+[`crates/stack/src/app.rs`](../crates/stack/src/app.rs). The probe reads
+and writes through it:
+
+```sh
+cargo build --release -p compare
+../target/release/compare export > probe.jsonl      # the probe's catalog
+./run.sh load probe.jsonl                           # on a fresh stack
+../target/release/compare probe --target stack --policy median   # or tuned
+```
+
+Every run needs a freshly loaded stack (`./run.sh down`, `up`, `load`),
+because a run changes prices. To check that the engine and the stack give
+the same answers, load the benchmark catalog into both and run
+`compare agree --tenant T FILE`.
