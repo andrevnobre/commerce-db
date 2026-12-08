@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 catalog = { path = "../catalog" }
+define = { path = "../define" }
 prost = { version = "0.14.6", default-features = false, features = ["derive", "std"] }
 prost-types = "0.14.6"
 shapes = { path = "../shapes" }

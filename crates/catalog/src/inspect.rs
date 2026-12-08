@@ -306,6 +306,7 @@ fn tuple(tenant: TenantId, key: &[u8]) -> Option<String> {
         | RecordType::VariantByExternalId
         | RecordType::CategoryByExternalId
         | RecordType::AttributeByName
+        | RecordType::Shape
         | RecordType::Idempotency => parts.push(name(&mut reader)?),
         RecordType::AttributeValueByName | RecordType::IdempotencyByTime => {
             parts.push(number(&mut reader)?);
@@ -430,6 +431,7 @@ fn describe_value(tenant: TenantId, key: &[u8], value: &[u8]) -> String {
             RecordType::Documents => {
                 format!("{:?}", stored::decode::<stored::DocumentChunk>(value)?)
             }
+            RecordType::Shape => format!("{:?}", stored::decode::<stored::ShapeRecord>(value)?),
             _ => format!("{} bytes", value.len()),
         })
     })();

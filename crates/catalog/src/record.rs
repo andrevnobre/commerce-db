@@ -84,6 +84,12 @@ pub(crate) enum RecordType {
     /// System space. `(system, CredentialByHash, hash)` → the credential's
     /// id: how a call's token is looked up.
     CredentialByHash = 26,
+    /// `(t, Shape, name)` → a registered shape: its text, version, and
+    /// what of the schema it relies on (#104).
+    Shape = 27,
+    /// Tenant space. No keys of its own: `(t, IdCounter, ShapeVersion)`
+    /// numbers the tenant's shape registrations, never reused.
+    ShapeVersion = 28,
 }
 
 /// The sub-record after an id, for records that group their parts under
@@ -163,7 +169,7 @@ pub(crate) enum TextField {
 pub(crate) const RESERVED: &[u64] = &[];
 
 impl RecordType {
-    pub(crate) const ALL: [RecordType; 26] = [
+    pub(crate) const ALL: [RecordType; 28] = [
         RecordType::Tenant,
         RecordType::TenantByName,
         RecordType::IdCounter,
@@ -190,6 +196,8 @@ impl RecordType {
         RecordType::Database,
         RecordType::Credential,
         RecordType::CredentialByHash,
+        RecordType::Shape,
+        RecordType::ShapeVersion,
     ];
 
     pub(crate) const fn number(self) -> u64 {

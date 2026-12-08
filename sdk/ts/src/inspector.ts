@@ -24,8 +24,15 @@ export type RecordKind = "product" | "category" | "attribute";
 
 /** A part of a tenant's data that answers depend on and writes change. */
 export interface Tag {
-  kind: "product" | "productCard" | "related" | "category" | "categoryMembers" | "attribute";
-  /** The external id, or the attribute's name. */
+  kind:
+    | "product"
+    | "productCard"
+    | "related"
+    | "category"
+    | "categoryMembers"
+    | "attribute"
+    | "shape";
+  /** The external id, or the attribute's or registered shape's name. */
   id: string;
 }
 

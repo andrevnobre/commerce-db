@@ -92,6 +92,26 @@ Pages count from 0.
 in single quotes, `''` for a quote; `--` starts a comment. The grammar is
 in [design §7](design.md#the-registration-dsl).
 
+## Registering a shape
+
+Through the `Shapes` service, for one tenant:
+
+- **`ValidateShape`** (role `validate`) answers what registering would
+  make — the parameters and their types, the columns, whether answers
+  are kept — or why the text is refused. It writes nothing.
+- **`RegisterShape`** (role `register`) registers it, or replaces the
+  shape of the same name. Each registration takes a new version; the old
+  version's kept answers are dropped at once.
+- **`DropShape`** (role `register`) removes it and its kept answers.
+
+A refusal is `INVALID_ARGUMENT` with a `ShapeRefused` detail: every
+problem, each with its line and column, why, and what to write instead.
+
+While a shape is registered, the enum values it writes — `'red'` in
+`product.colour = 'red'` — can't be renamed: the rename fails with
+`FAILED_PRECONDITION` naming the shape. Register the shape again without
+the value, or drop it, first.
+
 ## What the language refuses
 
 Every refusal names what it refuses, says why, and says what to write

@@ -1318,3 +1318,213 @@ var Admin_ServiceDesc = grpc.ServiceDesc{
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "commerce/v1/commerce.proto",
 }
+
+const (
+	Shapes_ValidateShape_FullMethodName = "/commerce.v1.Shapes/ValidateShape"
+	Shapes_RegisterShape_FullMethodName = "/commerce.v1.Shapes/RegisterShape"
+	Shapes_DropShape_FullMethodName     = "/commerce.v1.Shapes/DropShape"
+)
+
+// ShapesClient is the client API for Shapes service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Shapes a provider registers for a tenant, in the shape language
+// (docs/shapes.md): a DEFINE SHAPE statement, checked against the
+// tenant's attributes and the rules of what the engine can keep fresh.
+// A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
+//
+// Role: validate for ValidateShape; register for RegisterShape and
+// DropShape. An agent or a junior developer may hold validate and try
+// shapes freely; only a person or a pipeline needs register.
+type ShapesClient interface {
+	// What registering the text would make — its parameters and their
+	// types, its columns, whether its answers are kept — or why it would
+	// be refused. Writes nothing.
+	ValidateShape(ctx context.Context, in *ValidateShapeRequest, opts ...grpc.CallOption) (*ShapeInfo, error)
+	// Registers the shape, replacing one of the same name: its earlier
+	// version's kept answers are dropped. The shape is stored on the node
+	// and compiled again after a restart.
+	RegisterShape(ctx context.Context, in *RegisterShapeRequest, opts ...grpc.CallOption) (*ShapeInfo, error)
+	// Drops the shape and its kept answers. NOT_FOUND if there is none.
+	DropShape(ctx context.Context, in *DropShapeRequest, opts ...grpc.CallOption) (*DropShapeResponse, error)
+}
+
+type shapesClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewShapesClient(cc grpc.ClientConnInterface) ShapesClient {
+	return &shapesClient{cc}
+}
+
+func (c *shapesClient) ValidateShape(ctx context.Context, in *ValidateShapeRequest, opts ...grpc.CallOption) (*ShapeInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShapeInfo)
+	err := c.cc.Invoke(ctx, Shapes_ValidateShape_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *shapesClient) RegisterShape(ctx context.Context, in *RegisterShapeRequest, opts ...grpc.CallOption) (*ShapeInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShapeInfo)
+	err := c.cc.Invoke(ctx, Shapes_RegisterShape_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *shapesClient) DropShape(ctx context.Context, in *DropShapeRequest, opts ...grpc.CallOption) (*DropShapeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DropShapeResponse)
+	err := c.cc.Invoke(ctx, Shapes_DropShape_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ShapesServer is the server API for Shapes service.
+// All implementations must embed UnimplementedShapesServer
+// for forward compatibility.
+//
+// Shapes a provider registers for a tenant, in the shape language
+// (docs/shapes.md): a DEFINE SHAPE statement, checked against the
+// tenant's attributes and the rules of what the engine can keep fresh.
+// A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
+//
+// Role: validate for ValidateShape; register for RegisterShape and
+// DropShape. An agent or a junior developer may hold validate and try
+// shapes freely; only a person or a pipeline needs register.
+type ShapesServer interface {
+	// What registering the text would make — its parameters and their
+	// types, its columns, whether its answers are kept — or why it would
+	// be refused. Writes nothing.
+	ValidateShape(context.Context, *ValidateShapeRequest) (*ShapeInfo, error)
+	// Registers the shape, replacing one of the same name: its earlier
+	// version's kept answers are dropped. The shape is stored on the node
+	// and compiled again after a restart.
+	RegisterShape(context.Context, *RegisterShapeRequest) (*ShapeInfo, error)
+	// Drops the shape and its kept answers. NOT_FOUND if there is none.
+	DropShape(context.Context, *DropShapeRequest) (*DropShapeResponse, error)
+	mustEmbedUnimplementedShapesServer()
+}
+
+// UnimplementedShapesServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedShapesServer struct{}
+
+func (UnimplementedShapesServer) ValidateShape(context.Context, *ValidateShapeRequest) (*ShapeInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method ValidateShape not implemented")
+}
+func (UnimplementedShapesServer) RegisterShape(context.Context, *RegisterShapeRequest) (*ShapeInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method RegisterShape not implemented")
+}
+func (UnimplementedShapesServer) DropShape(context.Context, *DropShapeRequest) (*DropShapeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DropShape not implemented")
+}
+func (UnimplementedShapesServer) mustEmbedUnimplementedShapesServer() {}
+func (UnimplementedShapesServer) testEmbeddedByValue()                {}
+
+// UnsafeShapesServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ShapesServer will
+// result in compilation errors.
+type UnsafeShapesServer interface {
+	mustEmbedUnimplementedShapesServer()
+}
+
+func RegisterShapesServer(s grpc.ServiceRegistrar, srv ShapesServer) {
+	// If the following call panics, it indicates UnimplementedShapesServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Shapes_ServiceDesc, srv)
+}
+
+func _Shapes_ValidateShape_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ValidateShapeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShapesServer).ValidateShape(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shapes_ValidateShape_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShapesServer).ValidateShape(ctx, req.(*ValidateShapeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Shapes_RegisterShape_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RegisterShapeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShapesServer).RegisterShape(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shapes_RegisterShape_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShapesServer).RegisterShape(ctx, req.(*RegisterShapeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Shapes_DropShape_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DropShapeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ShapesServer).DropShape(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Shapes_DropShape_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ShapesServer).DropShape(ctx, req.(*DropShapeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Shapes_ServiceDesc is the grpc.ServiceDesc for Shapes service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Shapes_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "commerce.v1.Shapes",
+	HandlerType: (*ShapesServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ValidateShape",
+			Handler:    _Shapes_ValidateShape_Handler,
+		},
+		{
+			MethodName: "RegisterShape",
+			Handler:    _Shapes_RegisterShape_Handler,
+		},
+		{
+			MethodName: "DropShape",
+			Handler:    _Shapes_DropShape_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "commerce/v1/commerce.proto",
+}

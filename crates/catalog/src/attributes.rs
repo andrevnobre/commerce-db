@@ -154,6 +154,7 @@ pub(crate) fn rename_enum_value<Sn: Snapshot>(
     check_name("enum value", to)?;
     let (id, _) = tx.view.enum_attribute(attribute)?;
     let value_id = tx.view.enum_value(id, attribute, from)?;
+    crate::shapes::check_value_unused(tx, attribute, from)?;
     if tx
         .view
         .exists(&layout::attribute_value_by_name(tenant, id, to))?

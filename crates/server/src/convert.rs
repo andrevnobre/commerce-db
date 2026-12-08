@@ -488,6 +488,7 @@ pub(crate) fn tag(tag: &catalog::Tag) -> proto::Tag {
         catalog::Tag::Category(id) => Kind::Category(id.clone()),
         catalog::Tag::CategoryMembers(id) => Kind::CategoryMembers(id.clone()),
         catalog::Tag::Attribute(name) => Kind::Attribute(name.clone()),
+        catalog::Tag::Shape(name) => Kind::Shape(name.clone()),
     };
     proto::Tag { kind: Some(kind) }
 }
@@ -627,6 +628,35 @@ pub(crate) fn from_tenant_settings(
         max_answer_bytes: settings.max_answer_bytes,
         max_write_rate: settings.max_write_rate,
         max_stored_bytes: settings.max_stored_bytes,
+    }
+}
+
+/// A parameter's type on the wire.
+pub(crate) fn param_type(kind: shapes::registered::ParamKind) -> proto::ParamType {
+    use shapes::registered::ParamKind;
+    match kind {
+        ParamKind::Text => proto::ParamType::Text,
+        ParamKind::Integer => proto::ParamType::Integer,
+        ParamKind::Bool => proto::ParamType::Bool,
+        ParamKind::TextList => proto::ParamType::TextList,
+        ParamKind::Filters => proto::ParamType::Filters,
+    }
+}
+
+/// A column's type on the wire, and its scale for a decimal.
+pub(crate) fn column_type(field: &shapes::registered::Field) -> (proto::ColumnType, u32) {
+    use catalog::AttributeKind;
+    use shapes::registered::Field;
+    match field {
+        Field::Id | Field::Title | Field::Description => (proto::ColumnType::Text, 0),
+        Field::Price => (proto::ColumnType::Money, 0),
+        Field::Purchasable => (proto::ColumnType::Bool, 0),
+        Field::Attribute { kind, .. } => match kind {
+            AttributeKind::Enum | AttributeKind::Text => (proto::ColumnType::Text, 0),
+            AttributeKind::EnumSet => (proto::ColumnType::TextList, 0),
+            AttributeKind::Integer { scale } => (proto::ColumnType::Decimal, *scale),
+            AttributeKind::Bool => (proto::ColumnType::Bool, 0),
+        },
     }
 }
 

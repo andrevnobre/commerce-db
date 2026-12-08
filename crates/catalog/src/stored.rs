@@ -346,6 +346,27 @@ pub(crate) struct CredentialRecord {
     pub created_at: u64,
 }
 
+/// `(t, Shape, name)`: a registered shape.
+#[derive(Clone, PartialEq, Message)]
+pub(crate) struct ShapeRecord {
+    /// The shape's text, in canonical form.
+    #[prost(string, tag = "1")]
+    pub text: String,
+    /// Its registration's number in the tenant.
+    #[prost(uint64, tag = "2")]
+    pub version: u64,
+    /// The attributes it reads.
+    #[prost(string, repeated, tag = "3")]
+    pub attributes: Vec<String>,
+    /// The enum values it writes, as `attribute`, then the value, in
+    /// pairs.
+    #[prost(string, repeated, tag = "4")]
+    pub values: Vec<String>,
+    /// Seconds since the Unix epoch.
+    #[prost(uint64, tag = "5")]
+    pub registered_at: u64,
+}
+
 /// `(system, Database)`: the key of the database's history hashes.
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct DatabaseSecret {

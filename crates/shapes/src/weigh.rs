@@ -97,7 +97,8 @@ impl Weigh for Tag {
             | Tag::Related(id)
             | Tag::Category(id)
             | Tag::CategoryMembers(id)
-            | Tag::Attribute(id) => id.heap(),
+            | Tag::Attribute(id)
+            | Tag::Shape(id) => id.heap(),
         }
     }
 }

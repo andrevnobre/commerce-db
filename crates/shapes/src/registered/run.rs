@@ -245,6 +245,8 @@ pub fn call_fresh<S: Storage>(
 fn run<Sn: Snapshot>(reader: &Reader<Sn>, call: &Call, deps: &mut Deps) -> Result<Option<Rows>> {
     let bound = Bound { call };
     let definition = &call.definition;
+    // Registering the shape again, or dropping it, drops its answers.
+    deps.add(Tag::Shape(definition.name.clone()));
     let columns = &definition.columns;
     // A walk depends on a product's card when every column is on it;
     // otherwise on the whole product.

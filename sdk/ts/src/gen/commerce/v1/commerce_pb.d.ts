@@ -2080,6 +2080,12 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
      */
     value: QuotaExceeded;
     case: "quotaExceeded";
+  } | {
+    /**
+     * @generated from field: commerce.v1.ShapeRefused shape_refused = 5;
+     */
+    value: ShapeRefused;
+    case: "shapeRefused";
   } | { case: undefined; value?: undefined };
 };
 
@@ -2088,6 +2094,78 @@ export declare type ErrorDetail = Message<"commerce.v1.ErrorDetail"> & {
  * Use `create(ErrorDetailSchema)` to create a new message.
  */
 export declare const ErrorDetailSchema: GenMessage<ErrorDetail>;
+
+/**
+ * A shape's text was refused: the call failed with INVALID_ARGUMENT.
+ * Every problem found, in text order; a text that doesn't parse has one.
+ *
+ * @generated from message commerce.v1.ShapeRefused
+ */
+export declare type ShapeRefused = Message<"commerce.v1.ShapeRefused"> & {
+  /**
+   * @generated from field: repeated commerce.v1.ShapeProblem problems = 1;
+   */
+  problems: ShapeProblem[];
+};
+
+/**
+ * Describes the message commerce.v1.ShapeRefused.
+ * Use `create(ShapeRefusedSchema)` to create a new message.
+ */
+export declare const ShapeRefusedSchema: GenMessage<ShapeRefused>;
+
+/**
+ * One problem with a shape's text: what, where, why, and what to write
+ * instead. docs/shapes.md lists them.
+ *
+ * @generated from message commerce.v1.ShapeProblem
+ */
+export declare type ShapeProblem = Message<"commerce.v1.ShapeProblem"> & {
+  /**
+   * @generated from field: string message = 1;
+   */
+  message: string;
+
+  /**
+   * Where it starts and ends, from 1; columns count characters.
+   *
+   * @generated from field: uint32 line = 2;
+   */
+  line: number;
+
+  /**
+   * @generated from field: uint32 column = 3;
+   */
+  column: number;
+
+  /**
+   * @generated from field: uint32 end_line = 4;
+   */
+  endLine: number;
+
+  /**
+   * @generated from field: uint32 end_column = 5;
+   */
+  endColumn: number;
+
+  /**
+   * Empty when there is nothing more to say.
+   *
+   * @generated from field: string why = 6;
+   */
+  why: string;
+
+  /**
+   * @generated from field: string instead = 7;
+   */
+  instead: string;
+};
+
+/**
+ * Describes the message commerce.v1.ShapeProblem.
+ * Use `create(ShapeProblemSchema)` to create a new message.
+ */
+export declare const ShapeProblemSchema: GenMessage<ShapeProblem>;
 
 /**
  * The tenant is over a quota: the call failed with RESOURCE_EXHAUSTED.
@@ -2281,6 +2359,15 @@ export declare type Tag = Message<"commerce.v1.Tag"> & {
      */
     value: string;
     case: "attribute";
+  } | {
+    /**
+     * A registered shape's definition: registering it again or dropping
+     * it drops every answer of it.
+     *
+     * @generated from field: string shape = 7;
+     */
+    value: string;
+    case: "shape";
   } | { case: undefined; value?: undefined };
 };
 
@@ -3554,6 +3641,211 @@ export declare type TenantInfo = Message<"commerce.v1.TenantInfo"> & {
 export declare const TenantInfoSchema: GenMessage<TenantInfo>;
 
 /**
+ * @generated from message commerce.v1.ValidateShapeRequest
+ */
+export declare type ValidateShapeRequest = Message<"commerce.v1.ValidateShapeRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * A DEFINE SHAPE statement.
+   *
+   * @generated from field: string text = 2;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message commerce.v1.ValidateShapeRequest.
+ * Use `create(ValidateShapeRequestSchema)` to create a new message.
+ */
+export declare const ValidateShapeRequestSchema: GenMessage<ValidateShapeRequest>;
+
+/**
+ * @generated from message commerce.v1.RegisterShapeRequest
+ */
+export declare type RegisterShapeRequest = Message<"commerce.v1.RegisterShapeRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * A DEFINE SHAPE statement.
+   *
+   * @generated from field: string text = 2;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message commerce.v1.RegisterShapeRequest.
+ * Use `create(RegisterShapeRequestSchema)` to create a new message.
+ */
+export declare const RegisterShapeRequestSchema: GenMessage<RegisterShapeRequest>;
+
+/**
+ * @generated from message commerce.v1.DropShapeRequest
+ */
+export declare type DropShapeRequest = Message<"commerce.v1.DropShapeRequest"> & {
+  /**
+   * @generated from field: string tenant = 1;
+   */
+  tenant: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message commerce.v1.DropShapeRequest.
+ * Use `create(DropShapeRequestSchema)` to create a new message.
+ */
+export declare const DropShapeRequestSchema: GenMessage<DropShapeRequest>;
+
+/**
+ * @generated from message commerce.v1.DropShapeResponse
+ */
+export declare type DropShapeResponse = Message<"commerce.v1.DropShapeResponse"> & {
+};
+
+/**
+ * Describes the message commerce.v1.DropShapeResponse.
+ * Use `create(DropShapeResponseSchema)` to create a new message.
+ */
+export declare const DropShapeResponseSchema: GenMessage<DropShapeResponse>;
+
+/**
+ * A shape, as checked or registered.
+ *
+ * @generated from message commerce.v1.ShapeInfo
+ */
+export declare type ShapeInfo = Message<"commerce.v1.ShapeInfo"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * Its registration's number in the tenant, higher for later ones; 0
+   * when only validated.
+   *
+   * @generated from field: uint64 version = 2;
+   */
+  version: bigint;
+
+  /**
+   * What it is for, as its DESCRIPTION says; empty without one.
+   *
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * In the order a call passes them.
+   *
+   * @generated from field: repeated commerce.v1.ShapeParam params = 4;
+   */
+  params: ShapeParam[];
+
+  /**
+   * What each answer row holds, in order.
+   *
+   * @generated from field: repeated commerce.v1.ShapeColumn columns = 5;
+   */
+  columns: ShapeColumn[];
+
+  /**
+   * Whether its answers are kept and dropped by the writes that change
+   * them; otherwise each call computes its answer from the indexes.
+   *
+   * @generated from field: bool kept = 6;
+   */
+  kept: boolean;
+
+  /**
+   * The shape in canonical form: keywords upper-case, a clause a line.
+   *
+   * @generated from field: string text = 7;
+   */
+  text: string;
+
+  /**
+   * The tenant's attributes it reads.
+   *
+   * @generated from field: repeated string attributes = 8;
+   */
+  attributes: string[];
+
+  /**
+   * When it was registered, in seconds since the Unix epoch; 0 when only
+   * validated.
+   *
+   * @generated from field: uint64 registered_at = 9;
+   */
+  registeredAt: bigint;
+};
+
+/**
+ * Describes the message commerce.v1.ShapeInfo.
+ * Use `create(ShapeInfoSchema)` to create a new message.
+ */
+export declare const ShapeInfoSchema: GenMessage<ShapeInfo>;
+
+/**
+ * @generated from message commerce.v1.ShapeParam
+ */
+export declare type ShapeParam = Message<"commerce.v1.ShapeParam"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.ParamType type = 2;
+   */
+  type: ParamType;
+};
+
+/**
+ * Describes the message commerce.v1.ShapeParam.
+ * Use `create(ShapeParamSchema)` to create a new message.
+ */
+export declare const ShapeParamSchema: GenMessage<ShapeParam>;
+
+/**
+ * @generated from message commerce.v1.ShapeColumn
+ */
+export declare type ShapeColumn = Message<"commerce.v1.ShapeColumn"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: commerce.v1.ColumnType type = 2;
+   */
+  type: ColumnType;
+
+  /**
+   * For a decimal: its places.
+   *
+   * @generated from field: uint32 scale = 3;
+   */
+  scale: number;
+};
+
+/**
+ * Describes the message commerce.v1.ShapeColumn.
+ * Use `create(ShapeColumnSchema)` to create a new message.
+ */
+export declare const ShapeColumnSchema: GenMessage<ShapeColumn>;
+
+/**
  * @generated from enum commerce.v1.ImportMode
  */
 export enum ImportMode {
@@ -3743,13 +4035,15 @@ export enum Role {
   ADMIN = 5,
 
   /**
-   * Shape registration, which comes later: no call needs these yet.
+   * Shapes.ValidateShape: seeing what registering would do.
    *
    * @generated from enum value: ROLE_VALIDATE = 6;
    */
   VALIDATE = 6,
 
   /**
+   * Shapes.RegisterShape and DropShape: changing what a tenant serves.
+   *
    * @generated from enum value: ROLE_REGISTER = 7;
    */
   REGISTER = 7,
@@ -3784,6 +4078,97 @@ export enum TenantStatus {
  * Describes the enum commerce.v1.TenantStatus.
  */
 export declare const TenantStatusSchema: GenEnum<TenantStatus>;
+
+/**
+ * @generated from enum commerce.v1.ParamType
+ */
+export enum ParamType {
+  /**
+   * @generated from enum value: PARAM_TYPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * An id, an enum value, words to search, a currency.
+   *
+   * @generated from enum value: PARAM_TYPE_TEXT = 1;
+   */
+  TEXT = 1,
+
+  /**
+   * A size or page, minor units of a price, or an integer attribute's
+   * scaled value.
+   *
+   * @generated from enum value: PARAM_TYPE_INTEGER = 2;
+   */
+  INTEGER = 2,
+
+  /**
+   * @generated from enum value: PARAM_TYPE_BOOL = 3;
+   */
+  BOOL = 3,
+
+  /**
+   * Enum values for IN.
+   *
+   * @generated from enum value: PARAM_TYPE_TEXT_LIST = 4;
+   */
+  TEXT_LIST = 4,
+
+  /**
+   * Filters a shopper ticked, as FacetCounts takes them.
+   *
+   * @generated from enum value: PARAM_TYPE_FILTERS = 5;
+   */
+  FILTERS = 5,
+}
+
+/**
+ * Describes the enum commerce.v1.ParamType.
+ */
+export declare const ParamTypeSchema: GenEnum<ParamType>;
+
+/**
+ * @generated from enum commerce.v1.ColumnType
+ */
+export enum ColumnType {
+  /**
+   * @generated from enum value: COLUMN_TYPE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: COLUMN_TYPE_TEXT = 1;
+   */
+  TEXT = 1,
+
+  /**
+   * @generated from enum value: COLUMN_TYPE_TEXT_LIST = 2;
+   */
+  TEXT_LIST = 2,
+
+  /**
+   * An integer attribute: units / 10^scale.
+   *
+   * @generated from enum value: COLUMN_TYPE_DECIMAL = 3;
+   */
+  DECIMAL = 3,
+
+  /**
+   * @generated from enum value: COLUMN_TYPE_BOOL = 4;
+   */
+  BOOL = 4,
+
+  /**
+   * @generated from enum value: COLUMN_TYPE_MONEY = 5;
+   */
+  MONEY = 5,
+}
+
+/**
+ * Describes the enum commerce.v1.ColumnType.
+ */
+export declare const ColumnTypeSchema: GenEnum<ColumnType>;
 
 /**
  * The built-in read shapes, one method each.
@@ -4080,6 +4465,55 @@ export declare const Admin: GenService<{
     methodKind: "unary";
     input: typeof RevokeCredentialRequestSchema;
     output: typeof CredentialSchema;
+  },
+}>;
+
+/**
+ * Shapes a provider registers for a tenant, in the shape language
+ * (docs/shapes.md): a DEFINE SHAPE statement, checked against the
+ * tenant's attributes and the rules of what the engine can keep fresh.
+ * A refused text fails with INVALID_ARGUMENT and a ShapeRefused detail.
+ *
+ * Role: validate for ValidateShape; register for RegisterShape and
+ * DropShape. An agent or a junior developer may hold validate and try
+ * shapes freely; only a person or a pipeline needs register.
+ *
+ * @generated from service commerce.v1.Shapes
+ */
+export declare const Shapes: GenService<{
+  /**
+   * What registering the text would make — its parameters and their
+   * types, its columns, whether its answers are kept — or why it would
+   * be refused. Writes nothing.
+   *
+   * @generated from rpc commerce.v1.Shapes.ValidateShape
+   */
+  validateShape: {
+    methodKind: "unary";
+    input: typeof ValidateShapeRequestSchema;
+    output: typeof ShapeInfoSchema;
+  },
+  /**
+   * Registers the shape, replacing one of the same name: its earlier
+   * version's kept answers are dropped. The shape is stored on the node
+   * and compiled again after a restart.
+   *
+   * @generated from rpc commerce.v1.Shapes.RegisterShape
+   */
+  registerShape: {
+    methodKind: "unary";
+    input: typeof RegisterShapeRequestSchema;
+    output: typeof ShapeInfoSchema;
+  },
+  /**
+   * Drops the shape and its kept answers. NOT_FOUND if there is none.
+   *
+   * @generated from rpc commerce.v1.Shapes.DropShape
+   */
+  dropShape: {
+    methodKind: "unary";
+    input: typeof DropShapeRequestSchema;
+    output: typeof DropShapeResponseSchema;
   },
 }>;
 
