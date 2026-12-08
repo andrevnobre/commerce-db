@@ -663,6 +663,35 @@ cargo run --release -p probe -- neighbours --split
   the median, the import 1,890 products/s.
 - The Linux numbers above were not re-measured.
 
+## Registered shapes
+
+### Cost, estimated and measured, 2026-12-07 (#106)
+
+What validating a shape estimates, against what keeping every answer it
+can have measures, on the benchmark catalog (10,000 products, 300
+categories). For each shape: every answer is computed and kept, and the
+largest weighed; then the price of 300 products is changed one at a
+time, counting the kept answers each change drops. Same machine as above.
+
+```sh
+cargo run --release -p bench --example shape_cost
+```
+
+| shape | answers, estimated | kept | bytes, estimated | largest | fan-out, estimated | most dropped |
+|---|---|---|---|---|---|---|
+| listing: a category, a page of 24 | 600 | 600 | 3,824 | 3,924 | 2 | 2 |
+| related: a block of 4 | 10,000 | 10,000 | 792 | 500 | 10 | 8 |
+| page: one product, with its description | 10,000 | 10,000 | 383 | 495 | 1 | 1 |
+
+- **The bounds held, and were reached or nearly**: every answer the
+  estimate counted could be kept, and one price change dropped up to the
+  fan-out estimated, never more.
+- **Bytes are an estimate**: the sample's average row against the
+  largest answer, within 25% either way.
+- The first run measured a fan-out of 0 for the second and third shapes:
+  the example set the same prices in every round, so from the second on
+  a "change" changed nothing and dropped nothing — correctly.
+
 ## Table format
 
 ### One table of the benchmark catalog, 2026-12-05 (#65)

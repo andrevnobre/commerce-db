@@ -42,6 +42,8 @@ it("registers and calls shapes against the server", { skip: !addr && "set COMMER
          WHERE product IN CATEGORY $category LIMIT $n`,
     );
     assert.ok(info.version > 0 && info.kept);
+    assert.equal(info.cost.answers, 100, "1 category × 100 limits");
+    assert.ok(info.cost.bytesPerAnswer > 0);
     assert.deepEqual(info.params, [
       { name: "category", type: "text" },
       { name: "n", type: "integer" },

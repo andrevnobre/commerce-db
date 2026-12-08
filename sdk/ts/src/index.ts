@@ -63,6 +63,7 @@ export {
   type Decimal,
   type ParamTypeName,
   type Rows,
+  type ShapeCost,
   type ShapeInfo,
   type ShapeProblem,
 } from "./shapes.ts";

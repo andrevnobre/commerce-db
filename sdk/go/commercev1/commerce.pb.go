@@ -9275,7 +9275,9 @@ type ShapeInfo struct {
 	Attributes []string `protobuf:"bytes,8,rep,name=attributes,proto3" json:"attributes,omitempty"`
 	// When it was registered, in seconds since the Unix epoch; 0 when only
 	// validated.
-	RegisteredAt  uint64 `protobuf:"varint,9,opt,name=registered_at,json=registeredAt,proto3" json:"registered_at,omitempty"`
+	RegisteredAt uint64 `protobuf:"varint,9,opt,name=registered_at,json=registeredAt,proto3" json:"registered_at,omitempty"`
+	// What it costs the tenant, estimated from its catalog now.
+	Cost          *ShapeCost `protobuf:"bytes,10,opt,name=cost,proto3" json:"cost,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9373,6 +9375,135 @@ func (x *ShapeInfo) GetRegisteredAt() uint64 {
 	return 0
 }
 
+func (x *ShapeInfo) GetCost() *ShapeCost {
+	if x != nil {
+		return x.Cost
+	}
+	return nil
+}
+
+// What a shape costs, from the tenant's catalog now: answers and fan-out
+// are upper bounds; bytes an estimate. docs/design.md §14, What a shape
+// would cost.
+type ShapeCost struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether its answers are kept; otherwise each call is computed.
+	Kept bool `protobuf:"varint,1,opt,name=kept,proto3" json:"kept,omitempty"`
+	// What a kept answer depends on: a write to any of it drops the answer.
+	DependsOn []string `protobuf:"bytes,2,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`
+	// The structures it reads; registering builds none.
+	Reads []string `protobuf:"bytes,3,rep,name=reads,proto3" json:"reads,omitempty"`
+	// How many different answers it can keep; absent when there is no
+	// useful bound, said in answers_unbounded.
+	Answers          *uint64 `protobuf:"varint,4,opt,name=answers,proto3,oneof" json:"answers,omitempty"`
+	AnswersUnbounded string  `protobuf:"bytes,5,opt,name=answers_unbounded,json=answersUnbounded,proto3" json:"answers_unbounded,omitempty"`
+	// About how many bytes one full answer takes, from a sample of the
+	// tenant's products: an estimate, not a bound.
+	BytesPerAnswer uint64 `protobuf:"varint,6,opt,name=bytes_per_answer,json=bytesPerAnswer,proto3" json:"bytes_per_answer,omitempty"`
+	// How many kept answers one write to one product can drop; absent when
+	// there is no bound.
+	FanOut *uint64 `protobuf:"varint,7,opt,name=fan_out,json=fanOut,proto3,oneof" json:"fan_out,omitempty"`
+	// The most products one answer reads.
+	ProductsRead uint64 `protobuf:"varint,8,opt,name=products_read,json=productsRead,proto3" json:"products_read,omitempty"`
+	// What to look at twice before registering.
+	Warnings      []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShapeCost) Reset() {
+	*x = ShapeCost{}
+	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShapeCost) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShapeCost) ProtoMessage() {}
+
+func (x *ShapeCost) ProtoReflect() protoreflect.Message {
+	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShapeCost.ProtoReflect.Descriptor instead.
+func (*ShapeCost) Descriptor() ([]byte, []int) {
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{127}
+}
+
+func (x *ShapeCost) GetKept() bool {
+	if x != nil {
+		return x.Kept
+	}
+	return false
+}
+
+func (x *ShapeCost) GetDependsOn() []string {
+	if x != nil {
+		return x.DependsOn
+	}
+	return nil
+}
+
+func (x *ShapeCost) GetReads() []string {
+	if x != nil {
+		return x.Reads
+	}
+	return nil
+}
+
+func (x *ShapeCost) GetAnswers() uint64 {
+	if x != nil && x.Answers != nil {
+		return *x.Answers
+	}
+	return 0
+}
+
+func (x *ShapeCost) GetAnswersUnbounded() string {
+	if x != nil {
+		return x.AnswersUnbounded
+	}
+	return ""
+}
+
+func (x *ShapeCost) GetBytesPerAnswer() uint64 {
+	if x != nil {
+		return x.BytesPerAnswer
+	}
+	return 0
+}
+
+func (x *ShapeCost) GetFanOut() uint64 {
+	if x != nil && x.FanOut != nil {
+		return *x.FanOut
+	}
+	return 0
+}
+
+func (x *ShapeCost) GetProductsRead() uint64 {
+	if x != nil {
+		return x.ProductsRead
+	}
+	return 0
+}
+
+func (x *ShapeCost) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 type ShapeParam struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -9383,7 +9514,7 @@ type ShapeParam struct {
 
 func (x *ShapeParam) Reset() {
 	*x = ShapeParam{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9395,7 +9526,7 @@ func (x *ShapeParam) String() string {
 func (*ShapeParam) ProtoMessage() {}
 
 func (x *ShapeParam) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[127]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9408,7 +9539,7 @@ func (x *ShapeParam) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeParam.ProtoReflect.Descriptor instead.
 func (*ShapeParam) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{127}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *ShapeParam) GetName() string {
@@ -9437,7 +9568,7 @@ type ShapeColumn struct {
 
 func (x *ShapeColumn) Reset() {
 	*x = ShapeColumn{}
-	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9449,7 +9580,7 @@ func (x *ShapeColumn) String() string {
 func (*ShapeColumn) ProtoMessage() {}
 
 func (x *ShapeColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_commerce_v1_commerce_proto_msgTypes[128]
+	mi := &file_commerce_v1_commerce_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9462,7 +9593,7 @@ func (x *ShapeColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShapeColumn.ProtoReflect.Descriptor instead.
 func (*ShapeColumn) Descriptor() ([]byte, []int) {
-	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{128}
+	return file_commerce_v1_commerce_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *ShapeColumn) GetName() string {
@@ -10133,7 +10264,7 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\x10DropShapeRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\x13\n" +
-	"\x11DropShapeResponse\"\xad\x02\n" +
+	"\x11DropShapeResponse\"\xd9\x02\n" +
 	"\tShapeInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12 \n" +
@@ -10145,7 +10276,24 @@ const file_commerce_v1_commerce_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\b \x03(\tR\n" +
 	"attributes\x12#\n" +
-	"\rregistered_at\x18\t \x01(\x04R\fregisteredAt\"L\n" +
+	"\rregistered_at\x18\t \x01(\x04R\fregisteredAt\x12*\n" +
+	"\x04cost\x18\n" +
+	" \x01(\v2\x16.commerce.v1.ShapeCostR\x04cost\"\xc1\x02\n" +
+	"\tShapeCost\x12\x12\n" +
+	"\x04kept\x18\x01 \x01(\bR\x04kept\x12\x1d\n" +
+	"\n" +
+	"depends_on\x18\x02 \x03(\tR\tdependsOn\x12\x14\n" +
+	"\x05reads\x18\x03 \x03(\tR\x05reads\x12\x1d\n" +
+	"\aanswers\x18\x04 \x01(\x04H\x00R\aanswers\x88\x01\x01\x12+\n" +
+	"\x11answers_unbounded\x18\x05 \x01(\tR\x10answersUnbounded\x12(\n" +
+	"\x10bytes_per_answer\x18\x06 \x01(\x04R\x0ebytesPerAnswer\x12\x1c\n" +
+	"\afan_out\x18\a \x01(\x04H\x01R\x06fanOut\x88\x01\x01\x12#\n" +
+	"\rproducts_read\x18\b \x01(\x04R\fproductsRead\x12\x1a\n" +
+	"\bwarnings\x18\t \x03(\tR\bwarningsB\n" +
+	"\n" +
+	"\b_answersB\n" +
+	"\n" +
+	"\b_fan_out\"L\n" +
 	"\n" +
 	"ShapeParam\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12*\n" +
@@ -10258,7 +10406,7 @@ func file_commerce_v1_commerce_proto_rawDescGZIP() []byte {
 }
 
 var file_commerce_v1_commerce_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 136)
+var file_commerce_v1_commerce_proto_msgTypes = make([]protoimpl.MessageInfo, 137)
 var file_commerce_v1_commerce_proto_goTypes = []any{
 	(ImportMode)(0),                  // 0: commerce.v1.ImportMode
 	(Status)(0),                      // 1: commerce.v1.Status
@@ -10396,23 +10544,24 @@ var file_commerce_v1_commerce_proto_goTypes = []any{
 	(*DropShapeRequest)(nil),         // 133: commerce.v1.DropShapeRequest
 	(*DropShapeResponse)(nil),        // 134: commerce.v1.DropShapeResponse
 	(*ShapeInfo)(nil),                // 135: commerce.v1.ShapeInfo
-	(*ShapeParam)(nil),               // 136: commerce.v1.ShapeParam
-	(*ShapeColumn)(nil),              // 137: commerce.v1.ShapeColumn
-	nil,                              // 138: commerce.v1.CallRequest.ParamsEntry
-	nil,                              // 139: commerce.v1.ProductView.AttributesEntry
-	nil,                              // 140: commerce.v1.VariantView.AttributesEntry
-	nil,                              // 141: commerce.v1.ProductInput.AttributesEntry
-	nil,                              // 142: commerce.v1.VariantInput.AttributesEntry
-	nil,                              // 143: commerce.v1.ProductRecord.AttributesEntry
-	nil,                              // 144: commerce.v1.VariantRecord.AttributesEntry
+	(*ShapeCost)(nil),                // 136: commerce.v1.ShapeCost
+	(*ShapeParam)(nil),               // 137: commerce.v1.ShapeParam
+	(*ShapeColumn)(nil),              // 138: commerce.v1.ShapeColumn
+	nil,                              // 139: commerce.v1.CallRequest.ParamsEntry
+	nil,                              // 140: commerce.v1.ProductView.AttributesEntry
+	nil,                              // 141: commerce.v1.VariantView.AttributesEntry
+	nil,                              // 142: commerce.v1.ProductInput.AttributesEntry
+	nil,                              // 143: commerce.v1.VariantInput.AttributesEntry
+	nil,                              // 144: commerce.v1.ProductRecord.AttributesEntry
+	nil,                              // 145: commerce.v1.VariantRecord.AttributesEntry
 }
 var file_commerce_v1_commerce_proto_depIdxs = []int32{
-	138, // 0: commerce.v1.CallRequest.params:type_name -> commerce.v1.CallRequest.ParamsEntry
+	139, // 0: commerce.v1.CallRequest.params:type_name -> commerce.v1.CallRequest.ParamsEntry
 	11,  // 1: commerce.v1.Value.text_list:type_name -> commerce.v1.TextList
 	12,  // 2: commerce.v1.Value.filters:type_name -> commerce.v1.FilterList
 	30,  // 3: commerce.v1.FilterList.filters:type_name -> commerce.v1.Filter
 	14,  // 4: commerce.v1.CallResponse.rows:type_name -> commerce.v1.Row
-	137, // 5: commerce.v1.CallResponse.columns:type_name -> commerce.v1.ShapeColumn
+	138, // 5: commerce.v1.CallResponse.columns:type_name -> commerce.v1.ShapeColumn
 	15,  // 6: commerce.v1.Row.cells:type_name -> commerce.v1.Cell
 	11,  // 7: commerce.v1.Cell.text_list:type_name -> commerce.v1.TextList
 	16,  // 8: commerce.v1.Cell.decimal:type_name -> commerce.v1.Decimal
@@ -10445,11 +10594,11 @@ var file_commerce_v1_commerce_proto_depIdxs = []int32{
 	45,  // 35: commerce.v1.Sort.price_lowest:type_name -> commerce.v1.PriceLowest
 	46,  // 36: commerce.v1.Sort.price_highest:type_name -> commerce.v1.PriceHighest
 	47,  // 37: commerce.v1.Sort.category_rank:type_name -> commerce.v1.CategoryRank
-	139, // 38: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
+	140, // 38: commerce.v1.ProductView.attributes:type_name -> commerce.v1.ProductView.AttributesEntry
 	49,  // 39: commerce.v1.ProductView.variants:type_name -> commerce.v1.VariantView
 	52,  // 40: commerce.v1.ProductView.breadcrumbs:type_name -> commerce.v1.Breadcrumb
 	54,  // 41: commerce.v1.ProductView.price_from:type_name -> commerce.v1.Price
-	140, // 42: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
+	141, // 42: commerce.v1.VariantView.attributes:type_name -> commerce.v1.VariantView.AttributesEntry
 	54,  // 43: commerce.v1.VariantView.price:type_name -> commerce.v1.Price
 	54,  // 44: commerce.v1.ProductCard.price_from:type_name -> commerce.v1.Price
 	53,  // 45: commerce.v1.CategoryPage.breadcrumb:type_name -> commerce.v1.CategoryRef
@@ -10481,9 +10630,9 @@ var file_commerce_v1_commerce_proto_depIdxs = []int32{
 	80,  // 71: commerce.v1.WriteOp.link_related:type_name -> commerce.v1.LinkRelated
 	81,  // 72: commerce.v1.WriteOp.unlink_related:type_name -> commerce.v1.UnlinkRelated
 	1,   // 73: commerce.v1.ProductInput.status:type_name -> commerce.v1.Status
-	141, // 74: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
+	142, // 74: commerce.v1.ProductInput.attributes:type_name -> commerce.v1.ProductInput.AttributesEntry
 	67,  // 75: commerce.v1.ProductInput.variants:type_name -> commerce.v1.VariantInput
-	142, // 76: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
+	143, // 76: commerce.v1.VariantInput.attributes:type_name -> commerce.v1.VariantInput.AttributesEntry
 	54,  // 77: commerce.v1.VariantInput.price:type_name -> commerce.v1.Price
 	54,  // 78: commerce.v1.SetPrice.price:type_name -> commerce.v1.Price
 	2,   // 79: commerce.v1.DefineAttribute.kind:type_name -> commerce.v1.AttributeKind
@@ -10506,10 +10655,10 @@ var file_commerce_v1_commerce_proto_depIdxs = []int32{
 	104, // 96: commerce.v1.GetRecordResponse.category:type_name -> commerce.v1.CategoryRecord
 	105, // 97: commerce.v1.GetRecordResponse.attribute:type_name -> commerce.v1.AttributeRecord
 	1,   // 98: commerce.v1.ProductRecord.status:type_name -> commerce.v1.Status
-	143, // 99: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
+	144, // 99: commerce.v1.ProductRecord.attributes:type_name -> commerce.v1.ProductRecord.AttributesEntry
 	102, // 100: commerce.v1.ProductRecord.variants:type_name -> commerce.v1.VariantRecord
 	103, // 101: commerce.v1.ProductRecord.categories:type_name -> commerce.v1.Membership
-	144, // 102: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
+	145, // 102: commerce.v1.VariantRecord.attributes:type_name -> commerce.v1.VariantRecord.AttributesEntry
 	54,  // 103: commerce.v1.VariantRecord.price:type_name -> commerce.v1.Price
 	2,   // 104: commerce.v1.AttributeRecord.kind:type_name -> commerce.v1.AttributeKind
 	17,  // 105: commerce.v1.ExplainAnswerRequest.get_product:type_name -> commerce.v1.GetProductRequest
@@ -10531,72 +10680,73 @@ var file_commerce_v1_commerce_proto_depIdxs = []int32{
 	6,   // 121: commerce.v1.TenantInfo.status:type_name -> commerce.v1.TenantStatus
 	129, // 122: commerce.v1.TenantInfo.settings:type_name -> commerce.v1.TenantSettings
 	129, // 123: commerce.v1.TenantInfo.in_effect:type_name -> commerce.v1.TenantSettings
-	136, // 124: commerce.v1.ShapeInfo.params:type_name -> commerce.v1.ShapeParam
-	137, // 125: commerce.v1.ShapeInfo.columns:type_name -> commerce.v1.ShapeColumn
-	7,   // 126: commerce.v1.ShapeParam.type:type_name -> commerce.v1.ParamType
-	8,   // 127: commerce.v1.ShapeColumn.type:type_name -> commerce.v1.ColumnType
-	10,  // 128: commerce.v1.CallRequest.ParamsEntry.value:type_name -> commerce.v1.Value
-	55,  // 129: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	55,  // 130: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	55,  // 131: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	55,  // 132: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	55,  // 133: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	55,  // 134: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
-	17,  // 135: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
-	19,  // 136: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
-	21,  // 137: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
-	24,  // 138: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
-	27,  // 139: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
-	9,   // 140: commerce.v1.Storefront.Call:input_type -> commerce.v1.CallRequest
-	64,  // 141: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
-	57,  // 142: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
-	91,  // 143: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
-	94,  // 144: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
-	96,  // 145: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
-	99,  // 146: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
-	107, // 147: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
-	109, // 148: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
-	112, // 149: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
-	124, // 150: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
-	126, // 151: commerce.v1.Admin.GetTenant:input_type -> commerce.v1.GetTenantRequest
-	127, // 152: commerce.v1.Admin.SetTenantSettings:input_type -> commerce.v1.SetTenantSettingsRequest
-	128, // 153: commerce.v1.Admin.SetTenantStatus:input_type -> commerce.v1.SetTenantStatusRequest
-	118, // 154: commerce.v1.Admin.CreateCredential:input_type -> commerce.v1.CreateCredentialRequest
-	120, // 155: commerce.v1.Admin.ListCredentials:input_type -> commerce.v1.ListCredentialsRequest
-	122, // 156: commerce.v1.Admin.RevokeCredential:input_type -> commerce.v1.RevokeCredentialRequest
-	131, // 157: commerce.v1.Shapes.ValidateShape:input_type -> commerce.v1.ValidateShapeRequest
-	132, // 158: commerce.v1.Shapes.RegisterShape:input_type -> commerce.v1.RegisterShapeRequest
-	133, // 159: commerce.v1.Shapes.DropShape:input_type -> commerce.v1.DropShapeRequest
-	18,  // 160: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
-	20,  // 161: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
-	22,  // 162: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
-	25,  // 163: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
-	28,  // 164: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
-	13,  // 165: commerce.v1.Storefront.Call:output_type -> commerce.v1.CallResponse
-	82,  // 166: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
-	61,  // 167: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
-	92,  // 168: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
-	95,  // 169: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
-	97,  // 170: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
-	100, // 171: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
-	108, // 172: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
-	110, // 173: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
-	113, // 174: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
-	125, // 175: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
-	130, // 176: commerce.v1.Admin.GetTenant:output_type -> commerce.v1.TenantInfo
-	130, // 177: commerce.v1.Admin.SetTenantSettings:output_type -> commerce.v1.TenantInfo
-	130, // 178: commerce.v1.Admin.SetTenantStatus:output_type -> commerce.v1.TenantInfo
-	119, // 179: commerce.v1.Admin.CreateCredential:output_type -> commerce.v1.CreateCredentialResponse
-	121, // 180: commerce.v1.Admin.ListCredentials:output_type -> commerce.v1.ListCredentialsResponse
-	123, // 181: commerce.v1.Admin.RevokeCredential:output_type -> commerce.v1.Credential
-	135, // 182: commerce.v1.Shapes.ValidateShape:output_type -> commerce.v1.ShapeInfo
-	135, // 183: commerce.v1.Shapes.RegisterShape:output_type -> commerce.v1.ShapeInfo
-	134, // 184: commerce.v1.Shapes.DropShape:output_type -> commerce.v1.DropShapeResponse
-	160, // [160:185] is the sub-list for method output_type
-	135, // [135:160] is the sub-list for method input_type
-	135, // [135:135] is the sub-list for extension type_name
-	135, // [135:135] is the sub-list for extension extendee
-	0,   // [0:135] is the sub-list for field type_name
+	137, // 124: commerce.v1.ShapeInfo.params:type_name -> commerce.v1.ShapeParam
+	138, // 125: commerce.v1.ShapeInfo.columns:type_name -> commerce.v1.ShapeColumn
+	136, // 126: commerce.v1.ShapeInfo.cost:type_name -> commerce.v1.ShapeCost
+	7,   // 127: commerce.v1.ShapeParam.type:type_name -> commerce.v1.ParamType
+	8,   // 128: commerce.v1.ShapeColumn.type:type_name -> commerce.v1.ColumnType
+	10,  // 129: commerce.v1.CallRequest.ParamsEntry.value:type_name -> commerce.v1.Value
+	55,  // 130: commerce.v1.ProductView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 131: commerce.v1.VariantView.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 132: commerce.v1.ProductInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 133: commerce.v1.VariantInput.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 134: commerce.v1.ProductRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	55,  // 135: commerce.v1.VariantRecord.AttributesEntry.value:type_name -> commerce.v1.AttributeValue
+	17,  // 136: commerce.v1.Storefront.GetProduct:input_type -> commerce.v1.GetProductRequest
+	19,  // 137: commerce.v1.Storefront.ListCategoryPage:input_type -> commerce.v1.ListCategoryPageRequest
+	21,  // 138: commerce.v1.Storefront.RelatedBlock:input_type -> commerce.v1.RelatedBlockRequest
+	24,  // 139: commerce.v1.Storefront.FacetCounts:input_type -> commerce.v1.FacetCountsRequest
+	27,  // 140: commerce.v1.Storefront.SearchProducts:input_type -> commerce.v1.SearchProductsRequest
+	9,   // 141: commerce.v1.Storefront.Call:input_type -> commerce.v1.CallRequest
+	64,  // 142: commerce.v1.Writes.Apply:input_type -> commerce.v1.ApplyRequest
+	57,  // 143: commerce.v1.Writes.Import:input_type -> commerce.v1.ImportRequest
+	91,  // 144: commerce.v1.Invalidations.Subscribe:input_type -> commerce.v1.SubscribeRequest
+	94,  // 145: commerce.v1.Inspection.ListTenants:input_type -> commerce.v1.ListTenantsRequest
+	96,  // 146: commerce.v1.Inspection.ListRecords:input_type -> commerce.v1.ListRecordsRequest
+	99,  // 147: commerce.v1.Inspection.GetRecord:input_type -> commerce.v1.GetRecordRequest
+	107, // 148: commerce.v1.Inspection.ExplainAnswer:input_type -> commerce.v1.ExplainAnswerRequest
+	109, // 149: commerce.v1.Inspection.RecentClosures:input_type -> commerce.v1.RecentClosuresRequest
+	112, // 150: commerce.v1.Inspection.GetStats:input_type -> commerce.v1.GetStatsRequest
+	124, // 151: commerce.v1.Admin.CreateTenant:input_type -> commerce.v1.CreateTenantRequest
+	126, // 152: commerce.v1.Admin.GetTenant:input_type -> commerce.v1.GetTenantRequest
+	127, // 153: commerce.v1.Admin.SetTenantSettings:input_type -> commerce.v1.SetTenantSettingsRequest
+	128, // 154: commerce.v1.Admin.SetTenantStatus:input_type -> commerce.v1.SetTenantStatusRequest
+	118, // 155: commerce.v1.Admin.CreateCredential:input_type -> commerce.v1.CreateCredentialRequest
+	120, // 156: commerce.v1.Admin.ListCredentials:input_type -> commerce.v1.ListCredentialsRequest
+	122, // 157: commerce.v1.Admin.RevokeCredential:input_type -> commerce.v1.RevokeCredentialRequest
+	131, // 158: commerce.v1.Shapes.ValidateShape:input_type -> commerce.v1.ValidateShapeRequest
+	132, // 159: commerce.v1.Shapes.RegisterShape:input_type -> commerce.v1.RegisterShapeRequest
+	133, // 160: commerce.v1.Shapes.DropShape:input_type -> commerce.v1.DropShapeRequest
+	18,  // 161: commerce.v1.Storefront.GetProduct:output_type -> commerce.v1.GetProductResponse
+	20,  // 162: commerce.v1.Storefront.ListCategoryPage:output_type -> commerce.v1.ListCategoryPageResponse
+	22,  // 163: commerce.v1.Storefront.RelatedBlock:output_type -> commerce.v1.RelatedBlockResponse
+	25,  // 164: commerce.v1.Storefront.FacetCounts:output_type -> commerce.v1.FacetCountsResponse
+	28,  // 165: commerce.v1.Storefront.SearchProducts:output_type -> commerce.v1.SearchProductsResponse
+	13,  // 166: commerce.v1.Storefront.Call:output_type -> commerce.v1.CallResponse
+	82,  // 167: commerce.v1.Writes.Apply:output_type -> commerce.v1.Ack
+	61,  // 168: commerce.v1.Writes.Import:output_type -> commerce.v1.ImportResponse
+	92,  // 169: commerce.v1.Invalidations.Subscribe:output_type -> commerce.v1.Invalidation
+	95,  // 170: commerce.v1.Inspection.ListTenants:output_type -> commerce.v1.ListTenantsResponse
+	97,  // 171: commerce.v1.Inspection.ListRecords:output_type -> commerce.v1.ListRecordsResponse
+	100, // 172: commerce.v1.Inspection.GetRecord:output_type -> commerce.v1.GetRecordResponse
+	108, // 173: commerce.v1.Inspection.ExplainAnswer:output_type -> commerce.v1.Explanation
+	110, // 174: commerce.v1.Inspection.RecentClosures:output_type -> commerce.v1.RecentClosuresResponse
+	113, // 175: commerce.v1.Inspection.GetStats:output_type -> commerce.v1.EngineStats
+	125, // 176: commerce.v1.Admin.CreateTenant:output_type -> commerce.v1.CreateTenantResponse
+	130, // 177: commerce.v1.Admin.GetTenant:output_type -> commerce.v1.TenantInfo
+	130, // 178: commerce.v1.Admin.SetTenantSettings:output_type -> commerce.v1.TenantInfo
+	130, // 179: commerce.v1.Admin.SetTenantStatus:output_type -> commerce.v1.TenantInfo
+	119, // 180: commerce.v1.Admin.CreateCredential:output_type -> commerce.v1.CreateCredentialResponse
+	121, // 181: commerce.v1.Admin.ListCredentials:output_type -> commerce.v1.ListCredentialsResponse
+	123, // 182: commerce.v1.Admin.RevokeCredential:output_type -> commerce.v1.Credential
+	135, // 183: commerce.v1.Shapes.ValidateShape:output_type -> commerce.v1.ShapeInfo
+	135, // 184: commerce.v1.Shapes.RegisterShape:output_type -> commerce.v1.ShapeInfo
+	134, // 185: commerce.v1.Shapes.DropShape:output_type -> commerce.v1.DropShapeResponse
+	161, // [161:186] is the sub-list for method output_type
+	136, // [136:161] is the sub-list for method input_type
+	136, // [136:136] is the sub-list for extension type_name
+	136, // [136:136] is the sub-list for extension extendee
+	0,   // [0:136] is the sub-list for field type_name
 }
 
 func init() { file_commerce_v1_commerce_proto_init() }
@@ -10728,13 +10878,14 @@ func file_commerce_v1_commerce_proto_init() {
 	file_commerce_v1_commerce_proto_msgTypes[105].OneofWrappers = []any{}
 	file_commerce_v1_commerce_proto_msgTypes[106].OneofWrappers = []any{}
 	file_commerce_v1_commerce_proto_msgTypes[120].OneofWrappers = []any{}
+	file_commerce_v1_commerce_proto_msgTypes[127].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_commerce_v1_commerce_proto_rawDesc), len(file_commerce_v1_commerce_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   136,
+			NumMessages:   137,
 			NumExtensions: 0,
 			NumServices:   6,
 		},

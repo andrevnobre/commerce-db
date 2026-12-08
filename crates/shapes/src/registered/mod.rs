@@ -17,6 +17,7 @@
 //! `search_products`, is computed on every call.
 
 mod check;
+mod cost;
 mod refusals;
 mod registry;
 mod run;
@@ -28,6 +29,7 @@ use catalog::AttributeKind;
 use define::{Position, Span};
 
 pub use check::check;
+pub use cost::{Bound, Cost, FAN_OUT_WARNING};
 pub use registry::Registered;
 pub(crate) use registry::Registry;
 pub use run::{Call, Cell, Input, Rows, call_fresh};

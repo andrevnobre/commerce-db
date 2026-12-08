@@ -32,6 +32,29 @@ export interface ShapeInfo {
   attributes: string[];
   /** Seconds since the Unix epoch; 0 when only validated. */
   registeredAt: number;
+  /** What it costs the tenant, estimated from its catalog now. */
+  cost: ShapeCost;
+}
+
+/** What a shape costs, from the tenant's catalog now: answers and fan-out are upper bounds; bytes an estimate. */
+export interface ShapeCost {
+  /** Whether answers are kept; otherwise each call is computed. */
+  kept: boolean;
+  /** What a kept answer depends on. */
+  dependsOn: string[];
+  /** The structures it reads; registering builds none. */
+  reads: string[];
+  /** How many different answers it can keep; undefined when unbounded, said in `answersUnbounded`. */
+  answers: number | undefined;
+  answersUnbounded: string;
+  /** About how many bytes one full answer takes, from a sample of products: an estimate, not a bound. */
+  bytesPerAnswer: number;
+  /** How many kept answers one write to one product can drop; undefined when unbounded. */
+  fanOut: number | undefined;
+  /** The most products one answer reads. */
+  productsRead: number;
+  /** What to look at twice before registering. */
+  warnings: string[];
 }
 
 export type ParamTypeName = "text" | "integer" | "bool" | "textList" | "filters";
@@ -123,6 +146,17 @@ export function shapeInfoOut(info: WireShapeInfo): ShapeInfo {
     text: info.text,
     attributes: info.attributes,
     registeredAt: toNumber(info.registeredAt),
+    cost: {
+      kept: info.cost?.kept ?? false,
+      dependsOn: info.cost?.dependsOn ?? [],
+      reads: info.cost?.reads ?? [],
+      answers: info.cost?.answers === undefined ? undefined : toNumber(info.cost.answers),
+      answersUnbounded: info.cost?.answersUnbounded ?? "",
+      bytesPerAnswer: toNumber(info.cost?.bytesPerAnswer ?? 0n),
+      fanOut: info.cost?.fanOut === undefined ? undefined : toNumber(info.cost.fanOut),
+      productsRead: toNumber(info.cost?.productsRead ?? 0n),
+      warnings: info.cost?.warnings ?? [],
+    },
   };
 }
 

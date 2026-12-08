@@ -9,7 +9,7 @@ use catalog::{
 use catalog::{Request, ShapeInput, WriteOp};
 use shapes::registered::Registered;
 use shapes::registered::{self, Call, Cell, Definition, Input, Rows};
-use shapes::{Engine, Error};
+use shapes::{Engine, Error, Weigh};
 use storage::{Direction, KeyRange, LsmStorage, MemoryStorage, Snapshot, Storage};
 
 /// A wine shop: three reds and a white in `reds`, by rank; `w1` shows the
@@ -427,4 +427,192 @@ fn a_value_a_registered_shape_names_is_not_renamed() {
         "{refused}"
     );
     rename("white", "blanc").unwrap();
+}
+
+// ---- estimated cost (#106) ----
+
+/// 6 categories of 40 products, by rank; every 10th product also in the
+/// next category; each product shows the next 3 in its related block.
+fn bigger() -> (Engine<MemoryStorage>, TenantId) {
+    let catalog = Catalog::new(MemoryStorage::new());
+    let t = catalog.create_tenant("big").unwrap();
+    for c in 0..6 {
+        catalog
+            .put_category(
+                t,
+                &CategoryInput {
+                    external_id: format!("c{c}"),
+                    name: format!("Category {c}"),
+                    slug: format!("c{c}"),
+                    parent: None,
+                    rank: c,
+                },
+            )
+            .unwrap();
+    }
+    for i in 0..240u64 {
+        let id = format!("p{i:03}");
+        catalog
+            .put_product(
+                t,
+                &ProductInput {
+                    external_id: id.clone(),
+                    status: Status::Active,
+                    title: format!("A product called number {i}"),
+                    description: String::new(),
+                    attributes: Attributes::new(),
+                    variants: vec![VariantInput {
+                        external_id: format!("{id}-1"),
+                        attributes: Attributes::new(),
+                        price: Some(Price {
+                            amount_minor: 1000 + i,
+                            currency: "EUR".into(),
+                        }),
+                    }],
+                },
+            )
+            .unwrap();
+        let c = i / 40;
+        catalog
+            .link_category(t, &id, &format!("c{c}"), i % 40)
+            .unwrap();
+        if i % 10 == 0 {
+            catalog
+                .link_category(t, &id, &format!("c{}", (c + 1) % 6), 100 + i)
+                .unwrap();
+        }
+    }
+    for i in 0..240u64 {
+        for k in 1..=3 {
+            let shown = format!("p{:03}", (i + k) % 240);
+            catalog
+                .link_related(t, &format!("p{i:03}"), &shown, k)
+                .unwrap();
+        }
+    }
+    (Engine::new(catalog), t)
+}
+
+#[test]
+fn the_census_counts_the_catalog() {
+    let (engine, t) = bigger();
+    let census = engine.catalog().read(t).unwrap().census().unwrap();
+    assert_eq!(
+        census,
+        catalog::Census {
+            products: 240,
+            categories: 6,
+            largest_category: 44,
+            most_categories_per_product: 2,
+            longest_related_block: 3,
+            most_blocks_showing_a_product: 3,
+        }
+    );
+}
+
+#[test]
+fn a_listings_cost_bounds_what_is_measured() {
+    let (engine, t) = bigger();
+    let text = "DEFINE SHAPE listing (category, page) AS
+      SELECT product.id, product.title, product.price FROM product
+      WHERE product IN CATEGORY $category PAGE $page SIZE 10";
+    let definition = Arc::new(engine.validate_shape(t, text).unwrap());
+    let cost = engine.estimate_shape(t, &definition).unwrap();
+    assert!(cost.kept);
+    // 6 categories × 5 pages (44 members at most, 10 a page).
+    assert_eq!(cost.answers, registered::Bound::AtMost(30));
+    // A product in 2 categories, on every page of each that walks past it.
+    assert_eq!(cost.fan_out, registered::Bound::AtMost(10));
+    assert_eq!(cost.products_read, 44);
+    assert!(
+        cost.depends_on
+            .iter()
+            .any(|d| d.contains("every member walked past"))
+    );
+    assert!(cost.warnings.is_empty(), "{:?}", cost.warnings);
+
+    // Keep every answer, and weigh them.
+    let mut kept = 0;
+    let mut largest = 0;
+    for c in 0..6 {
+        for page in 0..5 {
+            let call = Call::new(
+                definition.clone(),
+                1,
+                vec![Input::Text(format!("c{c}")), Input::Integer(page)],
+            )
+            .unwrap();
+            let answer = engine.call(t, &call, None).unwrap();
+            largest = largest.max(answer.output.as_ref().as_ref().unwrap().weight());
+            kept += 1;
+        }
+    }
+    assert_eq!(engine.materialized(t), kept);
+    assert!(kept as u64 <= 30);
+    // The estimate is a full page of the sampled rows: within a factor of
+    // two of the largest answer measured.
+    let estimate = cost.bytes_per_answer as f64;
+    assert!(
+        (0.5..=2.0).contains(&(estimate / largest as f64)),
+        "estimated {estimate}, largest measured {largest}"
+    );
+
+    // One price change to p000 — in c0 at rank 0 and in c1 — drops what
+    // the fan-out bounds.
+    let before = engine.materialized(t);
+    engine
+        .catalog()
+        .set_price(
+            t,
+            "p000-1",
+            &Price {
+                amount_minor: 1,
+                currency: "EUR".into(),
+            },
+        )
+        .unwrap();
+    let dropped = (before - engine.materialized(t)) as u64;
+    assert!(dropped > 0 && dropped <= 10, "dropped {dropped}");
+}
+
+#[test]
+fn a_related_blocks_and_a_searchs_cost() {
+    let (engine, t) = bigger();
+    let related = engine
+        .validate_shape(
+            t,
+            "DEFINE SHAPE also (p, n) AS TRAVERSE RELATED_TO FROM $p LIMIT $n",
+        )
+        .unwrap();
+    let cost = engine.estimate_shape(t, &related).unwrap();
+    // 240 products × 100 limits.
+    assert_eq!(cost.answers, registered::Bound::AtMost(24_000));
+    // Its own block and the 3 that show it, for each of 100 limits.
+    assert_eq!(cost.fan_out, registered::Bound::AtMost(400));
+
+    let search = engine
+        .validate_shape(
+            t,
+            "DEFINE SHAPE find (q, f) AS SELECT * FROM product
+               WHERE product MATCHES TEXT $q AND product MATCHES $f LIMIT 24",
+        )
+        .unwrap();
+    let cost = engine.estimate_shape(t, &search).unwrap();
+    assert!(!cost.kept);
+    assert_eq!(cost.answers, registered::Bound::AtMost(0));
+    assert_eq!(cost.fan_out, registered::Bound::AtMost(0));
+    assert_eq!(cost.products_read, 24);
+    assert!(cost.reads.iter().any(|r| r.contains("term index")));
+
+    // Filters from the shopper on a kept walk: no bound but the budget.
+    let open = engine
+        .validate_shape(
+            t,
+            "DEFINE SHAPE open (c, f, page, size) AS SELECT * FROM product
+               WHERE product IN CATEGORY $c AND product MATCHES $f PAGE $page SIZE $size",
+        )
+        .unwrap();
+    let cost = engine.estimate_shape(t, &open).unwrap();
+    assert!(matches!(cost.answers, registered::Bound::Unbounded(_)));
+    assert!(cost.warnings.iter().any(|w| w.contains("no bound")));
 }

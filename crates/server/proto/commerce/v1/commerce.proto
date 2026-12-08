@@ -1302,6 +1302,34 @@ message ShapeInfo {
   // When it was registered, in seconds since the Unix epoch; 0 when only
   // validated.
   uint64 registered_at = 9;
+  // What it costs the tenant, estimated from its catalog now.
+  ShapeCost cost = 10;
+}
+
+// What a shape costs, from the tenant's catalog now: answers and fan-out
+// are upper bounds; bytes an estimate. docs/design.md §14, What a shape
+// would cost.
+message ShapeCost {
+  // Whether its answers are kept; otherwise each call is computed.
+  bool kept = 1;
+  // What a kept answer depends on: a write to any of it drops the answer.
+  repeated string depends_on = 2;
+  // The structures it reads; registering builds none.
+  repeated string reads = 3;
+  // How many different answers it can keep; absent when there is no
+  // useful bound, said in answers_unbounded.
+  optional uint64 answers = 4;
+  string answers_unbounded = 5;
+  // About how many bytes one full answer takes, from a sample of the
+  // tenant's products: an estimate, not a bound.
+  uint64 bytes_per_answer = 6;
+  // How many kept answers one write to one product can drop; absent when
+  // there is no bound.
+  optional uint64 fan_out = 7;
+  // The most products one answer reads.
+  uint64 products_read = 8;
+  // What to look at twice before registering.
+  repeated string warnings = 9;
 }
 
 message ShapeParam {
