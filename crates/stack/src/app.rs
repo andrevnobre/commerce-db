@@ -15,13 +15,21 @@
 //! the key, then the reader stores the old answer, which stays until its
 //! TTL runs out.
 //!
+//! When a part fails, the backend does what the libraries do: a closed
+//! Postgres connection is opened again on its next use, as a pool does,
+//! and Redis goes through redis-rs's connection manager, which reconnects.
+//! What a request does while Redis is down is the policy's: the median
+//! backend fails it, as Django's cache does; the tuned one reads Postgres
+//! as if the cache had missed, as Rails' does.
+//!
 //! Every setting is in `stack/SETTINGS.md` with its source.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use redis::AsyncCommands;
-use redis::aio::MultiplexedConnection;
+use redis::aio::ConnectionManager;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Client, NoTls};
@@ -32,11 +40,13 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
     /// What most teams ship: the product's own page; listings and related
-    /// blocks expire with their TTL.
+    /// blocks expire with their TTL. A Redis error fails the request, as
+    /// Django's cache does by default.
     Median,
     /// What a careful team ships: also every cached listing page of the
     /// product's categories, and every related block that shows it, found
-    /// by a reverse lookup.
+    /// by a reverse lookup. A Redis error counts as a miss, and a delete
+    /// that fails is skipped, as Rails' cache does by default.
     Tuned,
 }
 
@@ -243,9 +253,10 @@ pub struct Found {
 
 /// The backend: connections to every part.
 pub struct App {
-    postgres: Vec<Client>,
+    /// Connections used in turn, each opened again when it has closed.
+    postgres: Vec<tokio::sync::Mutex<Arc<Client>>>,
     next: AtomicUsize,
-    redis: MultiplexedConnection,
+    redis: ConnectionManager,
     http: reqwest::Client,
     config: Config,
 }
@@ -263,12 +274,12 @@ impl App {
     pub async fn connect(config: Config) -> Result<App> {
         let mut postgres = Vec::new();
         for _ in 0..config.postgres_connections.max(1) {
-            let (client, connection) = tokio_postgres::connect(&config.postgres, NoTls).await?;
-            tokio::spawn(connection);
-            postgres.push(client);
+            postgres.push(tokio::sync::Mutex::new(Arc::new(
+                Self::open(&config.postgres).await?,
+            )));
         }
         let redis = redis::Client::open(config.redis.as_str())?
-            .get_multiplexed_async_connection()
+            .get_connection_manager()
             .await?;
         Ok(App {
             postgres,
@@ -284,9 +295,31 @@ impl App {
         &self.config
     }
 
-    fn pg(&self) -> &Client {
+    async fn open(postgres: &str) -> Result<Client> {
+        let (client, connection) = tokio_postgres::connect(postgres, NoTls).await?;
+        tokio::spawn(connection);
+        Ok(client)
+    }
+
+    /// The next connection in turn, opened again if it has closed, as a
+    /// pool would before handing it out.
+    async fn pg(&self) -> Result<Arc<Client>> {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
-        &self.postgres[n % self.postgres.len()]
+        let mut slot = self.postgres[n % self.postgres.len()].lock().await;
+        if slot.is_closed() {
+            *slot = Arc::new(Self::open(&self.config.postgres).await?);
+        }
+        Ok(slot.clone())
+    }
+
+    /// A Redis call's result under the policy: the median backend fails
+    /// the request; the tuned one carries on without it.
+    fn tolerated<T>(&self, result: redis::RedisResult<T>) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(_) if self.config.policy == Policy::Tuned => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Reads `key` from Redis, or computes it and stores it with the TTL,
@@ -297,14 +330,14 @@ impl App {
         F: Future<Output = Result<Option<T>>>,
     {
         let mut redis = self.redis.clone();
-        let hit: Option<String> = redis.get(key).await?;
-        if let Some(hit) = hit {
+        let hit: Option<Option<String>> = self.tolerated(redis.get(key).await)?;
+        if let Some(Some(hit)) = hit {
             return Ok(serde_json::from_str(&hit)?);
         }
         let value = compute.await?;
         let ttl = self.config.ttl.as_secs().max(1);
         let text = serde_json::to_string(&value)?;
-        redis::pipe()
+        let stored = redis::pipe()
             .set_ex(key, text, ttl)
             .ignore()
             .sadd(owner, key)
@@ -312,7 +345,8 @@ impl App {
             .expire(owner, ttl as i64)
             .ignore()
             .exec_async(&mut redis)
-            .await?;
+            .await;
+        self.tolerated(stored)?;
         Ok(value)
     }
 
@@ -320,7 +354,7 @@ impl App {
     pub async fn page(&self, id: &str) -> Result<Option<Page>> {
         let key = format!("product:{id}");
         self.cached(&key, &format!("keys:product:{id}"), async {
-            let rows = self.pg().query(PAGE_SQL, &[&id]).await?;
+            let rows = self.pg().await?.query(PAGE_SQL, &[&id]).await?;
             let Some(first) = rows.first() else {
                 return Ok(None);
             };
@@ -352,7 +386,7 @@ impl App {
     pub async fn listing(&self, category: &str, page: u32, size: u32) -> Result<Option<Listing>> {
         let key = format!("listing:{category}:{page}:{size}");
         self.cached(&key, &format!("keys:listing:{category}"), async {
-            let pg = self.pg();
+            let pg = self.pg().await?;
             let exists = pg
                 .query_opt("SELECT 1 FROM categories WHERE id = $1", &[&category])
                 .await?;
@@ -380,7 +414,7 @@ impl App {
     pub async fn related(&self, product: &str, limit: u32) -> Result<Option<Vec<Card>>> {
         let key = format!("related:{product}:{limit}");
         self.cached(&key, &format!("keys:related:{product}"), async {
-            let pg = self.pg();
+            let pg = self.pg().await?;
             let exists = pg
                 .query_opt(
                     "SELECT 1 FROM products WHERE id = $1 AND status = 'active'",
@@ -404,7 +438,7 @@ impl App {
 
     /// Sets a variant's price, then deletes what the policy says.
     pub async fn set_price(&self, sku: &str, price: u64) -> Result<()> {
-        let pg = self.pg();
+        let pg = self.pg().await?;
         let row = pg
             .query_opt(
                 "UPDATE variants SET price_minor = $1, updated_at = now() WHERE sku = $2 \
@@ -437,7 +471,10 @@ impl App {
                     .map(|row| format!("keys:related:{}", row.get::<_, String>(0))),
             );
         }
-        self.forget(&owners).await
+        match self.forget(&owners).await {
+            Err(Error::Redis(_)) if self.config.policy == Policy::Tuned => Ok(()),
+            done => done,
+        }
     }
 
     /// Deletes every key remembered under `owners`.
@@ -572,6 +609,7 @@ impl App {
         if let Some(category) = &query.category {
             let exists = self
                 .pg()
+                .await?
                 .query_opt("SELECT 1 FROM categories WHERE id = $1", &[category])
                 .await?;
             if exists.is_none() {

@@ -408,3 +408,142 @@ fn no_read_after_an_ack_is_stale_with_writers_at_once() {
     assert_clean(&report);
     assert!(report.to_string().contains("4 writers"), "{report}");
 }
+
+/// A target fresh on every surface, until a file appears: then, `down`,
+/// every call fails, as a process killed would; or, not `down`, search and
+/// facets keep showing prices as they were, as an index whose feed
+/// stopped. The fault's commands create and remove the file.
+struct Breakable {
+    inner: Lagging,
+    flag: std::path::PathBuf,
+    down: bool,
+    /// When the file was first noticed, while it stays.
+    since: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl Breakable {
+    fn new(products: usize, flag: std::path::PathBuf, down: bool) -> Breakable {
+        Breakable {
+            inner: Lagging::new(products, Duration::ZERO),
+            flag,
+            down,
+            since: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Fails if down; otherwise how far behind the index is.
+    fn state(&self) -> probe::Result<Duration> {
+        let mut since = self.since.lock().unwrap();
+        if !self.flag.exists() {
+            *since = None;
+            return Ok(Duration::ZERO);
+        }
+        if self.down {
+            return Err(probe::Error::Target("connection refused".into()));
+        }
+        let at = *since.get_or_insert_with(std::time::Instant::now);
+        Ok(at.elapsed())
+    }
+}
+
+impl probe::Target for Breakable {
+    fn name(&self) -> String {
+        "a target that breaks".into()
+    }
+    fn set_price(&self, write: usize, p: usize, price: u64) -> probe::Result<()> {
+        self.state()?;
+        self.inner.set_price(write, p, price)
+    }
+    fn price(&self, _surface: probe::Surface, p: usize) -> probe::Result<u64> {
+        self.state()?;
+        Ok(self.inner.price(p, Duration::ZERO))
+    }
+    fn search(&self, p: usize, min: u64) -> probe::Result<Option<u64>> {
+        let lag = self.state()?;
+        let price = self.inner.price(p, lag);
+        Ok((price >= min).then_some(price))
+    }
+    fn facet_band(&self, p: usize, boundaries: &[u64]) -> probe::Result<probe::Band> {
+        let lag = self.state()?;
+        let price = self.inner.price(p, lag);
+        Ok(match boundaries.iter().rev().find(|&&b| b <= price) {
+            Some(&b) => probe::Band::From(b),
+            None => probe::Band::Below,
+        })
+    }
+}
+
+fn breaking(flag: &std::path::Path, outage: Duration) -> Config {
+    Config {
+        products: 50,
+        per_category: 5,
+        writes: 200,
+        rate: 200.0,
+        readers: 1,
+        look: probe::Look::NETWORK,
+        lookers: 2,
+        fault: Some(probe::Fault {
+            at: Duration::from_millis(200),
+            outage,
+            kill: format!("touch {}", flag.display()),
+            start: format!("rm {}", flag.display()),
+        }),
+        ..small()
+    }
+}
+
+#[test]
+fn a_target_down_for_a_while_shows_failed_calls_and_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let flag = dir.path().join("down");
+    let config = breaking(&flag, Duration::from_millis(150));
+    let target = Breakable::new(config.products, flag, true);
+    let report = probe::measure_on(&target, &config).unwrap();
+    let fault = report.fault.as_ref().expect("a fault report");
+    // Down, never wrong: calls failed, no read was stale, nothing lost.
+    assert!(fault.failed_writes > 0, "{report}");
+    assert!(fault.failed_reads.iter().sum::<u64>() > 0, "{report}");
+    assert_eq!(report.violations, 0, "{report}");
+    assert_eq!(report.unseen, [0; 5], "{report}");
+    // The writes due during the outage waited for it.
+    assert!(fault.writes > 0, "{report}");
+    assert!(fault.ack.max() >= Duration::from_millis(100), "{report}");
+    let recovered = fault.recovered.expect("recovered");
+    assert!(recovered >= Duration::from_millis(150), "{report}");
+    let json = report.to_json();
+    assert!(json.contains("\"fault\":{\"kill\":"), "{json}");
+    assert!(report.to_string().contains("recovered"), "{report}");
+}
+
+#[test]
+fn an_index_whose_feed_stops_is_stale_not_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let flag = dir.path().join("stopped");
+    let config = breaking(&flag, Duration::from_millis(200));
+    let target = Breakable::new(config.products, flag, false);
+    let report = probe::measure_on(&target, &config).unwrap();
+    let fault = report.fault.as_ref().expect("a fault report");
+    // Up, but wrong: no call failed, search and facets were stale.
+    assert_eq!(fault.failed_writes, 0, "{report}");
+    assert_eq!(fault.failed_reads, [0; 5], "{report}");
+    assert!(fault.stale > 0, "{report}");
+    assert_eq!(report.unseen, [0; 5], "{report}");
+    // The first write due after the stop showed on search only once the
+    // feed started again, 200 ms after it stopped.
+    let recovered = fault.recovered.expect("recovered");
+    assert!(recovered >= Duration::from_millis(150), "{report}");
+}
+
+#[test]
+fn without_a_fault_a_failed_call_ends_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let flag = dir.path().join("down");
+    std::fs::write(&flag, "").unwrap();
+    let config = Config {
+        fault: None,
+        ..breaking(&flag, Duration::ZERO)
+    };
+    let target = Breakable::new(config.products, flag, true);
+    let error = probe::measure_on(&target, &config).unwrap_err();
+    assert!(error.to_string().contains("connection refused"), "{error}");
+}
