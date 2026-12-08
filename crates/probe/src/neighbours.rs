@@ -340,12 +340,10 @@ fn side(dir: &Path, config: &Neighbours, with_big: bool, heap: Option<Meter>) ->
             (kept + stats.kept, bytes + stats.kept_bytes)
         });
     let mut small = merge(small_reports);
-    small.engine = engine.stats();
+    let stats = engine.stats();
+    small.engine = Some(stats);
     Ok(Side {
-        answer_bytes: (
-            small.engine.answer_bytes,
-            engine.budget().answer_bytes_total,
-        ),
+        answer_bytes: (stats.answer_bytes, engine.budget().answer_bytes_total),
         small,
         big,
         pressure,

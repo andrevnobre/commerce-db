@@ -17,9 +17,10 @@ fn small() -> Config {
         skew: 1.0,
         seed: 7,
         budget: Budget::default(),
-        settle: Duration::from_secs(10),
+        cap: Duration::from_secs(10),
         import: 0,
         import_chunk: 100,
+        ..Config::default()
     }
 }
 
@@ -33,14 +34,14 @@ fn assert_clean(report: &Report) {
         assert_eq!(visible.count(), report.config.writes as u64, "{report}");
     }
     assert!(report.reads > 0);
-    assert!(report.engine.closures >= report.config.writes as u64);
+    assert!(report.engine.unwrap().closures >= report.config.writes as u64);
 }
 
 #[test]
 fn no_read_after_an_ack_is_stale_in_memory() {
     let report = run(MemoryStorage::new(), &small()).unwrap();
     assert_clean(&report);
-    assert!(report.engine.hits > 0, "{report}");
+    assert!(report.engine.unwrap().hits > 0, "{report}");
 }
 
 #[test]
@@ -55,7 +56,7 @@ fn no_read_after_an_ack_is_stale_with_a_tiny_budget() {
     };
     let report = run(MemoryStorage::new(), &config).unwrap();
     assert_clean(&report);
-    assert!(report.engine.evicted > 0, "{report}");
+    assert!(report.engine.unwrap().evicted > 0, "{report}");
 }
 
 #[test]
@@ -106,7 +107,10 @@ fn the_report_reads_as_text_and_as_json() {
         assert!(text.contains(line), "{text}");
     }
     let json = report.to_json();
-    assert!(json.starts_with("{\"config\":{\"products\":60,"), "{json}");
+    assert!(
+        json.starts_with("{\"target\":\"this engine, in process\",\"config\":{\"products\":60,"),
+        "{json}"
+    );
     assert!(json.contains("\"violations\":0,"), "{json}");
     assert!(json.contains("\"page\":{\"count\":20,"), "{json}");
     assert_eq!(json.matches('{').count(), json.matches('}').count());
@@ -180,4 +184,128 @@ fn neighbours_run_alone_and_beside_with_no_stale_read() {
     assert!(
         probe::run_neighbours(&dir.path().join("a"), &dir.path().join("b"), &config, None).is_err()
     );
+}
+
+#[test]
+fn no_read_after_an_ack_is_stale_on_the_network_schedule() {
+    let config = Config {
+        look: probe::Look::NETWORK,
+        lookers: 3,
+        ..small()
+    };
+    let report = run(MemoryStorage::new(), &config).unwrap();
+    assert_clean(&report);
+    assert!(report.late.count() > 0, "{report}");
+}
+
+#[test]
+fn the_look_waits_for_the_longer_of_its_floor_and_its_share() {
+    let look = probe::Look::NETWORK;
+    assert_eq!(
+        look.wait(Duration::from_millis(20)),
+        Duration::from_millis(5)
+    );
+    assert_eq!(
+        look.wait(Duration::from_secs(1)),
+        Duration::from_millis(100)
+    );
+    assert_eq!(look.wait(Duration::from_secs(60)), Duration::from_secs(6));
+}
+
+#[test]
+fn a_loaded_catalog_passes_the_check_and_a_changed_one_does_not() {
+    let config = small();
+    let engine = shapes::Engine::new(catalog::Catalog::new(MemoryStorage::new()));
+    let tenant = engine.catalog().create_tenant("t").unwrap();
+    let (schema, ops) = probe::catalog_ops(&config);
+    for (n, ops) in std::iter::once(&schema[..])
+        .chain(ops.chunks(64))
+        .enumerate()
+    {
+        let request = catalog::Request {
+            idempotency_key: format!("load-{n}"),
+            ops: ops.to_vec(),
+        };
+        engine.apply(tenant, &request).unwrap();
+    }
+    let target = probe::InProcess::new(&engine, tenant, config.per_category, config.products);
+    assert_eq!(probe::check_loaded(&target, &config, 10).unwrap(), 10);
+
+    probe::Target::set_price(&target, 0, 6, 999).unwrap();
+    let error = probe::check_loaded(&target, &config, 10).unwrap_err();
+    assert!(error.to_string().contains("shows 999"), "{error}");
+}
+
+/// A target that caches product pages for a while, as a cache with a TTL
+/// in front of a database would.
+struct Cached<'a, T> {
+    inner: T,
+    ttl: Duration,
+    pages: std::sync::Mutex<std::collections::HashMap<usize, (std::time::Instant, u64)>>,
+    _engine: std::marker::PhantomData<&'a ()>,
+}
+
+impl<T: probe::Target> probe::Target for Cached<'_, T> {
+    fn name(&self) -> String {
+        format!("{} behind a page cache", self.inner.name())
+    }
+    fn set_price(&self, write: usize, p: usize, price: u64) -> probe::Result<()> {
+        self.inner.set_price(write, p, price)
+    }
+    fn price(&self, surface: probe::Surface, p: usize) -> probe::Result<u64> {
+        if surface != probe::Surface::Page {
+            return self.inner.price(surface, p);
+        }
+        let now = std::time::Instant::now();
+        if let Some(&(at, price)) = self.pages.lock().unwrap().get(&p)
+            && now - at < self.ttl
+        {
+            return Ok(price);
+        }
+        let price = self.inner.price(surface, p)?;
+        self.pages.lock().unwrap().insert(p, (now, price));
+        Ok(price)
+    }
+    fn search(&self, p: usize, min: u64) -> probe::Result<Option<u64>> {
+        self.inner.search(p, min)
+    }
+    fn facet_band(&self, p: usize, boundaries: &[u64]) -> probe::Result<probe::Band> {
+        self.inner.facet_band(p, boundaries)
+    }
+}
+
+#[test]
+fn a_cache_with_a_ttl_shows_as_stale_reads_and_late_pages() {
+    let config = Config {
+        look: probe::Look::NETWORK,
+        writes: 200,
+        rate: 400.0,
+        ..small()
+    };
+    let engine = shapes::Engine::new(catalog::Catalog::new(MemoryStorage::new()));
+    let tenant = engine.catalog().create_tenant("t").unwrap();
+    let (schema, ops) = probe::catalog_ops(&config);
+    for (n, ops) in std::iter::once(&schema[..])
+        .chain(ops.chunks(64))
+        .enumerate()
+    {
+        let request = catalog::Request {
+            idempotency_key: format!("load-{n}"),
+            ops: ops.to_vec(),
+        };
+        engine.apply(tenant, &request).unwrap();
+    }
+    let target = Cached {
+        inner: probe::InProcess::new(&engine, tenant, config.per_category, config.products),
+        ttl: Duration::from_millis(50),
+        pages: Default::default(),
+        _engine: std::marker::PhantomData,
+    };
+    let report = probe::measure_on(&target, &config).unwrap();
+    assert!(report.violations > 0, "{report}");
+    let page = &report.visible[0];
+    let listing = &report.visible[1];
+    assert_eq!(page.count(), 200, "{report}");
+    assert!(page.quantile(0.9) > Duration::from_millis(10), "{report}");
+    assert!(listing.quantile(0.9) < page.quantile(0.9), "{report}");
 }

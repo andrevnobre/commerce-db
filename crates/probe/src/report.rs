@@ -11,24 +11,29 @@ impl Report {
     /// The distributions, each with its name: acknowledgement, reads, then
     /// write to visible on each surface.
     pub(crate) fn distributions(&self) -> impl Iterator<Item = (&'static str, &Histogram)> {
-        [("ack", &self.ack), ("read", &self.read)]
-            .into_iter()
-            .chain(
-                Surface::ALL
-                    .iter()
-                    .map(|surface| (surface.name(), &self.visible[surface.index()])),
-            )
+        [
+            ("ack", &self.ack),
+            ("read", &self.read),
+            ("late", &self.late),
+        ]
+        .into_iter()
+        .chain(
+            Surface::ALL
+                .iter()
+                .map(|surface| (surface.name(), &self.visible[surface.index()])),
+        )
     }
 
     /// The report as one JSON object, durations in nanoseconds.
     pub fn to_json(&self) -> String {
         let c = &self.config;
-        let e = &self.engine;
         let mut json = String::new();
         let _ = write!(
             json,
-            "{{\"config\":{{\"products\":{},\"per_category\":{},\"writes\":{},\"rate\":{},\
-             \"readers\":{},\"skew\":{},\"seed\":{},\"answers_per_tenant\":{}}},",
+            "{{\"target\":{:?},\"config\":{{\"products\":{},\"per_category\":{},\"writes\":{},\
+             \"rate\":{},\"readers\":{},\"skew\":{},\"seed\":{},\"answers_per_tenant\":{},\
+             \"cap_ns\":{},\"look_first_ns\":{},\"look_share\":{},\"lookers\":{}}},",
+            self.target,
             c.products,
             c.per_category,
             c.writes,
@@ -36,7 +41,11 @@ impl Report {
             c.readers,
             c.skew,
             c.seed,
-            c.budget.answers_per_tenant
+            c.budget.answers_per_tenant,
+            c.cap.as_nanos(),
+            c.look.first.as_nanos(),
+            c.look.share,
+            c.lookers
         );
         let _ = write!(
             json,
@@ -79,9 +88,14 @@ impl Report {
                 self.unseen[surface.index()]
             );
         }
+        json.push('}');
+        let Some(e) = &self.engine else {
+            json.push_str(",\"engine\":null}");
+            return json;
+        };
         let _ = write!(
             json,
-            "}},\"engine\":{{\"hits\":{},\"misses\":{},\"coalesced\":{},\"stored\":{},\
+            ",\"engine\":{{\"hits\":{},\"misses\":{},\"coalesced\":{},\"stored\":{},\
              \"stale\":{},\"evicted\":{},\"invalidated\":{},\"closures\":{},\
              \"largest_closure\":{},\"closure_ns\":{},\"cleared\":{}}}}}",
             e.hits,
@@ -105,9 +119,28 @@ impl fmt::Display for Report {
         let c = &self.config;
         writeln!(
             f,
-            "{} products ({} per category), {} price changes at {}/s, {} readers, skew {}, seed {}",
-            c.products, c.per_category, c.writes, c.rate, c.readers, c.skew, c.seed
+            "{}: {} products ({} per category), {} price changes at {}/s, {} readers, skew {}, \
+             seed {}",
+            self.target, c.products, c.per_category, c.writes, c.rate, c.readers, c.skew, c.seed
         )?;
+        if c.look.first.is_zero() && c.look.share == 0.0 {
+            writeln!(
+                f,
+                "looking again as soon as a look ends, {} looker(s) per surface, cap {}",
+                c.lookers,
+                short(c.cap)
+            )?;
+        } else {
+            writeln!(
+                f,
+                "looking again after {} or {:.0}% of a write's age, whichever is longer \
+                 (precision), {} looker(s) per surface, cap {}",
+                short(c.look.first),
+                c.look.share * 100.0,
+                c.lookers,
+                short(c.cap)
+            )?;
+        }
         writeln!(
             f,
             "from when each write was due (open loop), over {}:",
@@ -119,7 +152,7 @@ impl fmt::Display for Report {
         }
         writeln!(f, "{:>10}", "max")?;
         for (name, histogram) in self.distributions() {
-            let label = if name == "ack" || name == "read" {
+            let label = if name == "ack" || name == "read" || name == "late" {
                 name.to_owned()
             } else {
                 format!("→ {name}")
@@ -144,7 +177,9 @@ impl fmt::Display for Report {
                 products as f64 / took.as_secs_f64()
             )?;
         }
-        let e = &self.engine;
+        let Some(e) = &self.engine else {
+            return Ok(());
+        };
         let hit_rate = if e.hits + e.misses == 0 {
             0.0
         } else {
@@ -194,7 +229,7 @@ impl NeighboursReport {
                 side.small_kept.1,
                 side.answer_bytes.0,
                 side.answer_bytes.1,
-                side.small.engine.capped
+                side.small.engine.map_or(0, |e| e.capped)
             );
             let _ = write!(
                 json,
@@ -264,7 +299,7 @@ impl fmt::Display for NeighboursReport {
             .distributions()
             .zip(self.beside.small.distributions())
         {
-            let label = if name == "ack" || name == "read" {
+            let label = if name == "ack" || name == "read" || name == "late" {
                 name.to_owned()
             } else {
                 format!("→ {name}")
@@ -317,7 +352,7 @@ impl fmt::Display for NeighboursReport {
                 side.small_kept.1 as f64 / 1024.0,
                 side.answer_bytes.0 as f64 / (1024.0 * 1024.0),
                 side.answer_bytes.1 as f64 / (1024.0 * 1024.0),
-                side.small.engine.capped
+                side.small.engine.map_or(0, |e| e.capped)
             )?;
         }
         if let Some(big) = &self.beside.big {

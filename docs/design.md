@@ -3975,6 +3975,66 @@ Elasticsearch 0.4–1.5 s after its commit (15 changes, 2026-12-08), which
 fits a 1 s refresh plus the pipeline. Elasticsearch takes 2.2 GB, Kafka
 Connect 1.0 GB, Kafka 0.5 GB, Postgres 0.2 GB at rest.
 
+### Probing over the network
+
+The probe of #14 ran inside the engine's process and read each pending
+write's surfaces again as soon as the last read ended. Across a network
+neither half of that holds. A read through gRPC costs about 200 µs
+instead of about 1 µs. And the stack can keep thousands of writes
+pending at once (50 writes a second behind a 60 s TTL), so reading them
+back to back would make the probe coarsest exactly when the system is
+slowest. #118 moved the probe onto an interface. Five decisions:
+
+1. **One `Target` trait in `probe`, the network in `compare`.** The
+   probe keeps every rule: the open-loop schedule, which write a read
+   shows, stale reads, the cap. A target only sets a price and reads the
+   five surfaces: the price shown, a search filtered by price, the band
+   of a facet count. Three targets implement it: the engine in process
+   (`InProcess`, which the tests still run), the engine over gRPC
+   (`compare::engine::Grpc`, this issue), and the stack (#120). Calls
+   block. A network target runs its own async runtime, so the probe's
+   threads stay as they were. A copy of the probe per system would have
+   let the two drift, and M6 must measure both systems with the same
+   code.
+2. **A geometric schedule of looks.** A pending write is looked at
+   again after the longer of 5 ms and a tenth of its age, and once more
+   as soon as it is acknowledged. A result at age *t* is therefore
+   precise to the larger of 5 ms and *t*/10, and a write that takes a
+   minute is looked at a few dozen times, not twelve thousand.
+   This is the histogram's idea again: precision relative to the size of
+   what is measured. Several lookers share each surface and always take
+   the most overdue product. The report prints the schedule, and how
+   late the looks actually started, so that a probe that falls behind
+   shows it. In process the schedule stays eager (look again at once,
+   one looker), which keeps the earlier numbers comparable.
+3. **A cap per write.** A write a surface has not shown 120 s after
+   it was due counts as never seen there and is no longer looked at.
+   The run ends when every write is seen or capped. The count is printed
+   next to each distribution, so a TTL longer than the cap shows up
+   as a result and not as a hole.
+4. **The probe's own catalog, as a catalog file.** It has one variant
+   per product, a number in attribute `n`, and an id that search finds.
+   These are what make a read tell which write it shows. The `bench`
+   catalog's several variants would hide a price change behind "price
+   from". `compare export` writes it in the format of #119. The same
+   file loads both systems.
+5. **The engine loaded through its front door.** `compare load-engine`
+   creates the tenant, applies the schema, and sends the catalog in one
+   `Import`. Before anything is timed, `compare probe` checks that
+   200 products show their loaded price on all five surfaces. A tenant
+   that was already written to fails this check, so each run needs a
+   fresh one.
+
+Planting a page cache with a 50 ms TTL in front of the in-process
+engine makes the probe report stale reads, and page latencies tens of
+milliseconds above the listing's. A test keeps that so.
+
+First run over gRPC on an M3 Pro (2026-12-08). 10,000 products on a
+durable LSM, 50 price changes a second for 30 s, 4 readers, 4 lookers
+per surface. Acknowledgement p50 3.1–3.6 ms, p99 6–8 ms. Every surface
+visible at p50 3.7–4.7 ms, p99 7–10 ms. No stale read and no write
+unseen. Reads take 230 µs at p50.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in
@@ -4014,9 +4074,6 @@ Connect 1.0 GB, Kafka 0.5 GB, Postgres 0.2 GB at rest.
   reports its tenants' since #84 ([§14](#the-inspection-audit-and-write-to-visible-per-tenant)),
   but nothing yet scrapes it, alerts on it, or adds the network in front
   ([§5.1](#51-write-to-visible-latency-primary))
-- The probe's own resolution: a probe wakes on news of a write and reads,
-  so its reaction time is part of every visible latency; how much, and
-  whether to subtract it ([§17](#the-write-to-visible-probe))
 - Where phase 2 meets the payment provider: how an order's payment state is
   updated from provider callbacks without reintroducing the reconciliation jobs
   this project exists to remove ([§4](#4-scope-and-non-goals))

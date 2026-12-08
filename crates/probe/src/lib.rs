@@ -35,11 +35,22 @@
 //!
 //! Background readers add read load on the same surfaces, picking products
 //! with the same skew as the writer, and check for violations too.
+//!
+//! The probe reads and writes through a [`Target`]: the engine in this
+//! process ([`InProcess`]), or a system across a network (the `compare`
+//! crate). How often a probe looks at a pending write is a [`Look`]
+//! schedule: in process, as often as it can; over a network, every few
+//! milliseconds at first and then a share of the write's age, so that
+//! each result is precise to the larger of the two (`docs/design.md`
+//! §17, *Probing over the network*). A write not seen within the cap is
+//! counted as never seen.
 
 mod neighbours;
 mod report;
+mod target;
 
 pub use neighbours::{Neighbours, NeighboursReport, Pressure, Side, run_neighbours};
+pub use target::{Band, InProcess, Target};
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -48,14 +59,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use catalog::{
-    AttributeKind, AttributeValue, Catalog, CategoryInput, Facet, FacetQuery, FacetValue, Filter,
-    ImportMode, Link, Price, ProductInput, Request, SearchQuery, Sort, Status, TenantId,
-    VariantInput, WriteOp,
+    AttributeKind, AttributeValue, Catalog, CategoryInput, Link, Price, ProductInput, Request,
+    Status, TenantId, VariantInput, WriteOp,
 };
-use shapes::{
-    Budget, Engine, FacetCountsShape, GetProduct, ListCategoryPage, PageParams, RelatedBlock,
-    RelatedParams, SearchProducts, Stats,
-};
+use shapes::{Budget, Engine, Stats};
 use storage::Storage;
 
 pub use measure::Histogram;
@@ -63,7 +70,7 @@ pub use measure::Histogram;
 use measure::{Rng, Zipf};
 
 /// Prices from writes start here; the catalog's initial prices are below.
-const WRITTEN: u64 = 1_000_000_000;
+pub const WRITTEN: u64 = 1_000_000_000;
 
 /// Operations per request while loading the catalog.
 const LOAD_BATCH: usize = 64;
@@ -86,14 +93,20 @@ pub struct Config {
     pub skew: f64,
     /// Seeds the choice of products.
     pub seed: u64,
-    /// The engine's answer budget.
+    /// The engine's answer budget, for a target in this process.
     pub budget: Budget,
-    /// How long to wait after the last write for the probes to see it.
-    pub settle: Duration,
+    /// How long after it was due a write may take to show on a surface.
+    /// Past it, the write counts as never seen there. The run ends when
+    /// every write is seen or past it.
+    pub cap: Duration,
+    /// When probes look at a surface again for a write it has not shown.
+    pub look: Look,
+    /// Threads looking at each surface.
+    pub lookers: usize,
     /// Products to bulk-import while the probe runs, in categories and
     /// with words of their own, so they change nothing the probes read but
     /// compete with their writes for the tenant, the storage and the
-    /// closure. 0 for none.
+    /// closure. 0 for none. In process only.
     pub import: usize,
     /// Operations per chunk of that import.
     pub import_chunk: usize,
@@ -110,10 +123,48 @@ impl Default for Config {
             skew: 1.0,
             seed: 1,
             budget: Budget::default(),
-            settle: Duration::from_secs(10),
+            cap: Duration::from_secs(10),
+            look: Look::EAGER,
+            lookers: 1,
             import: 0,
             import_chunk: 100,
         }
+    }
+}
+
+/// When to look again at a surface for a write it has not shown: after
+/// `first`, or after `share` of the write's age, whichever is longer; and
+/// once more as soon as the write is acknowledged, the moment it may
+/// first show. A
+/// write that shows at age *t* is then measured to within the larger of
+/// `first` and `share` × *t*, and a write that takes long is looked at a
+/// few dozen times, not thousands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// The shortest wait between two looks.
+    pub first: Duration,
+    /// The wait as a share of the age of the oldest write not shown.
+    pub share: f64,
+}
+
+impl Look {
+    /// Look again as soon as the last look ended: for a target in this
+    /// process, where a read costs microseconds.
+    pub const EAGER: Look = Look {
+        first: Duration::ZERO,
+        share: 0.0,
+    };
+
+    /// Every 5 ms, then every tenth of the write's age: across a network,
+    /// where a read costs a round trip.
+    pub const NETWORK: Look = Look {
+        first: Duration::from_millis(5),
+        share: 0.1,
+    };
+
+    /// How long to wait before looking again at a write of age `age`.
+    pub fn wait(self, age: Duration) -> Duration {
+        self.first.max(age.mul_f64(self.share))
     }
 }
 
@@ -167,6 +218,8 @@ impl Surface {
 pub struct Report {
     /// What ran.
     pub config: Config,
+    /// What it ran against.
+    pub target: String,
     /// From the first write due to the last one seen everywhere.
     pub elapsed: Duration,
     /// From each write due to its acknowledgement.
@@ -174,17 +227,21 @@ pub struct Report {
     /// Per surface, in [`Surface::ALL`] order: from each write due to the
     /// first read showing it.
     pub visible: [Histogram; SURFACES],
-    /// Per surface: writes no probe saw before the settle time ran out.
+    /// Per surface: writes no probe saw within the cap.
     pub unseen: [u64; SURFACES],
+    /// How late each look started after its schedule: small next to the
+    /// look's wait, or the probe could not keep up and its results are
+    /// coarser than the schedule says.
+    pub late: Histogram,
     /// Reads made by probes and readers.
     pub reads: u64,
     /// How long each of those reads took.
     pub read: Histogram,
     /// Reads that started after a write was acknowledged and showed an
-    /// older value. Must be 0.
+    /// older value. Must be 0 for this engine.
     pub violations: u64,
-    /// What the engine did.
-    pub engine: Stats,
+    /// What the engine did, for a target in this process.
+    pub engine: Option<Stats>,
     /// The import that ran beside the probe. `None` without one.
     pub import: Option<Imported>,
 }
@@ -208,6 +265,9 @@ pub enum Error {
     /// A probe read an answer that does not hold the product it watches.
     #[error("{0}")]
     Missing(String),
+    /// A target across a network failed.
+    #[error("{0}")]
+    Target(String),
 }
 
 /// The result of a run.
@@ -240,21 +300,31 @@ pub(crate) fn measure<S: Storage>(
     tenant: TenantId,
     config: &Config,
 ) -> Result<Report> {
+    let target = InProcess::new(engine, tenant, config.per_category, config.products);
+    let mut report = measure_on(&target, config)?;
+    report.engine = Some(engine.stats());
+    Ok(report)
+}
+
+/// Runs the writes and probes against `target`, which must hold the
+/// probe's catalog for `config` ([`catalog_ops`]), and reports.
+pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
+    check(config)?;
     let mut rng = Rng::new(config.seed);
     let zipf = Zipf::new(config.products, config.skew, &mut rng);
     let start = Instant::now();
     let state = State::new(config, start);
     let world = World {
-        engine,
-        tenant,
+        target,
         config,
         zipf: &zipf,
         state: &state,
     };
 
     let finished = thread::scope(|scope| -> Result<(Instant, Option<Imported>)> {
-        let probes: Vec<_> = Surface::ALL
+        let lookers: Vec<_> = Surface::ALL
             .into_iter()
+            .flat_map(|surface| (0..config.lookers).map(move |_| surface))
             .map(|surface| scope.spawn(move || world.probe(surface)))
             .collect();
         let readers: Vec<_> = (0..config.readers)
@@ -263,7 +333,7 @@ pub(crate) fn measure<S: Storage>(
                 scope.spawn(move || world.read(Rng::new(seed)))
             })
             .collect();
-        let importer = (config.import > 0).then(|| scope.spawn(move || world.import()));
+        let importer = (config.import > 0).then(|| scope.spawn(move || target.import(config)));
         let written = world.write(rng);
         let finished = match &written {
             Ok(()) => world.settle(),
@@ -272,7 +342,7 @@ pub(crate) fn measure<S: Storage>(
         state.stop.store(true, Ordering::SeqCst);
         state.wake();
         let mut outcome = written.map(|()| finished);
-        for handle in probes.into_iter().chain(readers) {
+        for handle in lookers.into_iter().chain(readers) {
             let joined = handle.join().expect("probe threads do not panic");
             if outcome.is_ok() {
                 outcome = joined.map(|()| finished);
@@ -286,22 +356,26 @@ pub(crate) fn measure<S: Storage>(
     })?;
     let (finished, imported) = finished;
 
-    let unseen = Surface::ALL.map(|surface| {
-        lock(&state.pending[surface.index()])
+    let mut unseen =
+        Surface::ALL.map(|surface| state.unseen[surface.index()].load(Ordering::SeqCst));
+    for surface in Surface::ALL {
+        unseen[surface.index()] += lock(&state.pending[surface.index()])
             .values()
-            .map(|writes| writes.len() as u64)
-            .sum()
-    });
+            .map(|watch| watch.writes.len() as u64)
+            .sum::<u64>();
+    }
     Ok(Report {
         config: config.clone(),
+        target: target.name(),
         elapsed: finished - start,
         ack: lock(&state.ack).clone(),
         visible: Surface::ALL.map(|surface| lock(&state.visible[surface.index()]).clone()),
         unseen,
+        late: lock(&state.late).clone(),
         reads: state.reads.load(Ordering::SeqCst),
         read: lock(&state.read).clone(),
         violations: state.violations.load(Ordering::SeqCst),
-        engine: engine.stats(),
+        engine: None,
         import: imported,
     })
 }
@@ -323,36 +397,48 @@ fn check(config: &Config) -> Result<()> {
     if !(config.skew.is_finite() && config.skew >= 0.0) {
         return fail("skew must be 0 or more");
     }
+    if !(config.look.share.is_finite() && config.look.share >= 0.0) {
+        return fail("the look's share must be 0 or more");
+    }
+    if config.lookers == 0 {
+        return fail("lookers must be at least 1");
+    }
     if !(1..=catalog::MAX_CHUNK_OPS).contains(&config.import_chunk) {
         return fail("import chunks must be 1 to 1000 operations");
     }
     Ok(())
 }
 
-fn product(i: usize) -> String {
+/// Product `i`'s id.
+pub fn product(i: usize) -> String {
     format!("p{i}")
 }
 
-fn sku(i: usize) -> String {
+/// Product `i`'s only variant.
+pub fn sku(i: usize) -> String {
     format!("p{i}-v")
 }
 
-fn category_of(i: usize, config: &Config) -> String {
-    format!("c{}", i / config.per_category)
+/// The category product `i` is in.
+pub fn category_of(i: usize, per_category: usize) -> String {
+    format!("c{}", i / per_category)
 }
 
 /// The product whose related block shows product `i`.
-fn shown_by(i: usize, config: &Config) -> usize {
-    (i + 1) % config.products
+pub fn shown_by(i: usize, products: usize) -> usize {
+    (i + 1) % products
 }
 
-/// Every product active and in stock at a price under [`WRITTEN`], one
-/// listing page per category, each product's related block showing the
-/// product before it, and each carrying its own number in attribute `n`,
-/// which lets a facet count be narrowed to it.
-fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Result<()> {
-    let catalog = engine.catalog();
-    catalog.define_attribute(tenant, "n", AttributeKind::Integer { scale: 0 })?;
+/// The probe's catalog: the attribute declaration, then every category
+/// and product. Every product is active and in stock at a price under
+/// [`WRITTEN`], one listing page per category, each product's related
+/// block showing the product before it, and each carrying its own number
+/// in attribute `n`, which lets a facet count be narrowed to it.
+pub fn catalog_ops(config: &Config) -> (Vec<WriteOp>, Vec<WriteOp>) {
+    let schema = vec![WriteOp::DefineAttribute {
+        name: "n".into(),
+        kind: AttributeKind::Integer { scale: 0 },
+    }];
     let mut ops = Vec::new();
     let categories = config.products.div_ceil(config.per_category);
     for c in 0..categories {
@@ -384,18 +470,26 @@ fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Re
         });
         ops.push(WriteOp::Link(Link::InCategory {
             product: product(i),
-            category: category_of(i, config),
+            category: category_of(i, config.per_category),
             rank: (i % config.per_category) as u64,
         }));
     }
     for i in 0..config.products {
         ops.push(WriteOp::Link(Link::RelatedTo {
-            product: product(shown_by(i, config)),
+            product: product(shown_by(i, config.products)),
             shown: product(i),
             position: 0,
         }));
     }
-    for (n, chunk) in ops.chunks(LOAD_BATCH).enumerate() {
+    (schema, ops)
+}
+
+fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Result<()> {
+    let (schema, ops) = catalog_ops(config);
+    for (n, chunk) in std::iter::once(&schema[..])
+        .chain(ops.chunks(LOAD_BATCH))
+        .enumerate()
+    {
         engine.apply(
             tenant,
             &Request {
@@ -407,11 +501,59 @@ fn load<S: Storage>(engine: &Engine<S>, tenant: TenantId, config: &Config) -> Re
     Ok(())
 }
 
-fn brl(amount_minor: u64) -> Price {
+/// The products an import beside the probe writes: in categories and with
+/// words of their own, so that no probed answer depends on them.
+pub(crate) fn import_ops(config: &Config) -> Vec<WriteOp> {
+    let mut ops = Vec::new();
+    let categories = config.import.div_ceil(config.per_category);
+    for c in 0..categories {
+        ops.push(WriteOp::PutCategory(CategoryInput {
+            external_id: format!("import-c{c}"),
+            name: format!("Imported {c}"),
+            slug: format!("import-c{c}"),
+            parent: None,
+            rank: c as u64,
+        }));
+    }
+    for i in 0..config.import {
+        ops.push(WriteOp::UpsertProduct(ProductInput {
+            external_id: format!("import-{i}"),
+            status: Status::Active,
+            title: format!("Imported item {i}"),
+            description: String::new(),
+            attributes: Default::default(),
+            variants: vec![VariantInput {
+                external_id: format!("import-{i}-v"),
+                attributes: Default::default(),
+                price: Some(brl(i as u64 + 1)),
+            }],
+        }));
+        ops.push(WriteOp::Link(Link::InCategory {
+            product: format!("import-{i}"),
+            category: format!("import-c{}", i / config.per_category),
+            rank: (i % config.per_category) as u64,
+        }));
+    }
+    ops
+}
+
+pub(crate) fn brl(amount_minor: u64) -> Price {
     Price {
         amount_minor,
         currency: "BRL".into(),
     }
+}
+
+/// The writes to one product that a surface has not shown yet, and when
+/// to look again.
+#[derive(Debug)]
+struct Watch {
+    /// Oldest first.
+    writes: VecDeque<usize>,
+    /// When the next look is due.
+    next: Instant,
+    /// A looker is reading it now.
+    busy: bool,
 }
 
 /// What the threads share.
@@ -421,12 +563,14 @@ struct State {
     interval: Duration,
     /// Per product: 1 + the index of its latest acknowledged write, or 0.
     acked: Vec<AtomicUsize>,
-    /// Per surface: the writes no read has shown yet, by product, oldest
-    /// first.
-    pending: [Mutex<BTreeMap<usize, VecDeque<usize>>>; SURFACES],
+    /// Per surface: the products with writes no read has shown yet.
+    pending: [Mutex<BTreeMap<usize, Watch>>; SURFACES],
+    /// Per surface: writes dropped at the cap.
+    unseen: [AtomicU64; SURFACES],
     visible: [Mutex<Histogram>; SURFACES],
     ack: Mutex<Histogram>,
     read: Mutex<Histogram>,
+    late: Mutex<Histogram>,
     reads: AtomicU64,
     violations: AtomicU64,
     stop: AtomicBool,
@@ -442,9 +586,11 @@ impl State {
             interval: Duration::from_secs_f64(1.0 / config.rate),
             acked: (0..config.products).map(|_| AtomicUsize::new(0)).collect(),
             pending: Default::default(),
+            unseen: Default::default(),
             visible: Default::default(),
             ack: Default::default(),
             read: Default::default(),
+            late: Default::default(),
             reads: AtomicU64::new(0),
             violations: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -458,76 +604,44 @@ impl State {
         self.woken.notify_all();
     }
 
+    /// Waits for news, for at most `wait`.
+    fn sleep(&self, seen: &mut u64, wait: Duration) {
+        let news = lock(&self.news);
+        if *news != *seen {
+            *seen = *news;
+            return;
+        }
+        let (news, _) = self
+            .woken
+            .wait_timeout(news, wait)
+            .unwrap_or_else(PoisonError::into_inner);
+        *seen = *news;
+    }
+
     fn due(&self, write: usize) -> Instant {
         self.start + self.interval * u32::try_from(write).unwrap_or(u32::MAX)
     }
 }
 
 /// Everything a thread of the run needs.
-struct World<'a, S> {
-    engine: &'a Engine<S>,
-    tenant: TenantId,
+struct World<'a, T> {
+    target: &'a T,
     config: &'a Config,
     zipf: &'a Zipf,
     state: &'a State,
 }
 
-// Not derived: deriving would require `S: Copy`, and only references are
+// Not derived: deriving would require `T: Copy`, and only references are
 // copied.
-impl<S> Clone for World<'_, S> {
+impl<T> Clone for World<'_, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S> Copy for World<'_, S> {}
+impl<T> Copy for World<'_, T> {}
 
-impl<S: Storage> World<'_, S> {
-    /// Bulk-imports `config.import` products of their own, in chunks of
-    /// `config.import_chunk` operations, as the probe runs; returns the
-    /// products, the chunks and how long it took.
-    fn import(&self) -> Result<Imported> {
-        let catalog = self.engine.catalog();
-        let mut ops = Vec::new();
-        let categories = self.config.import.div_ceil(self.config.per_category);
-        for c in 0..categories {
-            ops.push(WriteOp::PutCategory(CategoryInput {
-                external_id: format!("import-c{c}"),
-                name: format!("Imported {c}"),
-                slug: format!("import-c{c}"),
-                parent: None,
-                rank: c as u64,
-            }));
-        }
-        for i in 0..self.config.import {
-            ops.push(WriteOp::UpsertProduct(ProductInput {
-                external_id: format!("import-{i}"),
-                status: Status::Active,
-                title: format!("Imported item {i}"),
-                description: String::new(),
-                attributes: Default::default(),
-                variants: vec![VariantInput {
-                    external_id: format!("import-{i}-v"),
-                    attributes: Default::default(),
-                    price: Some(brl(i as u64 + 1)),
-                }],
-            }));
-            ops.push(WriteOp::Link(Link::InCategory {
-                product: format!("import-{i}"),
-                category: format!("import-c{}", i / self.config.per_category),
-                rank: (i % self.config.per_category) as u64,
-            }));
-        }
-        let start = Instant::now();
-        let mut import = catalog.begin_import(self.tenant, "probe-import", ImportMode::Merge)?;
-        for chunk in ops.chunks(self.config.import_chunk) {
-            catalog.import_chunk(&mut import, chunk.to_vec())?;
-        }
-        let chunks = import.chunks();
-        catalog.finish_import(import, None)?;
-        Ok((self.config.import, chunks, start.elapsed()))
-    }
-
+impl<T: Target> World<'_, T> {
     /// Makes every write on schedule.
     fn write(&self, mut rng: Rng) -> Result<()> {
         let state = self.state;
@@ -536,85 +650,121 @@ impl<S: Storage> World<'_, S> {
             wait_until(due);
             let p = self.zipf.sample(&mut rng);
             for pending in &state.pending {
-                lock(pending).entry(p).or_default().push_back(n);
+                lock(pending)
+                    .entry(p)
+                    .or_insert_with(|| Watch {
+                        writes: VecDeque::new(),
+                        next: due,
+                        busy: false,
+                    })
+                    .writes
+                    .push_back(n);
             }
             state.wake();
-            self.engine.apply(
-                self.tenant,
-                &Request {
-                    idempotency_key: format!("w{n}"),
-                    ops: vec![WriteOp::SetPrice {
-                        sku: sku(p),
-                        price: brl(WRITTEN + n as u64),
-                    }],
-                },
-            )?;
-            lock(&state.ack).record(Instant::now() - due);
+            self.target.set_price(n, p, WRITTEN + n as u64)?;
+            let acked = Instant::now();
+            lock(&state.ack).record(acked - due);
             state.acked[p].fetch_max(n + 1, Ordering::SeqCst);
+            // Look again as soon as the write is acknowledged, whatever
+            // the schedule: the moment it may first show.
+            for pending in &state.pending {
+                if let Some(watch) = lock(pending).get_mut(&p) {
+                    watch.next = watch.next.min(acked);
+                }
+            }
+            state.wake();
         }
         Ok(())
     }
 
-    /// Waits until the probes have seen every write, or the settle time
-    /// runs out; returns when.
+    /// Waits until the probes have seen every write or given up on it at
+    /// the cap; returns when.
     fn settle(&self) -> Instant {
-        let deadline = Instant::now() + self.config.settle;
         let last_due = self.state.due(self.config.writes - 1);
+        // A little past the cap, for the lookers to drop the last writes.
+        let deadline = last_due.max(Instant::now()) + self.config.cap + Duration::from_millis(100);
         loop {
             let now = Instant::now();
-            let all_seen = self.state.pending.iter().all(|p| lock(p).is_empty());
-            if all_seen || now >= deadline {
+            let all_done = self.state.pending.iter().all(|p| lock(p).is_empty());
+            if all_done || now >= deadline {
                 return now.max(last_due);
             }
             thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// Reads `surface` for every product with a write it has not shown,
-    /// until stopped.
+    /// Takes the product of `surface` whose look is most overdue, after
+    /// dropping writes past the cap; or says how long until one is due.
+    fn claim(&self, surface: Surface) -> std::result::Result<usize, Duration> {
+        let state = self.state;
+        let mut pending = lock(&state.pending[surface.index()]);
+        let now = Instant::now();
+        let cap = self.config.cap;
+        let mut dropped = 0;
+        pending.retain(|_, watch| {
+            if !watch.busy {
+                let before = watch.writes.len();
+                watch
+                    .writes
+                    .retain(|&n| now.saturating_duration_since(state.due(n)) <= cap);
+                dropped += (before - watch.writes.len()) as u64;
+            }
+            watch.busy || !watch.writes.is_empty()
+        });
+        if dropped > 0 {
+            state.unseen[surface.index()].fetch_add(dropped, Ordering::SeqCst);
+        }
+        let next = pending
+            .iter_mut()
+            .filter(|(_, watch)| !watch.busy)
+            .min_by_key(|(_, watch)| watch.next);
+        match next {
+            Some((&p, watch)) if watch.next <= now => {
+                watch.busy = true;
+                lock(&state.late).record(now - watch.next);
+                Ok(p)
+            }
+            Some((_, watch)) => Err(watch.next - now),
+            None => Err(Duration::from_millis(5)),
+        }
+    }
+
+    /// Looks at `surface` for products with writes it has not shown, each
+    /// on its schedule, until stopped.
     fn probe(&self, surface: Surface) -> Result<()> {
         let state = self.state;
         let mut seen_news = 0;
         loop {
-            let watched: Vec<usize> = lock(&state.pending[surface.index()])
-                .keys()
-                .copied()
-                .collect();
-            if watched.is_empty() {
-                if state.stop.load(Ordering::SeqCst) {
-                    return Ok(());
-                }
-                let news = lock(&state.news);
-                if *news == seen_news {
-                    let (news, _) = state
-                        .woken
-                        .wait_timeout(news, Duration::from_millis(5))
-                        .unwrap_or_else(PoisonError::into_inner);
-                    seen_news = *news;
-                } else {
-                    seen_news = *news;
-                }
-                continue;
-            }
-            for p in watched {
-                let (shown, ended) = self.observe(surface, p)?;
-                let Some(shown) = shown else { continue };
-                let mut pending = lock(&state.pending[surface.index()]);
-                let Some(writes) = pending.get_mut(&p) else {
-                    continue;
-                };
-                while writes.front().is_some_and(|&n| n <= shown) {
-                    let n = writes.pop_front().expect("checked");
-                    let due = state.due(n);
-                    lock(&state.visible[surface.index()])
-                        .record(ended.saturating_duration_since(due));
-                }
-                if writes.is_empty() {
-                    pending.remove(&p);
-                }
-            }
             if state.stop.load(Ordering::SeqCst) {
                 return Ok(());
+            }
+            let p = match self.claim(surface) {
+                Ok(p) => p,
+                Err(wait) => {
+                    state.sleep(&mut seen_news, wait.min(Duration::from_millis(5)));
+                    continue;
+                }
+            };
+            let looked = self.observe(surface, p);
+            let mut pending = lock(&state.pending[surface.index()]);
+            let watch = pending.get_mut(&p).expect("a claimed watch stays");
+            watch.busy = false;
+            let (shown, ended) = looked?;
+            if let Some(shown) = shown {
+                while watch.writes.front().is_some_and(|&n| n <= shown) {
+                    let n = watch.writes.pop_front().expect("checked");
+                    lock(&state.visible[surface.index()])
+                        .record(ended.saturating_duration_since(state.due(n)));
+                }
+            }
+            match watch.writes.front() {
+                None => {
+                    pending.remove(&p);
+                }
+                Some(&oldest) => {
+                    let age = ended.saturating_duration_since(state.due(oldest));
+                    watch.next = ended + self.config.look.wait(age);
+                }
             }
         }
     }
@@ -657,50 +807,15 @@ impl<S: Storage> World<'_, S> {
                 .checked_sub(WRITTEN)
                 .map(|n| usize::try_from(n).expect("a write index"))
         };
-        let (engine, tenant) = (self.engine, self.tenant);
-        let missing = |what: &str| {
-            Error::Missing(format!(
-                "{} has no {what} for {}",
-                surface.name(),
-                product(p)
-            ))
-        };
         match surface {
             Surface::Page | Surface::Listing | Surface::Related => {
-                Ok(written(self.price_on(surface, p)?))
+                Ok(written(self.target.price(surface, p)?))
             }
             Surface::Search => {
                 // At least the newest acknowledged write's price: a fresh
                 // index cannot leave the product out.
                 let min = WRITTEN + floor.saturating_sub(1) as u64;
-                let query = SearchQuery {
-                    text: format!("{} ", product(p)),
-                    category: None,
-                    filters: vec![Filter::Price {
-                        currency: "BRL".into(),
-                        min: Some(min),
-                        max: None,
-                    }],
-                    facets: vec![],
-                    only_purchasable: false,
-                    sort: Sort::Newest,
-                    page: 0,
-                    size: 1,
-                };
-                let answer = engine.answer::<SearchProducts>(tenant, &query, None)?;
-                let page = answer
-                    .output
-                    .as_ref()
-                    .as_ref()
-                    .ok_or_else(|| missing("page"))?;
-                match page.products.first() {
-                    None => Ok(None),
-                    Some(card) if card.id == product(p) => {
-                        let price = card.price_from.as_ref().ok_or_else(|| missing("price"))?;
-                        Ok(written(price.amount_minor))
-                    }
-                    Some(_) => Err(missing("card of its own")),
-                }
+                Ok(self.target.search(p, min)?.and_then(written))
             }
             Surface::Facets => {
                 // The writes in question, as band boundaries: the newest
@@ -711,8 +826,9 @@ impl<S: Storage> World<'_, S> {
                 let acknowledged = floor.checked_sub(1);
                 let mut newer: Vec<usize> = lock(&self.state.pending[surface.index()])
                     .get(&p)
-                    .map(|pending| {
-                        pending
+                    .map(|watch| {
+                        watch
+                            .writes
                             .iter()
                             .copied()
                             .filter(|&n| acknowledged.is_none_or(|a| n > a))
@@ -731,102 +847,14 @@ impl<S: Storage> World<'_, S> {
                 } else {
                     writes.iter().map(|&n| WRITTEN + n as u64).collect()
                 };
-                let n = i64::try_from(p).expect("a product number");
-                let query = FacetQuery {
-                    category: category_of(p, self.config),
-                    filters: vec![Filter::Integer {
-                        attribute: "n".into(),
-                        min: Some(n),
-                        max: Some(n),
-                    }],
-                    facets: vec![Facet::Price {
-                        currency: "BRL".into(),
-                        boundaries,
-                    }],
-                    only_purchasable: false,
-                };
-                let answer = engine.answer::<FacetCountsShape>(tenant, &query, None)?;
-                let counts = answer
-                    .output
-                    .as_ref()
-                    .as_ref()
-                    .ok_or_else(|| missing("counts"))?;
                 // In no band, the index has lost the product's price: as
                 // stale as showing an older one.
-                let Some(band) = counts.facets[0]
-                    .iter()
-                    .position(|count| count.products == 1)
-                else {
-                    return Ok(None);
-                };
-                match &counts.facets[0][band].value {
-                    FacetValue::Price { min: None, .. } => Ok(None),
-                    FacetValue::Price { min: Some(min), .. } => Ok(written(*min)),
-                    _ => Err(missing("price band")),
+                match self.target.facet_band(p, &boundaries)? {
+                    Band::None | Band::Below => Ok(None),
+                    Band::From(min) => Ok(written(min)),
                 }
             }
         }
-    }
-
-    /// The price `surface` shows for product `p`, on a page or a card.
-    fn price_on(&self, surface: Surface, p: usize) -> Result<u64> {
-        let (engine, tenant) = (self.engine, self.tenant);
-        let missing = |what: &str| {
-            Error::Missing(format!(
-                "{} has no {what} for {}",
-                surface.name(),
-                product(p)
-            ))
-        };
-        let price = match surface {
-            Surface::Page => engine
-                .answer::<GetProduct>(tenant, &product(p), None)?
-                .output
-                .as_ref()
-                .as_ref()
-                .ok_or_else(|| missing("page"))?
-                .price_from
-                .clone(),
-            Surface::Listing => {
-                let params = PageParams {
-                    category: category_of(p, self.config),
-                    page: 0,
-                    size: self.config.per_category as u32,
-                };
-                let answer = engine.answer::<ListCategoryPage>(tenant, &params, None)?;
-                let page = answer
-                    .output
-                    .as_ref()
-                    .as_ref()
-                    .ok_or_else(|| missing("listing"))?;
-                let id = product(p);
-                page.products
-                    .iter()
-                    .find(|card| card.id == id)
-                    .ok_or_else(|| missing("card"))?
-                    .price_from
-                    .clone()
-            }
-            Surface::Related => {
-                let params = RelatedParams {
-                    product: product(shown_by(p, self.config)),
-                    limit: 1,
-                };
-                let answer = engine.answer::<RelatedBlock>(tenant, &params, None)?;
-                let cards = answer
-                    .output
-                    .as_ref()
-                    .as_ref()
-                    .ok_or_else(|| missing("block"))?;
-                cards
-                    .first()
-                    .ok_or_else(|| missing("card"))?
-                    .price_from
-                    .clone()
-            }
-            Surface::Facets | Surface::Search => unreachable!("read by shown_on"),
-        };
-        Ok(price.ok_or_else(|| missing("price"))?.amount_minor)
     }
 }
 
@@ -847,4 +875,41 @@ fn wait_until(due: Instant) {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Checks, before anything is timed, that `target` holds the probe's
+/// catalog as loaded: for `sample` products spread over the catalog, all
+/// five surfaces show the price it was loaded with. Returns how many
+/// products were checked. A target that fails this would make every
+/// later number meaningless.
+pub fn check_loaded<T: Target>(target: &T, config: &Config, sample: usize) -> Result<usize> {
+    check(config)?;
+    let sample = sample.clamp(1, config.products);
+    let step = config.products / sample;
+    for k in 0..sample {
+        let p = k * step;
+        let loaded = p as u64 + 1;
+        let wrong = |surface: Surface, shown: String| {
+            Err(Error::Missing(format!(
+                "before any write, {} of {} shows {shown}, not the loaded price {loaded}",
+                surface.name(),
+                product(p)
+            )))
+        };
+        for surface in [Surface::Page, Surface::Listing, Surface::Related] {
+            let price = target.price(surface, p)?;
+            if price != loaded {
+                return wrong(surface, price.to_string());
+            }
+        }
+        match target.search(p, 0)? {
+            Some(price) if price == loaded => {}
+            other => return wrong(Surface::Search, format!("{other:?}")),
+        }
+        match target.facet_band(p, &[WRITTEN])? {
+            Band::Below => {}
+            other => return wrong(Surface::Facets, format!("{other:?}")),
+        }
+    }
+    Ok(sample)
 }

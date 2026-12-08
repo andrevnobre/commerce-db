@@ -15,6 +15,15 @@ SDKs without notice: nothing here is for production yet.
   (`stack export`), the Postgres loader (`stack load`), and the sync
   worker that keeps Elasticsearch following Postgres (`stack sync`)
   (#119).
+- The probe runs against a `Target`, so the same rules measure any
+  system. A schedule of looks (5 ms, or a tenth of a write's age, and
+  once more at the acknowledgement) keeps each result precise to the
+  larger of the two. A write not seen within a cap counts as never seen
+  (#118).
+- The `compare` crate. `compare export` writes the probe's catalog as a
+  catalog file. `compare load-engine` imports it into a tenant over gRPC.
+  `compare probe --target engine` checks the tenant holds the catalog as
+  loaded, then probes it over gRPC (#118).
 
 ## v0.5.0 — 2026-12-07
 
