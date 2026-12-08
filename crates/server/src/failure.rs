@@ -144,5 +144,6 @@ pub(crate) fn from_shapes(error: shapes::Error) -> Status {
         shapes::Error::NotYetVisible => {
             Status::unavailable("the requested version is not yet visible here")
         }
+        shapes::Error::Refused(refused) => Status::invalid_argument(refused.to_string()),
     }
 }

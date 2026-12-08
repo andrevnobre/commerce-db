@@ -3328,6 +3328,53 @@ parse back equal; random text and random token soup never panic.
 Planting bugs — the printer dropping `TREE`, `OR` not recorded — fails
 them.
 
+### Registered shapes
+
+A parsed shape is checked against the tenant's attribute schema and the
+rules of what can be kept fresh, in the `shapes` crate (#102), into a
+`Definition`: its parameters with their types, the columns of its
+answer, the attributes it reads, and a plan. The language and every
+refusal are listed in [shapes.md](shapes.md). Seven decisions:
+
+1. **Plans are built only from reads the catalog already does.** No
+   registration builds an index. Every construct of the language maps to
+   one product read, a category's member walk, the related list, or
+   `Reader::search` over the attribute and term indexes. The one natural
+   construct that maps to nothing — ordering by an attribute — is
+   refused until a sort index exists; building one per shape would bring
+   backfills and the "online or reindex window" question with it.
+2. **Two kinds of plan.** A *walk* — one product by id, a category's
+   direct members in rank order, a product's related block — records
+   tags as it reads, as the hand-written shapes do, and its answers are
+   kept. An *index* plan — a category tree, words, or the whole catalog,
+   ordered by rank, newest, relevance or price — is a search, computed
+   on every call like `search_products`: its parameters (filters, words)
+   have no useful bound to keep answers by, and the indexes it reads are
+   kept fresh by the write path.
+3. **Conditions mean what filters already mean.** A product passes when
+   one of its variants passes every condition, as in `facet_counts`, so
+   a shape's conditions and a shopper's `MATCHES $filters` combine
+   without a second meaning. One condition per attribute. A price is
+   always in a currency, `product.price['EUR']`, in minor units; an
+   integer attribute's literal is a decimal scaled exactly, its
+   parameter the scaled integer.
+4. **Parameter types are inferred from use** — text, integer, bool,
+   list of text, filters — and a parameter has one type and must be
+   used. Typed clients and introspection read the types from the
+   definition.
+5. **Every problem, not the first.** The checker reports all it finds,
+   in text order, each with a message naming the construct, why it can't
+   be, and what to write instead; a parse error is a single problem. A
+   test checks each refusal of unsupported SQL has a why and an
+   alternative and appears in `shapes.md`.
+6. **Columns are named after their fields.** `*` and `TRAVERSE` answer
+   a card (`id`, `title`, `price`, `purchasable`); a field not on the
+   card — the description, an attribute — makes the walk depend on the
+   whole product rather than its card.
+7. **What a shape reads of the schema is recorded**, so that the schema
+   can refuse to drop or retype an attribute a registered shape uses
+   (#104).
+
 ## 15. Behaviour under load
 
 Peak events — Black Friday being the canonical one — are the first thing anyone
@@ -3770,3 +3817,6 @@ minute, and the import ran at 250 products a second against 1,958 alone
 - How shapes registered through the DSL are called: a generic method
   beside the typed ones, and how its parameters are typed on the wire
   ([§14](#the-wire-protocol))
+- Whether shapes may order by an attribute: it needs a sort index per
+  attribute, built while writes arrive, which no registration builds yet
+  ([§14](#registered-shapes))
