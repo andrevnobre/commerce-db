@@ -136,6 +136,19 @@ succeeds outside its credential.
 
 ## M5 — Shape registration
 
+**Done** on 2026-12-07 ([v0.5.0](../CHANGELOG.md)). `list_category_page`
+and `related_block`, written in the shape language, answer the same as the
+Rust shapes with the same tags but the breadcrumb's, over the whole
+benchmark catalog; the oracle passes over 256 generated shapes, and fails
+when any one of ten tag recordings is removed; every refused construct has
+a test that its message names it and an alternative, and appears in
+[shapes.md](shapes.md); validating writes nothing, key for key. A
+registered shape's kept read is within 3% of the built-in it copies
+through the server, and 125 ns slower inside the engine
+([benchmarks](benchmarks.md#kept-reads-built-in-and-registered-2026-12-07-108)).
+Along the way, #88 found that M4's latency target had been met all along:
+the benchmark's own allocator had made it look missed.
+
 Providers define their own shapes ([§7](design.md#7-query-interface)).
 
 - `DEFINE SHAPE` parser and compiler to the structures above
@@ -144,6 +157,14 @@ Providers define their own shapes ([§7](design.md#7-query-interface)).
 - Validate-only registration: dependencies, planned indexes, estimated cost
 - Introspection of the shape catalogue with descriptions, and of the tenant's
   attribute schema
+
+**Done when** the built-in listing and related block, written as `DEFINE
+SHAPE`, give the same answers and tags as the Rust shapes on the benchmark
+catalog; the oracle passes over at least 200 generated shapes and fails
+when any single tag is removed; every rejected construct has a test that
+its message names the construct and an alternative; validate-only
+registration changes nothing; and a registered shape's kept read is within
+10% of the built-in it copies.
 
 ## M6 — Comparison benchmark
 

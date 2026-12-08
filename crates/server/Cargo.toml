@@ -33,6 +33,7 @@ protox = "0.10.0"
 tonic-prost-build = "0.14.9"
 
 [dev-dependencies]
+measure = { path = "../measure" }
 # The authorization test reads the contract to find every call.
 protox = "0.10.0"
 tempfile = "3.27.0"

@@ -58,7 +58,9 @@ impl Input {
 pub struct Call {
     definition: Arc<Definition>,
     version: u64,
-    args: Vec<Input>,
+    /// Shared, so that the engine's key for a kept answer copies a
+    /// pointer, not the values.
+    args: Arc<[Input]>,
 }
 
 impl Call {
@@ -93,7 +95,7 @@ impl Call {
         Ok(Call {
             definition,
             version,
-            args,
+            args: args.into(),
         })
     }
 
