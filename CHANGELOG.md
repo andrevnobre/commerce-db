@@ -6,6 +6,16 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+### Comparison benchmark (M6)
+- `stack/`: the typical stack of design §3, started with one command.
+  It runs Postgres 18, Redis 8, Elasticsearch 9, Kafka 4 and Debezium 3,
+  pinned by digest. Every setting that is not a default is listed in
+  `SETTINGS.md` with its source (#119).
+- The `stack` crate: the catalog file both systems are loaded from
+  (`stack export`), the Postgres loader (`stack load`), and the sync
+  worker that keeps Elasticsearch following Postgres (`stack sync`)
+  (#119).
+
 ## v0.5.0 — 2026-12-07
 
 M5: shapes a provider registers. A small language — `DEFINE SHAPE`,

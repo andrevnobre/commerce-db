@@ -3923,6 +3923,58 @@ minute, and the import ran at 250 products a second against 1,958 alone
 (#70). That is one tenant against itself, not a neighbour, and is left to
 #88.
 
+### The typical stack
+
+M6 compares this engine with the stack of [§3](#3-the-problem), built
+in `stack/` (#119) and run with one command. Its point is to be the
+stack a careful team runs, not one built to lose. Five decisions:
+
+1. **Elasticsearch as the search engine.** The most common of the
+   names in §3. Facet counts come from aggregations over nested
+   variants, as this engine counts them. A document becomes searchable
+   at the next refresh (1 s by default). OpenSearch behaves almost the
+   same and is less common. Meilisearch and Typesense are lighter and
+   may well search better, but they are less typical of the stack fed by
+   CDC; one of them can be a second target later.
+2. **Debezium and Kafka as the pipeline.** This is what "fed by CDC"
+   means for most teams: Debezium follows Postgres's logical
+   replication and writes every changed row into Kafka, which keeps the
+   changes when the consumer stops. A pipeline without Kafka, or an
+   outbox table polled by a worker, would be lighter, but less typical,
+   and an outbox's latency would be a polling interval we chose. The
+   pipeline's weight (two more JVMs) is part of what M6 reports.
+3. **The sync worker in Rust, in this repository** (`crates/stack`).
+   It reads the change events, reads the touched products' current rows
+   from Postgres, and sends their documents in one bulk request; then
+   it commits its offsets (at least once). It adds no batching wait of
+   its own. Ready-made sink connectors cannot fold a product's rows
+   into one document, and the Elasticsearch one is not open source. The
+   worker mostly waits on the network, so its language matters little;
+   the comparison will show how much of the latency is the worker's.
+4. **One catalog file loads both systems.** The benchmark catalog is
+   exported once as JSON lines (attributes, categories, then each
+   product with its variants, stock, categories and related products).
+   A loader copies it into Postgres. Elasticsearch is filled by the
+   pipeline's first snapshot, which tests the pipeline before anything
+   is timed. Generating the catalog twice from one seed would risk two
+   generators that differ in silence.
+5. **`stack/` at the root, the worker in `crates/`, everything in
+   containers.** `stack/run.sh` starts the containers and waits until
+   each is healthy, registers the connector, loads, and waits until
+   every product is indexed. The worker runs in a container too, so it
+   gets the same limits as the rest. Images are pinned by digest. CI
+   builds and tests the worker but does not start the stack.
+
+Every setting that is not a product's default is listed in
+`stack/SETTINGS.md` with its source: the product's documentation or a
+written reason. A setting with no source counts as a bug.
+
+On an M3 Pro (Docker given 8 GB), from nothing to 10,000 products
+indexed takes 37 s. A price changed in Postgres is searchable in
+Elasticsearch 0.4–1.5 s after its commit (15 changes, 2026-12-08), which
+fits a 1 s refresh plus the pipeline. Elasticsearch takes 2.2 GB, Kafka
+Connect 1.0 GB, Kafka 0.5 GB, Postgres 0.2 GB at rest.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

@@ -1,0 +1,19 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "stack",
+  "database.password": "stack",
+  "database.dbname": "stack",
+  "topic.prefix": "stack",
+  "plugin.name": "pgoutput",
+  "slot.name": "stack_sync",
+  "publication.name": "stack_sync",
+  "publication.autocreate.mode": "filtered",
+  "table.include.list": "public.products,public.variants,public.product_categories,public.categories",
+  "snapshot.mode": "initial",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false"
+}
