@@ -1,0 +1,101 @@
+# Settings of the typical stack, and where each comes from
+
+The comparison benchmark measures this engine against the stack of
+[design §3](../docs/design.md#3-the-problem), "assembled with defaults and
+reasonable tuning" ([§17](../docs/design.md#17-benchmark-honesty)). This
+file is what makes that claim checkable: **every setting that is not the
+product's default is listed here with its source**, which is one of:
+
+- **docs** — the product's own documentation advises it (linked);
+- **reason** — one written sentence says why.
+
+Anything not listed is the default of the pinned version. A setting
+found in `compose.yaml`, `redis/redis.conf`, `debezium/postgres.json` or
+the index mapping and missing here is a bug: please open an issue.
+
+If you run this stack in production and think a setting makes it slower
+or staler than yours, that is exactly what we want to hear.
+
+## Versions
+
+Latest stable release of each on 2026-12-08, pinned by digest in
+`compose.yaml`.
+
+| Part | Version |
+|---|---|
+| Postgres | 18.7 (19.0 exists; most teams wait for a major's first minor release before upgrading) |
+| Redis | 8.12.1 |
+| Elasticsearch | 9.6.0 |
+| Kafka | 4.4.0, one node, KRaft (no ZooKeeper) |
+| Debezium (Kafka Connect) | 3.7.1.Final |
+
+## Postgres
+
+| Setting | Value | Source |
+|---|---|---|
+| `wal_level` | `logical` | docs — required by Debezium's Postgres connector ([Debezium: setting up Postgres](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#setting-up-postgresql)) |
+| `shared_buffers` | `1GB` | docs — "a reasonable starting value … is 25% of the memory" ([Postgres: resource consumption](https://www.postgresql.org/docs/18/runtime-config-resource.html#GUC-SHARED-BUFFERS)), of the 4 GB this stack budgets for Postgres |
+| `effective_cache_size` | `3GB` | docs — the memory the planner may assume for caching ([Postgres: query planning](https://www.postgresql.org/docs/18/runtime-config-query.html#GUC-EFFECTIVE-CACHE-SIZE)); the rest of the same 4 GB |
+| `shm_size` (container) | `1g` | docs — Docker's 64 MB `/dev/shm` is too small for shared memory; the image's documentation says to raise it ([postgres image](https://hub.docker.com/_/postgres)) |
+| `synchronous_commit`, `fsync` | default (`on`) | reason — a commit is durable before "ok", the same durability as this engine's synced writes |
+
+## Redis
+
+| Setting | Value | Source |
+|---|---|---|
+| `maxmemory` | `1gb` | reason — far more than the benchmark catalog's pages need, so nothing is evicted by memory pressure during a run |
+| `maxmemory-policy` | `allkeys-lru` | docs — the policy advised for a cache ([Redis: key eviction](https://redis.io/docs/latest/develop/reference/eviction/)) |
+| `save ""`, `appendonly no` | no persistence | reason — a cache; Postgres holds the truth, and persistence would only add disk work |
+| `bind`, `protected-mode` | open on the container network | reason — the port is published on localhost only |
+
+TTLs are set per key by the app, not here; they belong to #120.
+
+## Elasticsearch
+
+| Setting | Value | Source |
+|---|---|---|
+| `discovery.type` | `single-node` | docs — for one node ([Elasticsearch: install with Docker](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-basic)) |
+| `xpack.security.enabled` | `false` | reason — neither system in the comparison uses TLS or authentication on the benchmark's private network; TLS would add cost to one side only |
+| container memory | 3 GB | reason — the JVM heap is then sized automatically (docs: about half the container's memory, [heap size](https://www.elastic.co/docs/reference/elasticsearch/jvm-settings#set-jvm-heap-size)) |
+| `number_of_replicas` | `0` | reason — one node cannot hold a replica; the default (1) leaves the index yellow and changes nothing else |
+| `refresh_interval` | default (`1s`) | — a new document is searchable at the next refresh, so about 1 s is the floor of search staleness. Lowering it is a common tuning question; Elastic advises against going below the default under indexing load ([tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed)) |
+| `index.search.idle.after` | default (`30s`) | — an index with no search for 30 s stops refreshing until the next search, which then waits for one. The benchmark searches continuously, so it does not apply; noted because a quiet test would see it |
+| mapping `dynamic` | `strict` | reason — a field the worker did not mean to send is an error, not a new field |
+| text analyzer | default (`standard`) | — the catalog mixes Portuguese and English; search quality and analyzers are #124's question |
+| `variants` | `nested` | reason — a product must count under a filter only if *one* variant passes all of it (size M *and* under 100), as this engine counts; plain arrays would mix one variant's size with another's price |
+
+## Kafka
+
+| Setting | Value | Source |
+|---|---|---|
+| KRaft, node 1 as broker and controller | (several `KAFKA_*` variables) | docs — the single-node example of the Apache Kafka image ([apache/kafka](https://hub.docker.com/r/apache/kafka)) |
+| replication factors and min ISR | `1` | reason — one broker cannot hold more copies |
+| `group.initial.rebalance.delay.ms` | `0` | reason — a consumer starting alone need not wait 3 s for others; it changes start-up only, not a running pipeline |
+
+Producer batching (`linger.ms`, Kafka 4's default 5 ms) and every other
+broker setting are defaults.
+
+## Kafka Connect and Debezium
+
+| Setting | Value | Source |
+|---|---|---|
+| storage topics' replication factor | `1` | reason — one broker |
+| `plugin.name` | `pgoutput` | docs — the logical decoding plugin built into Postgres ([Debezium](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-output-plugin)) |
+| `publication.autocreate.mode` | `filtered` | docs — a publication of only the included tables |
+| `table.include.list` | products, variants, product_categories, categories | reason — the tables a search document is built from; `related` and `attributes` are not in it |
+| `snapshot.mode` | default (`initial`) | — the first start sends every existing row, which is how the index is first filled |
+| converters | JSON, `schemas.enable=false` | reason — the worker reads plain JSON; the schema in every message would only make it bigger |
+
+`poll.interval.ms`, `max.batch.size` and the rest are defaults.
+
+## The sync worker (`crates/stack`)
+
+The glue code: our own, as every team's is.
+
+| Setting | Value | Source |
+|---|---|---|
+| batch | the first event plus every event already received, at most 1,000 | reason — no waiting of its own: its latency is the parts around it |
+| reading products | the current rows from Postgres, for every product an event touched | reason — the common pattern: events say *what* changed, the database what it *is*; order and repeats stop mattering |
+| `enable.auto.commit` | `false`; commits after Elasticsearch accepts a batch | reason — at least once: a worker stopped mid-batch does it again |
+| `auto.offset.reset` | `earliest` | reason — a new worker reads the snapshot from the start |
+| consumer fetching | librdkafka defaults | — a fetch returns as soon as one message is there (`fetch.min.bytes` 1) |

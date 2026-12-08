@@ -1,0 +1,7 @@
+# Only the Rust workspace goes into an image build (stack/sync.Dockerfile).
+target
+**/node_modules
+apps
+sdk
+docs
+.git
