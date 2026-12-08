@@ -8,7 +8,7 @@
 //!               [--products N] [--per-category N] [--writes N] [--rate X]
 //!               [--readers N] [--skew X] [--seed N] [--cap SECONDS]
 //!               [--look-first MS] [--look-share X] [--lookers N]
-//!               [--warmup SECONDS] [--json]
+//!               [--writers N] [--warmup SECONDS] [--json]
 //! compare agree --endpoint URL --tenant T [--policy P] [--sample N] FILE
 //! ```
 //!
@@ -36,7 +36,7 @@ const USAGE: &str = "usage: compare export [--products N] [--per-category N]
        compare probe --target engine|stack [--endpoint URL --tenant T] \
 [--policy median|tuned] [--ttl SECONDS] [--products N] [--per-category N] [--writes N] \
 [--rate X] [--readers N] [--skew X] [--seed N] [--cap SECONDS] [--look-first MS] \
-[--look-share X] [--lookers N] [--warmup SECONDS] [--json]
+[--look-share X] [--lookers N] [--writers N] [--warmup SECONDS] [--json]
        compare agree --endpoint URL --tenant T [--policy median|tuned] [--sample N] FILE
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
@@ -108,6 +108,7 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             }
             "--look-share" => config.look.share = parse(&flag, &value()?)?,
             "--lookers" => config.lookers = parse(&flag, &value()?)?,
+            "--writers" => config.writers = parse(&flag, &value()?)?,
             "--warmup" => config.warmup = Duration::from_secs_f64(parse(&flag, &value()?)?),
             "--endpoint" => endpoint = value()?,
             "--tenant" => tenant = Some(value()?),

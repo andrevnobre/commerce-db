@@ -1,8 +1,9 @@
 # Benchmarks
 
 Published runs of the storage benchmark
-([design §17](design.md#the-storage-benchmark)). Each names the machine
-and the command, so it can be repeated. Numbers from different machines
+([design §17](design.md#the-storage-benchmark)) and of the comparison
+with the typical stack ([below](#against-the-typical-stack)). Each names
+the machine and the command, so it can be repeated. Numbers from different machines
 do not compare; numbers from the same machine and command do.
 
 **Heap numbers before 2026-12-06 (#81) are too high.** The heap counter
@@ -760,3 +761,172 @@ of 1.2 µs, since every read checks a whole block's checksum (a block cache
 comes with #66); an absent key 42 ns, the filter answering. Before the
 checksum was computed eight bytes at a time, a 4 KiB read took 10 µs.
 
+
+## Against the typical stack
+
+### Write-to-visible, 2026-12-08 (#121)
+
+How long a price change takes to show on each surface, for this engine
+and for the typical stack (`stack/`: Postgres, Debezium and Kafka, a sync
+worker, Elasticsearch, Redis) under its two write policies
+([design §17](design.md#the-stack-as-a-target)). The raw reports are in
+[`results/m6/`](results/m6/), one JSON per run, with the sync worker's
+lag log beside each stack run.
+
+**Machine.** MacBook Pro, M3 Pro, macOS, internal SSD. The stack runs
+in Docker Desktop with 8 GB; the engine runs natively on the same
+machine, with the stack's containers stopped. Commit `5a5a273`.
+
+**Workload.** 10,000 products, 24 per category, every product in one
+related block. 15,000 price changes at 50 a second, so the writes span
+one TTL (300 s), Zipf skew 1. 4 readers keep caches warm from 30 s
+before the first write; 4 lookers per surface check each write on the
+schedule of [design §17](design.md#probing-over-the-network) (5 ms or a
+tenth of the write's age), for at most 360 s. Each run starts on a
+freshly loaded system.
+
+```sh
+cargo build --release -p compare -p server
+./target/release/compare export > probe.jsonl
+# the engine
+./target/release/commerce-db --dir data &
+./target/release/compare load-engine --tenant t probe.jsonl
+./target/release/compare probe --target engine --tenant t --json
+# the stack, freshly loaded for each run
+(cd stack && ./run.sh down; ./run.sh up && ./run.sh load ../probe.jsonl)
+./target/release/compare probe --target stack --policy tuned --json   # or median, --ttl 60
+```
+
+**Write to visible**, three runs each, min–max across the runs:
+
+| | | engine (gRPC) | stack, tuned | stack, median |
+|---|---|---|---|---|
+| acknowledgement | p50 | 3.4–4.5 ms | 7.0–7.1 ms | 3.9–4.0 ms |
+| | p99 | 8.3–8.5 ms | 13 ms | 9.0–9.1 ms |
+| product page | p50 | 3.8–4.9 ms | 9.9–10 ms | 7.1–7.3 ms |
+| | p99 | 8.7–8.9 ms | 16–17 ms | 13–14 ms |
+| | max | 12–68 ms | 35–155 ms | 29–41 ms |
+| category listing | p50 | 4.6–5.7 ms | 11–12 ms | **156 s** |
+| | p99 | 9.2–9.8 ms | 18–20 ms | **316–318 s** |
+| | max | 12–69 ms | 37–163 ms | 328–329 s |
+| related block | p50 | 3.8–4.9 ms | 11 ms | **154 s** |
+| | p99 | 8.7–9.0 ms | 18–20 ms | **318 s** |
+| | max | 12–68 ms | 37–159 ms | 329–330 s |
+| facet counts | p50 | 4.3–5.4 ms | **1.02–1.03 s** | **1.03–1.04 s** |
+| | p99 | 9.3–9.5 ms | 1.88–1.90 s | 1.87–1.91 s |
+| | max | 13–69 ms | 2.14–2.25 s | 2.09–2.26 s |
+| search | p50 | 3.9–5.0 ms | **1.02–1.03 s** | **1.03–1.04 s** |
+| | p99 | 8.8–9.0 ms | 1.87–1.90 s | 1.87–1.90 s |
+| | max | 12–69 ms | 2.16–2.19 s | 2.07–2.24 s |
+| stale reads after an ack | | 0 | 884,702–888,361 | 2,200,479–2,208,450 |
+| of all reads | | 0 % | 43 % | 53 % |
+| writes never seen | | 0 | 0 | 0 |
+
+- **The engine shows every write on every surface at its
+  acknowledgement**: write-to-visible is the acknowledgement plus one
+  look, within about 1 ms of it. No read after an acknowledgement was stale,
+  in about 4.7 million reads a run.
+- **The tuned stack is fresh where it deletes**: pages, listings and
+  related blocks about 6 ms after the engine, at its own
+  acknowledgement. Its acknowledgement costs more (7 ms against 4 ms
+  for the median policy): the reverse lookups and the deletes.
+- **Search and facets are about 1 s behind in both policies, on every
+  write.** Not a tail: the median is 1 s, the maximum 2.3 s. The pipeline
+  log below says where it goes.
+- **The median stack serves listings and related blocks for the TTL**:
+  a change shows when the cached answer expires, at a uniform age
+  between 0 and 300 s, so the median is about 150 s and the p99 about
+  the TTL. The page is fresh, because the write deletes it.
+- Stale reads count reads that began after an acknowledgement and showed
+  an older price, on any surface. The probe reads hot products often, so
+  the share is high; it is a measure of exposure, not of how many
+  shoppers would see a wrong price.
+
+**Shorter TTLs** (median policy, one run each):
+
+| TTL | listing p50 / p99 / max | related p50 / p99 / max | stale reads |
+|---|---|---|---|
+| 300 s | 156 / 316–318 / 329 s | 154 / 318 / 330 s | 2.2 million (53 %) |
+| 60 s | 31 / 63 / 66 s | 27 / 63 / 66 s | 1.9 million (65 %) |
+| 30 s | 16 / 31 / 33 s | 13 / 31 / 33 s | 1.8 million (67 %) |
+
+Staleness follows the TTL: half of it at the median, all of it at the
+p99. A shorter TTL also makes the pipeline's 1 s the larger share of
+the stale reads, so their share goes up while each lasts less. (The
+writes still span 300 s, so with a 30 s TTL every cached answer is
+refilled about ten times during the run.)
+
+**The pipeline, step by step** (the sync worker's log, every 10 s;
+six main stack runs, 174 windows):
+
+| behind the Postgres commit | typical (median of p50s) | worst p99 in any window |
+|---|---|---|
+| in Kafka | 0.55 s | 1.00 s |
+| at the worker | 0.55 s | 1.00 s |
+| accepted by Elasticsearch | 0.56 s | 1.01 s |
+| the worker's own work per batch | 4.5 ms | 37 ms |
+
+The pipeline never fell behind. Almost all of its time is spent before
+the change reaches Kafka, in Debezium; the worker adds milliseconds.
+After Elasticsearch accepts a document, it is searchable at the next
+refresh (1 s). Pipeline plus refresh is what search shows: about 1 s,
+2 s at worst.
+
+**A sale-like peak**: 30,000 price changes at 500 a second (60 s), 8
+writers, each product always through the same one; the rest as above.
+Three runs each, one value per run:
+
+```sh
+./target/release/compare probe --target engine --tenant t --rate 500 --writes 30000 --writers 8 --json
+./target/release/compare probe --target stack --policy tuned --rate 500 --writes 30000 --writers 8 --json
+```
+
+| | | engine (gRPC) | stack, tuned |
+|---|---|---|---|
+| acknowledgement | p50 | 12 ms, 55 ms, 2.65 s | 22, 23, 23 ms |
+| | p90 | 0.73, 3.6, 17 s | 5.3, 5.6, 5.7 s |
+| | p99 | 2.3, 6.2, 21 s | 7.5, 7.9, 8.1 s |
+| page, listing, related | p50 | 13 ms – 2.65 s | 26–31 ms |
+| | p99 | 2.3, 6.2, 21 s | 7.5–8.1 s |
+| search, facets | p50 | 13 ms – 2.65 s | 1.22–1.40 s |
+| | p99 | 2.3, 6.2, 21 s | 8.7–9.3 s |
+| stale reads after an ack | | 0 | 36 % of reads |
+
+- **Both fall behind, and the engine loses the tail.** Latencies run
+  from when each write was due, so a queue of writes waiting to be sent
+  counts. The stack's tuned writes keep a p50 of about 23 ms and fall
+  seconds behind at the p90, the same in every run. The engine is
+  faster in its best run and far slower in its worst: 2.65 s at the
+  p50, 21 s at the p99.
+- **Why the engine.** Writes to one tenant take its lock one at a time
+  ([design §14](design.md#the-catalog-data-model), *one writer per tenant*), and §17 already noted that
+  this sustains "a few hundred writes a second". A profile of the server
+  late in a peak run put almost all waiting on that lock, and most of the
+  work under it in merging scans over the LSM; its CPU climbed from 180 %
+  to about 500 % during the run, so a write costs more as the run goes on.
+  500 a second on one tenant sits at that limit, which is why the runs
+  disagree so much.
+  Three more engine peak runs outside the batch, one of them under the
+  profiler, gave p50 2.3 s, 2.1 s and 15 ms: the same spread.
+- **The engine still shows each write everywhere at its
+  acknowledgement** (no stale read in 1.3–1.4 million reads a run), and
+  the stack's search and facets stay about 1 s behind its own
+  acknowledgement. The pipeline kept up (in Kafka 0.50 s typical, 1.00 s
+  worst p99; accepted by Elasticsearch 0.52 s, 1.04 s).
+
+**Two runs were repeated, and why.**
+
+- A first batch at commit `2180e10` lost one stack run: Docker paused
+  the stack for about 44 s (the worker took 44 s on one batch, against
+  10 ms otherwise) and Redis timed out. No other run saw a pause.
+- In the same batch, the peak showed a bug in our stack backend, not in
+  the stack: a write read a product's set of cached keys, then deleted
+  the keys *and the set*. A reader that refilled the key between the
+  two steps added it to the set being deleted, and the key was left in
+  no set, out of reach of later writes, stale for its whole TTL (page
+  p90 294 s at the peak). Fixed in `5a5a273`, with a test that forces
+  the interleaving. Every run above was then repeated on that commit;
+  the main runs had not met the bug (page max at most 115 ms), but the
+  published numbers come from one commit. The engine runs moved too:
+  in the first batch two of them, and the peak, ran beside the idle
+  stack's containers.

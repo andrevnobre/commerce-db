@@ -4096,6 +4096,86 @@ These are not the published comparison (#121, #126). Search and
 facets have a tail far beyond a 1 s refresh: the pipeline fell behind
 under the probe's load. Whether that is Docker on a Mac or the
 pipeline itself is #121's first question.
+(Neither: it was the probe. See the next section.)
+
+### Write-to-visible against the stack
+
+#121 runs the comparison and publishes it
+([benchmarks](benchmarks.md#write-to-visible-2026-12-08-121)). Before
+any number, it had to explain the search tail of the first runs.
+
+**Where the stack's time goes.** Each change event carries the Postgres
+commit time (Debezium's `source.ts_ms`), and Kafka stamps when it
+received it. The sync worker now logs, every 10 s, how far behind the
+commit each batch is in Kafka, at the worker and when Elasticsearch
+accepts it, and its own work per batch. Over every run the pipeline
+stayed within 1 s of the commit, almost all of it before Kafka; the
+worker adds milliseconds. So the tail of minutes was not the pipeline.
+
+**It was the probe.** To learn which write a search shows, the probe
+filtered to prices at least that of the product's *newest acknowledged*
+write. On a system fresh at the acknowledgement that is exact. On an
+index always a second behind a hot product, written every few hundred
+milliseconds, the filter always asks for a write the index does not
+hold yet, and the older writes it does hold were seen only when writes
+to the product stopped. The probe now asks from the *oldest write not
+yet seen* (or the newest acknowledged, if older), and facet bands
+always include that write's price as a boundary. A read that shows less
+than the newest acknowledged write still counts as stale, so nothing is
+hidden. A test with an index always 20 ms behind fails on the old
+probe. Search on the tuned stack went from p99 296 s to 1.9 s.
+
+All three fairness bugs found so far (the look before the
+acknowledgement, caches expiring in step, this one) hurt the stack and
+could not show on the engine: each lives where staleness changes what a
+read means.
+
+**A bug in the backend, found at the peak.** A write read a product's
+set of cached keys, then deleted the keys and the set. A reader
+refilling a key between the two steps added it to the set being
+deleted, and the key was left in no set: out of reach of later writes,
+stale for its TTL. A write now deletes only the keys; a set's TTL is
+renewed with every key added, so it outlives them. A test forces the
+interleaving against a running stack.
+
+Five decisions (André delegated them, 2026-12-08):
+
+1. **The workload**: the #120 load (10,000 products, 50 price changes a
+   second for one TTL, skew 1, 4 readers, 4 lookers per surface), and a
+   sale-like peak: 500 a second for 60 s. One writer cannot offer 500 a
+   second over the network, so the probe gained **concurrent writers**:
+   each product always goes through the same one, so a product's writes
+   stay in order. The peak runs on the engine and the tuned stack; the
+   median stack's listings are already stale for minutes at 50 a second.
+2. **Three runs of each, shown as min–max**, not pooled: a pooled
+   histogram hides a run that went wrong, and a range shows how much the
+   machine moves.
+3. **TTLs**: 300 s for the main runs; 60 s and 30 s for the median
+   policy, one run each, to show staleness follows the TTL.
+4. **Every report kept**: the JSON of each run and the worker's lag log
+   in `docs/results/m6/`, the tables in `docs/benchmarks.md`.
+5. **The worker's lag log is published** beside the stack's numbers, so
+   a reader can see where its second goes.
+
+What the runs say (M3 Pro, the stack in Docker, p50 / p99):
+
+| | engine | stack, tuned | stack, median |
+|---|---|---|---|
+| page | 3.8–4.9 / 8.7–8.9 ms | 9.9–10 / 16–17 ms | 7.1–7.3 / 13–14 ms |
+| listing, related | 3.8–5.7 / 8.7–9.8 ms | 11–12 / 18–20 ms | 154–156 / 316–318 s |
+| search, facets | 3.9–5.4 / 8.8–9.5 ms | 1.02–1.03 / 1.87–1.90 s | 1.03–1.04 / 1.87–1.91 s |
+| stale reads | 0 | 43 % of reads | 53 % of reads |
+
+At the peak (500 a second, 8 writers, three runs) both systems fall
+behind, counted from when each write was due. The tuned stack is steady:
+acknowledgement p50 about 23 ms, p99 7.5–8.1 s. The engine loses the
+tail and varies widely: p50 12 ms to 2.65 s, p99 2.3 to 21 s. Writes to
+one tenant are serialized by its lock (*one writer per tenant*, [§14](#the-catalog-data-model)); a
+profile late in a run put almost all waiting there, and the work under
+it in merging scans over the LSM, growing as the run goes on. The engine
+still shows every write on every surface at its acknowledgement; the
+stack's search stays about 1 s behind its own. Raising one tenant's write
+ceiling is open work, not something this benchmark tunes away.
 
 ## Open questions
 

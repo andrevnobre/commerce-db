@@ -31,6 +31,14 @@ SDKs without notice: nothing here is for production yet.
   measures it. `compare agree` checks that the engine and the stack give
   the same answers on a fresh catalog. The probe gained a warmup, and
   it no longer looks before an acknowledgement (#120).
+- Write-to-visible compared and published (`docs/benchmarks.md`, raw
+  reports in `docs/results/m6/`). The sync worker logs how far behind
+  the Postgres commit each step is. The probe asks search and facets
+  from the oldest write not seen yet, which an index always behind a hot
+  product had hidden. It also gained concurrent writers
+  (`--writers N`), each product always through the same one. A stack
+  write no longer deletes the owner sets of cached keys, which left keys
+  a reader refilled out of reach of later writes (#121).
 
 ## v0.5.0 — 2026-12-07
 
