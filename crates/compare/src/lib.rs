@@ -14,11 +14,14 @@
 //! [`agree`] checks the two give the same answers on a fresh catalog.
 //!
 //! Both are loaded from the same catalog file ([`catalog`]), the probe's
-//! own catalog, before anything is timed.
+//! own catalog, before anything is timed. [`speed`] measures how fast
+//! each answers, and [`quality`] how good their searches are, on judged
+//! queries.
 
 pub mod agree;
 pub mod catalog;
 pub mod engine;
+pub mod quality;
 pub mod speed;
 pub mod typical;
 

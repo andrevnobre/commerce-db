@@ -61,7 +61,7 @@ TTLs are set per key by the app, not here; they belong to #120.
 | `refresh_interval` | default (`1s`) | — a new document is searchable at the next refresh, so about 1 s is the floor of search staleness. Lowering it is a common tuning question; Elastic advises against going below the default under indexing load ([tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed)) |
 | `index.search.idle.after` | default (`30s`) | — an index with no search for 30 s stops refreshing until the next search, which then waits for one. The benchmark searches continuously, so it does not apply; noted because a quiet test would see it |
 | mapping `dynamic` | `strict` | reason — a field the worker did not mean to send is an error, not a new field |
-| text analyzer | default (`standard`) | — the catalog mixes Portuguese and English; search quality and analyzers are #124's question |
+| text analyzer | default (`standard`) | — the catalog mixes Portuguese and English. #124 measures search quality on its own indexes, built from the same catalog file with `standard` and with `english` (`compare quality --load`), and asks them with every word and with any word |
 | `variants` | `nested` | reason — a product must count under a filter only if *one* variant passes all of it (size M *and* under 100), as this engine counts; plain arrays would mix one variant's size with another's price |
 
 ## Kafka

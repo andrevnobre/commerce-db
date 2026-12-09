@@ -54,6 +54,9 @@ const USAGE: &str = "usage: compare export [--products N] [--per-category N]
        compare speed --target engine|stack|null [--endpoint URL --tenant T] [--policy P] \
 [--ops page,listing,related,facets,search,write] [--mode warm|cold] [--clients 1,4,16,64,256] \
 [--seconds S] [--reset CMD] [--json] FILE
+       compare quality --target engine|elasticsearch [--endpoint URL --tenant T] \
+[--es URL] [--index NAME] [--operator and|or] [--analyzer standard|english] [--load CATALOG] \
+[--json] JUDGMENTS
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
 /// Products whose five surfaces are checked before a run.
@@ -117,6 +120,11 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let mut levels: Vec<usize> = vec![1, 4, 16, 64, 256];
     let mut seconds = 10.0;
     let mut reset = None;
+    let mut es_url = "http://127.0.0.1:9200".to_owned();
+    let mut index = "esci".to_owned();
+    let mut operator = compare::quality::Operator::Or;
+    let mut analyzer = "standard".to_owned();
+    let mut load = None;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -156,6 +164,17 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             }
             "--seconds" => seconds = parse(&flag, &value()?)?,
             "--reset" => reset = Some(value()?),
+            "--es" => es_url = value()?,
+            "--index" => index = value()?,
+            "--operator" => {
+                operator = match value()?.as_str() {
+                    "and" => compare::quality::Operator::And,
+                    "or" => compare::quality::Operator::Or,
+                    other => return Err(format!("unknown operator {other}; known: and, or")),
+                }
+            }
+            "--analyzer" => analyzer = value()?,
+            "--load" => load = Some(value()?),
             "--kill" => kill = Some(value()?),
             "--start" => start = Some(value()?),
             "--fault-at" => fault_at = Duration::from_secs_f64(parse(&flag, &value()?)?),
@@ -364,6 +383,71 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
                 }
                 n => Err(format!("{n} answers differ")),
             }
+        }
+        "quality" => {
+            use compare::quality::{self, Judged, Operator, Target};
+            let path = file.ok_or_else(|| format!("quality needs the judgments\n{USAGE}"))?;
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+            let judged = Judged::read(&text).map_err(|e| e.to_string())?;
+            let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            let report = runtime.block_on(async {
+                let (mut target, name) = match target.as_deref() {
+                    Some("engine") => {
+                        let server = server(tenant)?;
+                        let clients = engine::Clients::connect(&server)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let target = Target::Engine {
+                            clients: Box::new(clients),
+                            tenant: server.tenant,
+                        };
+                        (target, "engine".to_owned())
+                    }
+                    Some("elasticsearch") => {
+                        if let Some(path) = &load {
+                            let f =
+                                std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+                            let lines =
+                                stack::file::read(BufReader::new(f)).map_err(|e| e.to_string())?;
+                            let started = std::time::Instant::now();
+                            let n = quality::es_load(&es_url, &index, &analyzer, &lines)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            eprintln!(
+                                "indexed {n} products into {index} ({analyzer}), {:.1} s",
+                                started.elapsed().as_secs_f64()
+                            );
+                        }
+                        let how = match operator {
+                            Operator::And => "and",
+                            Operator::Or => "or",
+                        };
+                        let target = Target::Elasticsearch {
+                            url: es_url.clone(),
+                            index: index.clone(),
+                            operator,
+                            http: reqwest::Client::new(),
+                        };
+                        (target, format!("elasticsearch {how}, index {index}"))
+                    }
+                    Some(other) => {
+                        return Err(format!(
+                            "unknown target {other}; known: engine, elasticsearch"
+                        ));
+                    }
+                    None => return Err(format!("--target is required\n{USAGE}")),
+                };
+                let scored = quality::run(&mut target, &judged)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok::<_, String>(quality::Report::of(name, scored))
+            })?;
+            if json {
+                println!("{}", report.to_json());
+            } else {
+                println!("{report}");
+            }
+            Ok(())
         }
         _ => Err(format!("unknown command {command}\n{USAGE}")),
     }
