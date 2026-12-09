@@ -48,6 +48,12 @@ SDKs without notice: nothing here is for production yet.
   The stack's backend reconnects to Postgres and Redis, and on a Redis
   error the median backend fails the request (Django) while the tuned one
   reads Postgres (Rails). Results in `docs/benchmarks.md` (#122).
+- `compare speed`: read speed and write cost in a closed loop, warm and
+  cold, at 1 to 256 clients, on the benchmark catalog; `--target null`
+  measures the clients' ceiling. `compare load-engine --max-answers N
+  --max-answer-mib N` sizes the tenant's kept answers. Results in
+  `docs/benchmarks.md`, losses stated: under load the stack serves more
+  warm reads, searches and writes (#123).
 
 ## v0.5.0 — 2026-12-07
 

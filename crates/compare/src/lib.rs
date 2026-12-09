@@ -19,6 +19,7 @@
 pub mod agree;
 pub mod catalog;
 pub mod engine;
+pub mod speed;
 pub mod typical;
 
 /// What can go wrong.

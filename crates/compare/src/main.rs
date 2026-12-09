@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! compare export [--products N] [--per-category N]          > probe.jsonl
-//! compare load-engine --endpoint URL --tenant T [FILE]        (FILE or stdin)
+//! compare load-engine --endpoint URL --tenant T [--max-answers N --max-answer-mib N] [FILE]
 //! compare probe --target engine|stack [--endpoint URL --tenant T]
 //!               [--policy median|tuned] [--ttl SECONDS]
 //!               [--products N] [--per-category N] [--writes N] [--rate X]
@@ -11,6 +11,9 @@
 //!               [--writers N] [--warmup SECONDS] [--json]
 //!               [--kill CMD --start CMD [--fault-at SECONDS] [--fault-for SECONDS]]
 //! compare agree --endpoint URL --tenant T [--policy P] [--sample N] FILE
+//! compare speed --target engine|stack|null [--endpoint URL --tenant T] [--policy P]
+//!               [--ops page,listing,related,facets,search,write] [--mode warm|cold]
+//!               [--clients 1,4,16,64,256] [--seconds S] [--reset CMD] [--json] FILE
 //! ```
 //!
 //! `export` writes the probe's catalog as a catalog file, which loads both
@@ -20,7 +23,10 @@
 //! prints its report; the catalog flags must be those the file was
 //! exported with, and the target freshly loaded. `agree` compares the
 //! engine's tenant with the stack, both loaded from FILE, surface by
-//! surface, and fails on any difference. Build with `--release`.
+//! surface, and fails on any difference. `speed` measures read speed and
+//! write cost in a closed loop ([`compare::speed`]) on FILE's catalog;
+//! a cold run runs `--reset` before each level, then waits for the
+//! target to answer. Build with `--release`.
 //!
 //! With `--kill` and `--start`, `probe` runs the kill command `--fault-at`
 //! seconds after the first write (default 30), and the start command
@@ -45,6 +51,9 @@ const USAGE: &str = "usage: compare export [--products N] [--per-category N]
 [--look-share X] [--lookers N] [--writers N] [--warmup SECONDS] [--json] \
 [--kill CMD --start CMD [--fault-at SECONDS] [--fault-for SECONDS]]
        compare agree --endpoint URL --tenant T [--policy median|tuned] [--sample N] FILE
+       compare speed --target engine|stack|null [--endpoint URL --tenant T] [--policy P] \
+[--ops page,listing,related,facets,search,write] [--mode warm|cold] [--clients 1,4,16,64,256] \
+[--seconds S] [--reset CMD] [--json] FILE
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
 /// Products whose five surfaces are checked before a run.
@@ -99,6 +108,15 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let (mut kill, mut start) = (None, None);
     let mut fault_at = Duration::from_secs(30);
     let mut fault_for = Duration::ZERO;
+    let (mut max_answers, mut max_answer_mib) = (None, None);
+    let mut ops = vec!["page", "listing", "related", "facets", "search"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    let mut mode = compare::speed::Mode::Warm;
+    let mut levels: Vec<usize> = vec![1, 4, 16, 64, 256];
+    let mut seconds = 10.0;
+    let mut reset = None;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -120,6 +138,24 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             "--lookers" => config.lookers = parse(&flag, &value()?)?,
             "--writers" => config.writers = parse(&flag, &value()?)?,
             "--warmup" => config.warmup = Duration::from_secs_f64(parse(&flag, &value()?)?),
+            "--max-answers" => max_answers = Some(parse::<u64>(&flag, &value()?)?),
+            "--max-answer-mib" => max_answer_mib = Some(parse::<u64>(&flag, &value()?)?),
+            "--ops" => ops = value()?.split(',').map(String::from).collect(),
+            "--mode" => {
+                mode = match value()?.as_str() {
+                    "warm" => compare::speed::Mode::Warm,
+                    "cold" => compare::speed::Mode::Cold,
+                    other => return Err(format!("unknown mode {other}; known: warm, cold")),
+                }
+            }
+            "--clients" => {
+                levels = value()?
+                    .split(',')
+                    .map(|n| parse(&flag, n))
+                    .collect::<Result<_, _>>()?;
+            }
+            "--seconds" => seconds = parse(&flag, &value()?)?,
+            "--reset" => reset = Some(value()?),
             "--kill" => kill = Some(value()?),
             "--start" => start = Some(value()?),
             "--fault-at" => fault_at = Duration::from_secs_f64(parse(&flag, &value()?)?),
@@ -190,6 +226,17 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             let loaded = runtime
                 .block_on(engine::load(&server, &lines))
                 .map_err(|e| e.to_string())?;
+            if max_answers.is_some() || max_answer_mib.is_some() {
+                let answers = max_answers.unwrap_or(10_000);
+                let bytes = max_answer_mib.unwrap_or(64) << 20;
+                runtime
+                    .block_on(engine::keep_answers(&server, answers, bytes))
+                    .map_err(|e| e.to_string())?;
+                println!(
+                    "tenant {} keeps up to {answers} answers, {bytes} bytes",
+                    server.tenant
+                );
+            }
             println!(
                 "loaded {} products into tenant {} in {} chunks, {:.1} s",
                 loaded.products,
@@ -213,6 +260,78 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
                 Some(other) => return Err(format!("unknown target {other}; known: engine, stack")),
                 None => return Err(format!("--target is required\n{USAGE}")),
             };
+            if json {
+                println!("{}", report.to_json());
+            } else {
+                println!("{report}");
+            }
+            Ok(())
+        }
+        "speed" => {
+            use compare::speed::{self, Items, Op, Target};
+            use std::sync::Arc;
+            let path = file.ok_or_else(|| format!("speed needs the catalog file\n{USAGE}"))?;
+            let f = std::fs::File::open(&path).map_err(|e| format!("{path}: {e}"))?;
+            let lines = stack::file::read(BufReader::new(f)).map_err(|e| e.to_string())?;
+            let items = Arc::new(Items::of(&lines));
+            let ops: Vec<Op> = ops
+                .iter()
+                .map(|name| Op::parse(name).ok_or_else(|| format!("unknown op {name}")))
+                .collect::<Result<_, _>>()?;
+            let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            let report = runtime.block_on(async {
+                let target = Arc::new(match target.as_deref() {
+                    Some("engine") => Target::engine(&server(tenant)?)
+                        .await
+                        .map_err(|e| e.to_string())?,
+                    Some("stack") => Target::Stack(
+                        app::App::connect(backend())
+                            .await
+                            .map_err(|e| e.to_string())?,
+                    ),
+                    Some("null") => Target::Null,
+                    Some(other) => {
+                        return Err(format!(
+                            "unknown target {other}; known: engine, stack, null"
+                        ));
+                    }
+                    None => return Err(format!("--target is required\n{USAGE}")),
+                });
+                let duration = Duration::from_secs_f64(seconds);
+                let mut measured = Vec::new();
+                for op in ops {
+                    let mut done = Vec::new();
+                    if op != Op::Write && mode == speed::Mode::Warm {
+                        speed::prefill(&target, &items, op)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    for &clients in &levels {
+                        if op != Op::Write && mode == speed::Mode::Cold {
+                            if let Some(reset) = &reset {
+                                run_shell(reset)?;
+                            }
+                            ready(&target).await?;
+                        }
+                        let level = speed::level(&target, &items, op, mode, clients, duration, 1)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        eprintln!(
+                            "compare: {} {} clients: {:.0}/s",
+                            op.name(),
+                            clients,
+                            level.throughput()
+                        );
+                        done.push(level);
+                    }
+                    measured.push((op, done));
+                }
+                Ok::<_, String>(speed::Report {
+                    target: target.name(),
+                    mode,
+                    ops: measured,
+                })
+            })?;
             if json {
                 println!("{}", report.to_json());
             } else {
@@ -258,6 +377,35 @@ fn run<T: probe::Target>(target: &T, config: &Config) -> Result<probe::Report, S
          running the probe"
     );
     probe::measure_on(target, config).map_err(|e| e.to_string())
+}
+
+/// Runs `command` with `sh -c`; an error if it fails.
+fn run_shell(command: &str) -> Result<(), String> {
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .status()
+        .map_err(|e| format!("{command}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{command}: {status}"))
+    }
+}
+
+/// Waits until `target` answers, after a reset: a search for a word no
+/// product has, so that no measured answer is kept by asking.
+async fn ready(target: &compare::speed::Target) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    loop {
+        match target.ready().await {
+            Ok(()) => return Ok(()),
+            Err(e) if started.elapsed() > Duration::from_secs(60) => {
+                return Err(format!("the target did not answer after the reset: {e}"));
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
 }
 
 fn parse<T: FromStr>(flag: &str, value: &str) -> Result<T, String> {

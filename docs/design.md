@@ -4236,6 +4236,47 @@ before restarting its task after Postgres comes back, and a killed Kafka
 consumer keeps its partitions until its 45 s session times out. Both
 are in `stack/SETTINGS.md`.
 
+### Read speed and write cost
+
+#123 measures what §5.4 says we will not win: how fast each system
+answers, and what a write costs
+([benchmarks](benchmarks.md#read-speed-and-write-cost-2026-12-09-123)).
+`compare speed` runs closed-loop clients at 1, 4, 16, 64 and 256 at
+once, asking the agreement check's questions on the benchmark catalog.
+
+Five decisions (D1 shown to André, the rest delegated, 2026-12-09):
+
+1. **The stack's backend runs in the clients' process.** The stack does
+   not pay the hop from a storefront to its backend; the engine pays
+   gRPC. It favours the stack, and a loss measured that way is not one
+   we arranged.
+2. **1 to 256 clients, 10 s each**, three runs: past where throughput
+   stops growing on both.
+3. **Warm and cold** for pages, listings and related blocks; search and
+   facet counts are never kept on either side (§14, *Computed per
+   request, never kept*), so warm is cold for them.
+4. **A write costs its acknowledgement.** What the stack's pipeline does
+   after it is #125's.
+5. **The clients are checked**: against a target that answers at once
+   they reach millions of requests a second, and their own CPU is
+   reported per level. The engine's tenant may keep 100,000 answers, as
+   Redis has 1 GB: caches sized for the working set on both sides.
+
+What it found:
+
+- One request at a time, the engine is the faster on every kept read
+  (0.13–0.17 ms against 0.26–0.35 ms) and far faster on a cold one (a
+  page 0.22 ms against 1.6 ms).
+- Under load the stack serves 4–6 times more warm reads (Redis in the
+  same process, no hop), and Elasticsearch 2–3 times more searches and
+  counts. The engine's searches and counts stop at about 2,500 a second
+  with most cores idle: a profile puts the waiting on the storage's
+  block cache, whose hits each take a shard's lock to update the LRU
+  order, while the hot blocks share a few of its 16 shards.
+- The engine's writes stay near 330–400 a second at any number of
+  clients, while Postgres groups commits: a tenant's lock is held
+  through the sync (#136).
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

@@ -303,7 +303,7 @@ fn filter(filter: &Filter) -> proto::Filter {
     }
 }
 
-fn facet(facet: &Facet) -> proto::Facet {
+pub(crate) fn facet(facet: &Facet) -> proto::Facet {
     use proto::facet::Facet as F;
     let facet = match facet {
         Facet::Values(attribute) => F::Values(proto::ValuesFacet {
@@ -318,7 +318,7 @@ fn facet(facet: &Facet) -> proto::Facet {
 }
 
 /// Every enum, enum set and bool attribute, and price bands.
-fn facets_of(lines: &[Line]) -> Vec<Facet> {
+pub(crate) fn facets_of(lines: &[Line]) -> Vec<Facet> {
     let mut facets: Vec<Facet> = lines
         .iter()
         .filter_map(|line| match line {
@@ -362,7 +362,7 @@ fn filter_sets(lines: &[Line]) -> Vec<Vec<Filter>> {
 }
 
 /// Every word of the titles alone, and pairs of the most common ones.
-fn searches(products: &[&stack::file::Product]) -> Vec<String> {
+pub(crate) fn searches(products: &[&stack::file::Product]) -> Vec<String> {
     let mut words: Vec<(usize, String)> = Vec::new();
     for p in products {
         for word in p.title.split_whitespace() {
