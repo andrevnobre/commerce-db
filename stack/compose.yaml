@@ -28,7 +28,10 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     shm_size: 1g
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "stack", "-d", "stack"]
+      # Over TCP: on first start the image runs schema.sql in a server
+      # that listens on its socket only, then restarts; a check over the
+      # socket would call that server ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "stack", "-d", "stack"]
       interval: 2s
       retries: 30
 
