@@ -39,6 +39,15 @@ SDKs without notice: nothing here is for production yet.
   (`--writers N`), each product always through the same one. A stack
   write no longer deletes the owner sets of cached keys, which left keys
   a reader refilled out of reach of later writes (#121).
+- Runs with a failure: `compare probe --kill CMD --start CMD` kills a
+  part 30 s after the first write (`--fault-at`) and starts it again
+  `--fault-for` seconds later. Failed calls are then counted, not fatal:
+  a call with no answer within 1 s fails, a write is sent again until
+  acknowledged. The report adds failed calls, the failure window, stale
+  reads in it, the time until its writes show everywhere, and a timeline.
+  The stack's backend reconnects to Postgres and Redis, and on a Redis
+  error the median backend fails the request (Django) while the tuned one
+  reads Postgres (Rails). Results in `docs/benchmarks.md` (#122).
 
 ## v0.5.0 — 2026-12-07
 
