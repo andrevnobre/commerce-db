@@ -11,6 +11,8 @@ use crate::{Error, Result};
 /// The stack, read and written through its backend.
 pub struct Stack {
     runtime: Runtime,
+    /// How long a call may take, in a run with a fault.
+    deadline: Option<std::time::Duration>,
     app: App,
     per_category: usize,
     products: usize,
@@ -27,6 +29,7 @@ impl Stack {
         let app = runtime.block_on(App::connect(app))?;
         Ok(Stack {
             runtime,
+            deadline: config.fault.as_ref().map(|_| probe::DEADLINE),
             app,
             per_category: config.per_category,
             products: config.products,
@@ -67,35 +70,44 @@ impl probe::Target for Stack {
     }
 
     fn set_price(&self, _write: usize, p: usize, price: u64) -> probe::Result<()> {
-        self.runtime
-            .block_on(self.app.set_price(&probe::sku(p), price))
-            .map_err(failed)
+        crate::call(
+            &self.runtime,
+            self.deadline,
+            self.app.set_price(&probe::sku(p), price),
+            failed,
+        )
     }
 
     fn price(&self, surface: Surface, p: usize) -> probe::Result<u64> {
         match surface {
-            Surface::Page => self
-                .runtime
-                .block_on(self.app.page(&probe::product(p)))
-                .map_err(failed)?
-                .and_then(|page| page.price_from)
-                .ok_or_else(|| Self::missing(surface, p, "price")),
+            Surface::Page => crate::call(
+                &self.runtime,
+                self.deadline,
+                self.app.page(&probe::product(p)),
+                failed,
+            )?
+            .and_then(|page| page.price_from)
+            .ok_or_else(|| Self::missing(surface, p, "price")),
             Surface::Listing => {
                 let category = probe::category_of(p, self.per_category);
-                let listing = self
-                    .runtime
-                    .block_on(self.app.listing(&category, 0, self.per_category as u32))
-                    .map_err(failed)?
-                    .ok_or_else(|| Self::missing(surface, p, "listing"))?;
+                let listing = crate::call(
+                    &self.runtime,
+                    self.deadline,
+                    self.app.listing(&category, 0, self.per_category as u32),
+                    failed,
+                )?
+                .ok_or_else(|| Self::missing(surface, p, "listing"))?;
                 Self::card_price(surface, p, &listing.cards)
             }
             Surface::Related => {
                 let shown_by = probe::product(probe::shown_by(p, self.products));
-                let cards = self
-                    .runtime
-                    .block_on(self.app.related(&shown_by, 1))
-                    .map_err(failed)?
-                    .ok_or_else(|| Self::missing(surface, p, "block"))?;
+                let cards = crate::call(
+                    &self.runtime,
+                    self.deadline,
+                    self.app.related(&shown_by, 1),
+                    failed,
+                )?
+                .ok_or_else(|| Self::missing(surface, p, "block"))?;
                 Self::card_price(surface, p, &cards)
             }
             Surface::Facets | Surface::Search => Err(probe::Error::Config(format!(
@@ -114,10 +126,12 @@ impl probe::Target for Stack {
                 max: None,
             }],
         };
-        let found = self
-            .runtime
-            .block_on(self.app.search(&query, 0, 1))
-            .map_err(failed)?;
+        let found = crate::call(
+            &self.runtime,
+            self.deadline,
+            self.app.search(&query, 0, 1),
+            failed,
+        )?;
         match found.cards.first() {
             None => Ok(None),
             Some(_) => Self::card_price(Surface::Search, p, &found.cards).map(Some),
@@ -135,14 +149,14 @@ impl probe::Target for Stack {
                 max: Some(n),
             }],
         };
-        let counts = self
-            .runtime
-            .block_on(
-                self.app
-                    .facets(&query, &[Facet::Price(boundaries.to_vec())]),
-            )
-            .map_err(failed)?
-            .ok_or_else(|| Self::missing(Surface::Facets, p, "counts"))?;
+        let counts = crate::call(
+            &self.runtime,
+            self.deadline,
+            self.app
+                .facets(&query, &[Facet::Price(boundaries.to_vec())]),
+            failed,
+        )?
+        .ok_or_else(|| Self::missing(Surface::Facets, p, "counts"))?;
         let band = counts.facets[0]
             .iter()
             .find(|(_, products)| *products == 1)

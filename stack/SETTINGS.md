@@ -86,7 +86,11 @@ broker setting are defaults.
 | `snapshot.mode` | default (`initial`) | — the first start sends every existing row, which is how the index is first filled |
 | converters | JSON, `schemas.enable=false` | reason — the worker reads plain JSON; the schema in every message would only make it bigger |
 
-`poll.interval.ms`, `max.batch.size` and the rest are defaults.
+`poll.interval.ms`, `max.batch.size` and the rest are defaults. One of
+them shows in #122: after a retriable error, such as Postgres
+restarting, Debezium waits 10 s before it restarts its task
+(`retriable.restart.connector.wait.ms`; the wait is visible in Connect's
+log as "Awaiting end of restart backoff period").
 
 ## The sync worker (`crates/stack`)
 
@@ -99,6 +103,7 @@ The glue code: our own, as every team's is.
 | `enable.auto.commit` | `false`; commits after Elasticsearch accepts a batch | reason — at least once: a worker stopped mid-batch does it again |
 | `auto.offset.reset` | `earliest` | reason — a new worker reads the snapshot from the start |
 | consumer fetching | librdkafka defaults | — a fetch returns as soon as one message is there (`fetch.min.bytes` 1) |
+| `session.timeout.ms` | default (45 s) | — the broker hands a killed worker's partitions to a new one only when the old one's session times out, so a worker killed and started again reads nothing until 45 s after the kill ([librdkafka configuration](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md)). A clean stop leaves the group at once |
 
 ## The storefront backend (`crates/stack/src/app.rs`)
 
@@ -114,7 +119,10 @@ the stack a network hop it would have in production.
 | a price change, **median** policy | `UPDATE` the variant, then delete the product's page | reason — what most teams ship; listings and related blocks wait for their TTL |
 | a price change, **tuned** policy | also delete every cached page of the product's categories, and every related block that shows it (reverse lookup on `related_shown`) | reason — what a careful team ships |
 | finding the keys to delete | each cached key is remembered in a Redis set named after its owner (product, category) | reason — `KEYS`/`SCAN` by pattern is slow and discouraged ([Redis: KEYS](https://redis.io/docs/latest/commands/keys/)) |
-| Postgres connections | 8, used in turn | reason — enough that the probe's threads never wait for one |
+| Postgres connections | 8, used in turn; one found closed is opened again before use | reason — enough that the probe's threads never wait for one; reopening is what a pool does after the database restarts |
+| Redis connection | redis-rs's connection manager | docs — it reconnects after the server restarts ([redis-rs: ConnectionManager](https://docs.rs/redis/latest/redis/aio/struct.ConnectionManager.html)) |
+| a Redis error, **median** policy | fails the request | docs — what Django does: its Redis cache raises, and django-redis ignores errors only if told to (`IGNORE_EXCEPTIONS`, off by default; [django-redis](https://github.com/jazzband/django-redis#memcached-exceptions-behavior)) |
+| a Redis error, **tuned** policy | read Postgres as on a miss; skip a store or a delete that fails | docs — what Rails does: "if the Redis server is unavailable, no exceptions are raised. Cache fetches are all misses and writes are dropped" ([Rails: RedisCacheStore](https://api.rubyonrails.org/classes/ActiveSupport/Cache/RedisCacheStore.html)). With persistence on, a delete skipped this way would leave the old answer until its TTL; here Redis comes back empty |
 | text search | every word must match, in any of title, description, text attributes, SKUs and enum values (`multi_match`, `cross_fields`, `operator: and`); a last word still being typed is a prefix (`bool_prefix`) | reason — the engine's rule, so that both find the same products; ranking stays Elasticsearch's own |
 | facet counts | per facet, a nested aggregation over variants filtered by every *other* filter, counted back to products (`reverse_nested`) | reason — the engine's rule: a product counts if one variant has the value and passes the other filters |
 | card price | the lowest price among variants in stock, or among all when none is | reason — the engine's rule |

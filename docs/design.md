@@ -4177,6 +4177,65 @@ still shows every write on every surface at its acknowledgement; the
 stack's search stays about 1 s behind its own. Raising one tenant's write
 ceiling is open work, not something this benchmark tunes away.
 
+### When things break
+
+#122 kills a part of each system while the probe runs, and counts what a
+shopper meets: an error (**down**) or an old price (**stale**)
+([benchmarks](benchmarks.md#when-things-break-2026-12-09-122)).
+
+The probe was built to stop at the first failed call: while freshness
+was the only question, a failure meant a broken run. Now a run may carry
+a **fault**: a shell command that kills a part, run at a set time, and
+one that starts it again after an outage. In such a run a failed call is
+counted, not fatal. A looker looks again after a pause; a reader moves
+on; a writer sends the same write again (the same idempotency key) until
+it is acknowledged, its latency still counted from when it was due. The
+report adds failed calls per surface and when, the writes due in the
+*failure window* (from the kill until the start or the last failed call)
+and when each showed, stale reads in the window, the time until every
+one of them showed everywhere, and a timeline second by second.
+
+Five decisions (D1–D3 agreed with André, D4 and D5 delegated,
+2026-12-08):
+
+1. **Four failures.** The issue's three (the sync worker stopped for
+   30 s, Redis restarted, the engine's process restarted), and Postgres
+   restarted: the stack's system of record, the twin of the engine's
+   process. Without it, the stack would only ever lose a helper while the
+   engine lost its core.
+2. **A kill, not a clean stop** (`SIGKILL`). A crash is where a system can
+   lose what was in flight, so it is where durability shows. Both should
+   lose no acknowledged write: the engine syncs its log before the
+   acknowledgement, and Postgres does by default.
+3. **What the backend does while Redis is down follows the policy.** The
+   median backend fails the request, as Django's cache does by default;
+   the tuned one reads Postgres as on a miss and skips a delete that
+   fails, as Rails' does. Its connections reconnect as the libraries' do:
+   a pool reopens a closed Postgres connection, and redis-rs's connection
+   manager reconnects.
+4. **A call fails on an error, or with no answer within 1 s.** Without a
+   deadline, a call stuck on a dead connection would hold a looker
+   exactly when it matters; 1 s is a hundred times any normal call.
+5. **A short run built around the failure**: 50 writes a second for
+   120 s after the warmup, the kill 30 s after the first write, three
+   runs of each.
+
+What the runs say (three runs each):
+
+| failure | down | stale | every write shown |
+|---|---|---|---|
+| engine process killed | a few calls, within 60 ms | never | after 0.14–0.17 s |
+| stack's Postgres killed | 0.6 s, mostly facets | search and facets 14–16 s behind | after 16 s |
+| stack's Redis killed, tuned | 0–4 reads | as usual (1–2 s) | after 1.7–2.3 s |
+| stack's Redis killed, median | up to about 1 s | listings and related as usual (up to the TTL) | after 3 s to the TTL |
+| stack's sync worker killed for 30 s | never | search and facets for 50 s | after 50 s |
+
+No acknowledged write was lost in any run. Two of the stack's numbers
+come from defaults of its parts, not from our code: Debezium waits 10 s
+before restarting its task after Postgres comes back, and a killed Kafka
+consumer keeps its partitions until its 45 s session times out. Both
+are in `stack/SETTINGS.md`.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

@@ -143,6 +143,8 @@ pub async fn load(server: &Server, lines: &[Line]) -> Result<Loaded> {
 /// block on a runtime of its own, so the probe's threads can call it.
 pub struct Grpc {
     runtime: Runtime,
+    /// How long a call may take, in a run with a fault.
+    deadline: Option<std::time::Duration>,
     storefront: StorefrontClient<Authed>,
     writes: WritesClient<Authed>,
     tenant: String,
@@ -163,6 +165,7 @@ impl Grpc {
         let clients = runtime.block_on(Clients::connect(server))?;
         Ok(Grpc {
             runtime,
+            deadline: config.fault.as_ref().map(|_| probe::DEADLINE),
             storefront: clients.storefront,
             writes: clients.writes,
             tenant: server.tenant.clone(),
@@ -220,9 +223,7 @@ impl probe::Target for Grpc {
                 })),
             }],
         };
-        self.runtime
-            .block_on(writes.apply(request))
-            .map_err(status)?;
+        crate::call(&self.runtime, self.deadline, writes.apply(request), status)?;
         Ok(())
     }
 
@@ -236,11 +237,13 @@ impl probe::Target for Grpc {
                     product: probe::product(p),
                     at_least: Vec::new(),
                 };
-                let response = self
-                    .runtime
-                    .block_on(storefront.get_product(request))
-                    .map_err(status)?
-                    .into_inner();
+                let response = crate::call(
+                    &self.runtime,
+                    self.deadline,
+                    storefront.get_product(request),
+                    status,
+                )?
+                .into_inner();
                 response
                     .product
                     .and_then(|product| product.price_from)
@@ -255,11 +258,13 @@ impl probe::Target for Grpc {
                     size: self.per_category as u32,
                     at_least: Vec::new(),
                 };
-                let response = self
-                    .runtime
-                    .block_on(storefront.list_category_page(request))
-                    .map_err(status)?
-                    .into_inner();
+                let response = crate::call(
+                    &self.runtime,
+                    self.deadline,
+                    storefront.list_category_page(request),
+                    status,
+                )?
+                .into_inner();
                 let page = response
                     .page
                     .ok_or_else(|| Self::missing(surface, p, "listing"))?;
@@ -272,11 +277,13 @@ impl probe::Target for Grpc {
                     limit: 1,
                     at_least: Vec::new(),
                 };
-                let response = self
-                    .runtime
-                    .block_on(storefront.related_block(request))
-                    .map_err(status)?
-                    .into_inner();
+                let response = crate::call(
+                    &self.runtime,
+                    self.deadline,
+                    storefront.related_block(request),
+                    status,
+                )?
+                .into_inner();
                 let related = response
                     .related
                     .ok_or_else(|| Self::missing(surface, p, "block"))?;
@@ -311,11 +318,13 @@ impl probe::Target for Grpc {
             size: 1,
             at_least: Vec::new(),
         };
-        let response = self
-            .runtime
-            .block_on(storefront.search_products(request))
-            .map_err(status)?
-            .into_inner();
+        let response = crate::call(
+            &self.runtime,
+            self.deadline,
+            storefront.search_products(request),
+            status,
+        )?
+        .into_inner();
         let page = response
             .page
             .ok_or_else(|| Self::missing(Surface::Search, p, "page"))?;
@@ -347,11 +356,13 @@ impl probe::Target for Grpc {
             only_purchasable: false,
             at_least: Vec::new(),
         };
-        let response = self
-            .runtime
-            .block_on(storefront.facet_counts(request))
-            .map_err(status)?
-            .into_inner();
+        let response = crate::call(
+            &self.runtime,
+            self.deadline,
+            storefront.facet_counts(request),
+            status,
+        )?
+        .into_inner();
         let result = response
             .result
             .ok_or_else(|| Self::missing(Surface::Facets, p, "counts"))?;

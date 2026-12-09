@@ -9,6 +9,7 @@
 //!               [--readers N] [--skew X] [--seed N] [--cap SECONDS]
 //!               [--look-first MS] [--look-share X] [--lookers N]
 //!               [--writers N] [--warmup SECONDS] [--json]
+//!               [--kill CMD --start CMD [--fault-at SECONDS] [--fault-for SECONDS]]
 //! compare agree --endpoint URL --tenant T [--policy P] [--sample N] FILE
 //! ```
 //!
@@ -20,6 +21,11 @@
 //! exported with, and the target freshly loaded. `agree` compares the
 //! engine's tenant with the stack, both loaded from FILE, surface by
 //! surface, and fails on any difference. Build with `--release`.
+//!
+//! With `--kill` and `--start`, `probe` runs the kill command `--fault-at`
+//! seconds after the first write (default 30), and the start command
+//! `--fault-for` seconds later (default 0: a restart), counting failed
+//! calls rather than stopping at the first.
 
 use std::io::{BufReader, stdin, stdout};
 use std::process::ExitCode;
@@ -36,7 +42,8 @@ const USAGE: &str = "usage: compare export [--products N] [--per-category N]
        compare probe --target engine|stack [--endpoint URL --tenant T] \
 [--policy median|tuned] [--ttl SECONDS] [--products N] [--per-category N] [--writes N] \
 [--rate X] [--readers N] [--skew X] [--seed N] [--cap SECONDS] [--look-first MS] \
-[--look-share X] [--lookers N] [--writers N] [--warmup SECONDS] [--json]
+[--look-share X] [--lookers N] [--writers N] [--warmup SECONDS] [--json] \
+[--kill CMD --start CMD [--fault-at SECONDS] [--fault-for SECONDS]]
        compare agree --endpoint URL --tenant T [--policy median|tuned] [--sample N] FILE
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
@@ -89,6 +96,9 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let mut policy = Policy::Median;
     let mut ttl = None;
     let mut sample = 200;
+    let (mut kill, mut start) = (None, None);
+    let mut fault_at = Duration::from_secs(30);
+    let mut fault_for = Duration::ZERO;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -110,6 +120,10 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             "--lookers" => config.lookers = parse(&flag, &value()?)?,
             "--writers" => config.writers = parse(&flag, &value()?)?,
             "--warmup" => config.warmup = Duration::from_secs_f64(parse(&flag, &value()?)?),
+            "--kill" => kill = Some(value()?),
+            "--start" => start = Some(value()?),
+            "--fault-at" => fault_at = Duration::from_secs_f64(parse(&flag, &value()?)?),
+            "--fault-for" => fault_for = Duration::from_secs_f64(parse(&flag, &value()?)?),
             "--endpoint" => endpoint = value()?,
             "--tenant" => tenant = Some(value()?),
             "--target" => target = Some(value()?),
@@ -131,6 +145,16 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             _ => return Err(format!("unknown argument {flag}\n{USAGE}")),
         }
     }
+    config.fault = match (kill, start) {
+        (Some(kill), Some(start)) => Some(probe::Fault {
+            at: fault_at,
+            outage: fault_for,
+            kill,
+            start,
+        }),
+        (None, None) => None,
+        _ => return Err(format!("--kill and --start go together\n{USAGE}")),
+    };
     let backend = || {
         let mut config = app::Config::local(policy);
         if let Some(ttl) = ttl {

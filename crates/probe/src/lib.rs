@@ -44,11 +44,20 @@
 //! each result is precise to the larger of the two (`docs/design.md`
 //! §17, *Probing over the network*). A write not seen within the cap is
 //! counted as never seen.
+//!
+//! A run may kill a part of the system and start it again ([`Fault`]).
+//! Calls that fail are then counted, not fatal: a looker or reader tries
+//! again later, a writer sends the same write again until it is
+//! acknowledged, and the report says what failed, what was stale, and how
+//! long until every write made during the failure showed everywhere
+//! (`docs/design.md` §17, *When things break*).
 
+mod fault;
 mod neighbours;
 mod report;
 mod target;
 
+pub use fault::{DEADLINE, Fault, Faulted, Second};
 pub use neighbours::{Neighbours, NeighboursReport, Pressure, Side, run_neighbours};
 pub use target::{Band, InProcess, Target};
 
@@ -119,6 +128,9 @@ pub struct Config {
     pub import: usize,
     /// Operations per chunk of that import.
     pub import_chunk: usize,
+    /// A part to kill during the run, and start again. `None` for none:
+    /// then any failed call ends the run.
+    pub fault: Option<Fault>,
 }
 
 impl Default for Config {
@@ -139,6 +151,7 @@ impl Default for Config {
             warmup: Duration::ZERO,
             import: 0,
             import_chunk: 100,
+            fault: None,
         }
     }
 }
@@ -196,7 +209,7 @@ pub enum Surface {
 }
 
 /// How many surfaces there are.
-const SURFACES: usize = 5;
+pub(crate) const SURFACES: usize = 5;
 
 impl Surface {
     /// Every surface, in report order.
@@ -255,6 +268,8 @@ pub struct Report {
     pub engine: Option<Stats>,
     /// The import that ran beside the probe. `None` without one.
     pub import: Option<Imported>,
+    /// What the failure did, in a run with one.
+    pub fault: Option<Faulted>,
 }
 
 /// An import that ran beside the probe: products, chunks, and how long it
@@ -279,6 +294,9 @@ pub enum Error {
     /// A target across a network failed.
     #[error("{0}")]
     Target(String),
+    /// A fault's kill or start command failed.
+    #[error("fault: {0}")]
+    Fault(String),
 }
 
 /// The result of a run.
@@ -324,8 +342,9 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
     let mut rng = Rng::new(config.seed);
     let zipf = Zipf::new(config.products, config.skew, &mut rng);
     // The first write is due after the warmup; readers start now.
-    let start = Instant::now() + config.warmup;
-    let state = State::new(config, start);
+    let origin = Instant::now();
+    let start = origin + config.warmup;
+    let state = State::new(config, origin, start);
     let world = World {
         target,
         config,
@@ -355,6 +374,10 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
             })
             .collect();
         let importer = (config.import > 0).then(|| scope.spawn(move || target.import(config)));
+        let fault = config
+            .fault
+            .as_ref()
+            .map(|fault| scope.spawn(move || world.inject(fault)));
         let mut handles: Vec<_> = schedules
             .iter()
             .skip(1)
@@ -384,6 +407,9 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
             Some(handle) => Some(handle.join().expect("the importer does not panic")?),
             None => None,
         };
+        if let Some(handle) = fault {
+            handle.join().expect("the fault does not panic")?;
+        }
         outcome.map(|finished| (finished, imported))
     })?;
     let (finished, imported) = finished;
@@ -409,6 +435,10 @@ pub fn measure_on<T: Target>(target: &T, config: &Config) -> Result<Report> {
         violations: state.violations.load(Ordering::SeqCst),
         engine: None,
         import: imported,
+        fault: config
+            .fault
+            .as_ref()
+            .and_then(|fault| state.faulted(fault, finished)),
     })
 }
 
@@ -609,11 +639,60 @@ struct State {
     /// Bumped when there is something new for the probes.
     news: Mutex<u64>,
     woken: Condvar,
+    /// A failed call is counted, not fatal: the run has a fault.
+    tolerant: bool,
+    /// When the readers started: stamps count from here.
+    origin: Instant,
+    /// Per write: when it was acknowledged, as a [`fault::stamp`].
+    acked_at: Vec<AtomicU64>,
+    /// Per write and surface: when a read first showed it.
+    seen_at: Vec<[AtomicU64; SURFACES]>,
+    /// Per surface: failed reads, and the first and last failure.
+    failed_reads: [AtomicU64; SURFACES],
+    read_failures: [Mutex<Option<(Instant, Instant)>>; SURFACES],
+    failed_writes: AtomicU64,
+    write_failures: Mutex<Option<(Instant, Instant)>>,
+    /// Per second since `origin`, in a run with a fault.
+    timeline: Vec<[AtomicU64; 5]>,
+    /// When the fault's kill ran, and when its start returned.
+    killed: Mutex<Option<Instant>>,
+    started: Mutex<Option<Instant>>,
 }
 
+/// Columns of [`State::timeline`].
+const READS: usize = 0;
+const FAILED: usize = 1;
+const STALE: usize = 2;
+const ACKED: usize = 3;
+const FAILED_WRITES: usize = 4;
+
 impl State {
-    fn new(config: &Config, start: Instant) -> State {
+    fn new(config: &Config, origin: Instant, start: Instant) -> State {
+        let tolerant = config.fault.is_some();
+        // Long enough for the run: the warmup, the writes, the cap, and
+        // the slack a failure adds. Later seconds go in the last.
+        let seconds = if tolerant {
+            (config.warmup
+                + Duration::from_secs_f64(config.writes as f64 / config.rate)
+                + config.cap)
+                .as_secs() as usize
+                + 120
+        } else {
+            0
+        };
+        let per_write = if tolerant { config.writes } else { 0 };
         State {
+            tolerant,
+            origin,
+            acked_at: (0..per_write).map(|_| AtomicU64::new(0)).collect(),
+            seen_at: (0..per_write).map(|_| Default::default()).collect(),
+            failed_reads: Default::default(),
+            read_failures: Default::default(),
+            failed_writes: AtomicU64::new(0),
+            write_failures: Mutex::new(None),
+            timeline: (0..seconds).map(|_| Default::default()).collect(),
+            killed: Mutex::new(None),
+            started: Mutex::new(None),
             start,
             interval: Duration::from_secs_f64(1.0 / config.rate),
             acked: (0..config.products).map(|_| AtomicUsize::new(0)).collect(),
@@ -652,6 +731,120 @@ impl State {
 
     fn due(&self, write: usize) -> Instant {
         self.start + self.interval * u32::try_from(write).unwrap_or(u32::MAX)
+    }
+
+    /// Counts one of `column` at `at`, in a run with a fault.
+    fn tick(&self, column: usize, at: Instant) {
+        if let Some(last) = self.timeline.len().checked_sub(1) {
+            let second = (at.saturating_duration_since(self.origin).as_secs() as usize).min(last);
+            self.timeline[second][column].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Takes `error` from a call: counted and `Ok` if the run has a fault
+    /// and the target failed; otherwise the error, which ends the run.
+    /// `surface` is the read's; `None` for a write.
+    fn tolerate(&self, error: Error, surface: Option<Surface>) -> Result<()> {
+        if !self.tolerant || !matches!(error, Error::Target(_)) {
+            return Err(error);
+        }
+        let now = Instant::now();
+        let (count, span, column) = match surface {
+            Some(surface) => (
+                &self.failed_reads[surface.index()],
+                &self.read_failures[surface.index()],
+                FAILED,
+            ),
+            None => (&self.failed_writes, &self.write_failures, FAILED_WRITES),
+        };
+        count.fetch_add(1, Ordering::Relaxed);
+        let mut span = lock(span);
+        *span = Some(span.map_or((now, now), |(first, _)| (first, now)));
+        self.tick(column, now);
+        Ok(())
+    }
+
+    /// What the failure did, once the run is over.
+    fn faulted(&self, fault: &Fault, finished: Instant) -> Option<Faulted> {
+        let killed = (*lock(&self.killed))?;
+        let started = lock(&self.started).unwrap_or(finished);
+        let since = |at: Instant| at.saturating_duration_since(killed);
+        let read_failures = std::array::from_fn(|i| {
+            lock(&self.read_failures[i]).map(|(a, b)| (since(a), since(b)))
+        });
+        let write_failures = lock(&self.write_failures).map(|(a, b)| (since(a), since(b)));
+        let last_failure = read_failures
+            .iter()
+            .chain([&write_failures])
+            .filter_map(|span| span.map(|(_, last)| last))
+            .max()
+            .unwrap_or_default();
+        let window = since(started).max(last_failure);
+        let end = killed + window;
+
+        let mut ack = Histogram::default();
+        let mut visible: [Histogram; SURFACES] = Default::default();
+        let mut writes = 0;
+        let mut recovered = Some(Duration::ZERO);
+        for n in 0..self.acked_at.len() {
+            let due = self.due(n);
+            if due < killed || due > end {
+                continue;
+            }
+            writes += 1;
+            if let Some(at) = fault::unstamp(self.origin, self.acked_at[n].load(Ordering::SeqCst)) {
+                ack.record(at.saturating_duration_since(due));
+            }
+            for (i, seen) in self.seen_at[n].iter().enumerate() {
+                match fault::unstamp(self.origin, seen.load(Ordering::SeqCst)) {
+                    Some(at) => {
+                        visible[i].record(at.saturating_duration_since(due));
+                        recovered = recovered.map(|r| r.max(since(at)));
+                    }
+                    None => recovered = None,
+                }
+            }
+        }
+        if writes == 0 {
+            recovered = Some(window);
+        }
+        let timeline: Vec<Second> = self
+            .timeline
+            .iter()
+            .map(|second| Second {
+                reads: second[READS].load(Ordering::SeqCst),
+                failed: second[FAILED].load(Ordering::SeqCst),
+                stale: second[STALE].load(Ordering::SeqCst),
+                acked: second[ACKED].load(Ordering::SeqCst),
+                failed_writes: second[FAILED_WRITES].load(Ordering::SeqCst),
+            })
+            .collect();
+        // The seconds the window covers, whole.
+        let first = killed.saturating_duration_since(self.origin).as_secs() as usize;
+        let last = end.saturating_duration_since(self.origin).as_secs() as usize;
+        let in_window = timeline.get(first..=last.min(timeline.len().saturating_sub(1)));
+        let (stale, reads) = in_window.map_or((0, 0), |seconds| {
+            seconds.iter().fold((0, 0), |(s, r), second| {
+                (s + second.stale, r + second.reads)
+            })
+        });
+        Some(Faulted {
+            fault: fault.clone(),
+            killed: killed.saturating_duration_since(self.start),
+            started: since(started),
+            failed_reads: std::array::from_fn(|i| self.failed_reads[i].load(Ordering::SeqCst)),
+            read_failures,
+            failed_writes: self.failed_writes.load(Ordering::SeqCst),
+            write_failures,
+            window,
+            writes,
+            ack,
+            visible,
+            stale,
+            reads,
+            recovered,
+            timeline,
+        })
     }
 }
 
@@ -695,9 +888,18 @@ impl<T: Target> World<'_, T> {
                     .push_back(n);
             }
             state.wake();
-            self.target.set_price(n, p, WRITTEN + n as u64)?;
+            // Sent again until acknowledged, in a run with a fault: the
+            // same write, so a target that took it already applies it once.
+            while let Err(error) = self.target.set_price(n, p, WRITTEN + n as u64) {
+                state.tolerate(error, None)?;
+                thread::sleep(fault::RETRY);
+            }
             let acked = Instant::now();
             lock(&state.ack).record(acked - due);
+            if let Some(at) = state.acked_at.get(n) {
+                at.store(fault::stamp(state.origin, acked), Ordering::SeqCst);
+            }
+            state.tick(ACKED, acked);
             state.acked[p].fetch_max(n + 1, Ordering::SeqCst);
             // Look again as soon as the write is acknowledged, whatever
             // the schedule: the moment it may first show.
@@ -783,12 +985,24 @@ impl<T: Target> World<'_, T> {
             let mut pending = lock(&state.pending[surface.index()]);
             let watch = pending.get_mut(&p).expect("a claimed watch stays");
             watch.busy = false;
-            let (shown, ended) = looked?;
+            let (shown, ended) = match looked {
+                Ok(looked) => looked,
+                Err(error) => {
+                    // Failed: counted, and looked at again after a pause.
+                    state.tolerate(error, Some(surface))?;
+                    watch.next = Instant::now() + fault::RETRY;
+                    continue;
+                }
+            };
             if let Some(shown) = shown {
                 while watch.writes.front().is_some_and(|&n| n <= shown) {
                     let n = watch.writes.pop_front().expect("checked");
                     lock(&state.visible[surface.index()])
                         .record(ended.saturating_duration_since(state.due(n)));
+                    if let Some(seen) = state.seen_at.get(n) {
+                        seen[surface.index()]
+                            .store(fault::stamp(state.origin, ended), Ordering::SeqCst);
+                    }
                 }
             }
             match watch.writes.front() {
@@ -816,8 +1030,33 @@ impl<T: Target> World<'_, T> {
         while !self.state.stop.load(Ordering::SeqCst) {
             let p = self.zipf.sample(&mut rng);
             let surface = Surface::ALL[rng.below(Surface::ALL.len())];
-            self.observe(surface, p)?;
+            if let Err(error) = self.observe(surface, p) {
+                self.state.tolerate(error, Some(surface))?;
+                thread::sleep(fault::RETRY);
+            }
         }
+        Ok(())
+    }
+
+    /// Kills the fault's part at its time, and starts it again after its
+    /// outage. Stops waiting if the run ends first.
+    fn inject(&self, fault: &Fault) -> Result<()> {
+        let state = self.state;
+        let at = state.start + fault.at;
+        while Instant::now() < at {
+            if state.stop.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(10).min(at - Instant::now().min(at)));
+        }
+        *lock(&state.killed) = Some(Instant::now());
+        Fault::run(&fault.kill).map_err(Error::Fault)?;
+        let until = Instant::now() + fault.outage;
+        while Instant::now() < until {
+            thread::sleep(Duration::from_millis(10).min(until - Instant::now().min(until)));
+        }
+        Fault::run(&fault.start).map_err(Error::Fault)?;
+        *lock(&state.started) = Some(Instant::now());
         Ok(())
     }
 
@@ -832,8 +1071,10 @@ impl<T: Target> World<'_, T> {
         let ended = Instant::now();
         state.reads.fetch_add(1, Ordering::Relaxed);
         lock(&state.read).record(ended - began);
+        state.tick(READS, ended);
         if floor > 0 && shown.is_none_or(|n| n + 1 < floor) {
             state.violations.fetch_add(1, Ordering::SeqCst);
+            state.tick(STALE, ended);
         }
         Ok((shown, ended))
     }

@@ -1,0 +1,3 @@
+commerce-db: first admin credential: the token in COMMERCEDB_TOKEN
+commerce-db: serving on 127.0.0.1:50051, from /private/tmp/claude-502/-Users-andre-nobre-github-commerce-db/fc8c741f-b764-43e5-b72a-a7810e9c4f55/scratchpad/engine-data
+commerce-db: serving on 127.0.0.1:50051, from /private/tmp/claude-502/-Users-andre-nobre-github-commerce-db/fc8c741f-b764-43e5-b72a-a7810e9c4f55/scratchpad/engine-data

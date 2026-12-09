@@ -52,3 +52,27 @@ impl From<Error> for probe::Error {
         }
     }
 }
+
+/// Runs `future` on `runtime` for a probe's call, mapping its error with
+/// `error`. With a `deadline`, a call not answered by then fails: in a run
+/// with a fault, a call stuck on a dead connection must count as failed,
+/// not hold its thread.
+pub(crate) fn call<T, E>(
+    runtime: &tokio::runtime::Runtime,
+    deadline: Option<std::time::Duration>,
+    future: impl std::future::Future<Output = std::result::Result<T, E>>,
+    error: impl Fn(E) -> probe::Error,
+) -> probe::Result<T> {
+    runtime.block_on(async {
+        match deadline {
+            None => future.await.map_err(&error),
+            Some(deadline) => match tokio::time::timeout(deadline, future).await {
+                Ok(result) => result.map_err(&error),
+                Err(_) => Err(probe::Error::Target(format!(
+                    "no answer within {} ms",
+                    deadline.as_millis()
+                ))),
+            },
+        }
+    })
+}

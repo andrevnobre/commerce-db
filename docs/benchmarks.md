@@ -930,3 +930,71 @@ Three runs each, one value per run:
   published numbers come from one commit. The engine runs moved too:
   in the first batch two of them, and the peak, ran beside the idle
   stack's containers.
+
+### When things break, 2026-12-09 (#122)
+
+What each system does when a part of it is killed: does a shopper meet an
+error (**down**) or an old price (**stale**)? The probe kills the part 30 s
+after the first write, with `SIGKILL` (`docker kill`, `kill -9`), and starts
+it again: at once for a restart, after 30 s for the sync worker. A call
+with no answer within 1 s counts as failed; a failed write is sent again
+until it is acknowledged ([design §17](design.md#when-things-break)). Raw
+reports, with a second-by-second timeline, the sync worker's log and Kafka
+Connect's restarts, are in [`results/m6/failures/`](results/m6/failures/).
+
+Same machine as above. Commit `5dcc588`. 10,000 products, 6,000 price
+changes at 50 a second (120 s) after 30 s of warmup, skew 1, 4 readers, 4
+lookers per surface; each run on a freshly loaded system.
+
+```sh
+# the engine, killed and started again
+./target/release/compare probe --target engine --tenant t --writes 6000 \
+  --kill "pkill -9 -f 'release/commerce-db --dir'" --start "./target/release/commerce-db --dir data &"
+# the stack: the sync worker for 30 s; or redis, or postgres, restarted
+./target/release/compare probe --target stack --policy tuned --writes 6000 --fault-for 30 \
+  --kill "docker kill commerce-stack-sync-1" --start "docker start commerce-stack-sync-1"
+```
+
+The *failure window* runs from the kill until the part is started again
+or the last call fails, whichever is later. Three runs each, min–max:
+
+| failure | down: failed calls, and for how long | stale: the window's writes on search and facets | pages, listings, related | every write of the window shown | lost writes |
+|---|---|---|---|---|---|
+| **engine**: process killed, restarted | 4 reads and 1 write, the last 41–60 ms after the kill | none: 0 stale reads | max 104–114 ms | after 143–166 ms | 0 |
+| **stack, tuned**: Postgres killed, restarted | 259–281 reads (nearly all facets, which look the category up in Postgres) and 4–5 writes, over 0.55–0.67 s | p50 **14 s**, max 15–16 s | max 0.53–0.55 s | after **16 s** | 0 |
+| **stack, tuned**: Redis killed, restarted | 0–4 reads; no write | p50 1.4–1.9 s, as without a failure | max 0.59–0.61 s (writes wait for the reconnection) | after 1.7–2.3 s | 0 |
+| **stack, median**: Redis killed, restarted | 5–26 reads and 0–2 writes, over 0.1–1.2 s | p50 1.2–2.2 s | page max 0.58–1.2 s; listings and related up to the TTL | after 3.0 s, 310 s, 326 s | 0 |
+| **stack, tuned**: sync worker killed for 30 s | **none** | p50 **32 s**, max 49–50 s | max 0.03–0.24 s | after **50 s** | 0 |
+
+- **The engine is down, never wrong.** Killed with `kill -9`, it was back
+  within about 60 ms (its log replays at start; the catalog is small),
+  a handful of calls failed, and no read after an acknowledgement showed an
+  older price. Every acknowledged write was there after the restart.
+- **The stack's system of record restarts as fast, and its search pays
+  for it.** Postgres was back in about half a second, but Debezium lost
+  its replication connection, waited its default 10 s before restarting
+  the task, and search and facets showed the window's writes after 14–16 s.
+  Pages were fine after half a second.
+- **The sync worker's failure is the one only the stack has.** Nothing
+  failed: every page answered, fresh. Search and facets went on answering
+  with old prices for 50 s, not 30: a worker killed holds its Kafka
+  partitions until its session times out (librdkafka's default, 45 s),
+  so the new one read nothing until 45 s after the kill. A clean stop
+  would leave the group at once; a crash does not.
+- **Redis restarting empties the cache** (no persistence), so it does not
+  make anything staler. The tuned backend treats Redis errors as misses,
+  like Rails, and only slowed down (writes about 0.5 s while the
+  connection manager reconnected). The median backend fails the request,
+  like Django: a few reads failed for up to about a second.
+- In two median runs out of three, a listing written just after Redis came
+  back waited for the whole TTL: readers had already filled it again, and
+  the median policy never deletes a listing. That is the median policy
+  (#121), not the failure.
+- **No system lost an acknowledged write** in any run: every one showed
+  on every surface within the cap.
+
+One median Redis run was repeated: in the first, about 76 s after the
+kill, every call to every part (search included, which never touches
+Redis) timed out for about a second, the same kind of pause of Docker on
+the Mac that #121 met. It stretched the window to 77 s. It is kept as
+`median-redis-2-stalled.json`.

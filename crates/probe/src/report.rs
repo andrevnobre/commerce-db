@@ -5,7 +5,155 @@ use std::time::Duration;
 
 use measure::{QUANTILES, short};
 
-use crate::{Histogram, NeighboursReport, Report, Side, Surface};
+use crate::{Faulted, Histogram, NeighboursReport, Report, Side, Surface};
+
+/// A histogram as a JSON object, durations in nanoseconds.
+fn histogram_json(json: &mut String, histogram: &Histogram) {
+    let _ = write!(
+        json,
+        "{{\"count\":{},\"mean_ns\":{},\"max_ns\":{}",
+        histogram.count(),
+        histogram.mean().as_nanos(),
+        histogram.max().as_nanos()
+    );
+    for (label, quantile) in QUANTILES {
+        let _ = write!(
+            json,
+            ",\"{}_ns\":{}",
+            label.replace('.', "_"),
+            histogram.quantile(quantile).as_nanos()
+        );
+    }
+    json.push('}');
+}
+
+/// A span of failures as JSON: `[first_ns, last_ns]`, or `null`.
+fn span_json(span: Option<(Duration, Duration)>) -> String {
+    span.map_or("null".into(), |(a, b)| {
+        format!("[{},{}]", a.as_nanos(), b.as_nanos())
+    })
+}
+
+impl Faulted {
+    fn to_json(&self) -> String {
+        let mut json = String::new();
+        let _ = write!(
+            json,
+            "{{\"kill\":{:?},\"start\":{:?},\"at_ns\":{},\"outage_ns\":{},             \"killed_ns\":{},\"started_ns\":{},\"window_ns\":{},\"writes\":{},             \"failed_writes\":{},\"write_failures_ns\":{},\"reads\":{},\"stale\":{},             \"recovered_ns\":{},",
+            self.fault.kill,
+            self.fault.start,
+            self.fault.at.as_nanos(),
+            self.fault.outage.as_nanos(),
+            self.killed.as_nanos(),
+            self.started.as_nanos(),
+            self.window.as_nanos(),
+            self.writes,
+            self.failed_writes,
+            span_json(self.write_failures),
+            self.reads,
+            self.stale,
+            self.recovered
+                .map_or("null".into(), |r| r.as_nanos().to_string()),
+        );
+        json.push_str("\"surfaces\":{");
+        for (i, surface) in Surface::ALL.iter().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            let s = surface.index();
+            let _ = write!(
+                json,
+                "\"{}\":{{\"failed_reads\":{},\"read_failures_ns\":{},\"visible\":",
+                surface.name(),
+                self.failed_reads[s],
+                span_json(self.read_failures[s])
+            );
+            histogram_json(&mut json, &self.visible[s]);
+            json.push('}');
+        }
+        json.push_str("},\"ack\":");
+        histogram_json(&mut json, &self.ack);
+        json.push_str(",\"timeline\":[");
+        let used = self
+            .timeline
+            .iter()
+            .rposition(|second| {
+                second.reads + second.failed + second.acked + second.failed_writes > 0
+            })
+            .map_or(0, |last| last + 1);
+        for (i, second) in self.timeline[..used].iter().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            let _ = write!(
+                json,
+                "[{},{},{},{},{}]",
+                second.reads, second.failed, second.stale, second.acked, second.failed_writes
+            );
+        }
+        json.push_str("]}");
+        json
+    }
+}
+
+impl fmt::Display for Faulted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "fault: `{}` {} after the first write, `{}` {} later",
+            self.fault.kill,
+            short(self.killed),
+            self.fault.start,
+            short(self.started)
+        )?;
+        writeln!(
+            f,
+            "failure window {} after the kill: {} writes due in it",
+            short(self.window),
+            self.writes
+        )?;
+        let span = |span: Option<(Duration, Duration)>| {
+            span.map_or(String::new(), |(a, b)| {
+                format!(" (from {} to {} after the kill)", short(a), short(b))
+            })
+        };
+        writeln!(
+            f,
+            "failed write attempts {}{}",
+            self.failed_writes,
+            span(self.write_failures)
+        )?;
+        for surface in Surface::ALL {
+            let s = surface.index();
+            let visible = &self.visible[s];
+            writeln!(
+                f,
+                "{:<8} failed reads {}{}; writes in the window visible p50 {} max {}",
+                surface.name(),
+                self.failed_reads[s],
+                span(self.read_failures[s]),
+                short(visible.quantile(0.5)),
+                short(visible.max())
+            )?;
+        }
+        writeln!(
+            f,
+            "in the window: ack p50 {} max {}; {} reads, {} stale",
+            short(self.ack.quantile(0.5)),
+            short(self.ack.max()),
+            self.reads,
+            self.stale
+        )?;
+        match self.recovered {
+            Some(r) => writeln!(
+                f,
+                "recovered {} after the kill: every write in the window visible everywhere",
+                short(r)
+            ),
+            None => writeln!(f, "not recovered: a write in the window was never seen"),
+        }
+    }
+}
 
 impl Report {
     /// The distributions, each with its name: acknowledgement, reads, then
@@ -61,22 +209,8 @@ impl Report {
             if i > 0 {
                 json.push(',');
             }
-            let _ = write!(
-                json,
-                "\"{name}\":{{\"count\":{},\"mean_ns\":{},\"max_ns\":{}",
-                histogram.count(),
-                histogram.mean().as_nanos(),
-                histogram.max().as_nanos()
-            );
-            for (label, quantile) in QUANTILES {
-                let _ = write!(
-                    json,
-                    ",\"{}_ns\":{}",
-                    label.replace('.', "_"),
-                    histogram.quantile(quantile).as_nanos()
-                );
-            }
-            json.push('}');
+            let _ = write!(json, "\"{name}\":");
+            histogram_json(&mut json, histogram);
         }
         json.push_str("},\"unseen\":{");
         for (i, surface) in Surface::ALL.iter().enumerate() {
@@ -91,6 +225,9 @@ impl Report {
             );
         }
         json.push('}');
+        if let Some(fault) = &self.fault {
+            let _ = write!(json, ",\"fault\":{}", fault.to_json());
+        }
         let Some(e) = &self.engine else {
             json.push_str(",\"engine\":null}");
             return json;
@@ -188,6 +325,9 @@ impl fmt::Display for Report {
                 short(took),
                 products as f64 / took.as_secs_f64()
             )?;
+        }
+        if let Some(fault) = &self.fault {
+            write!(f, "{fault}")?;
         }
         let Some(e) = &self.engine else {
             return Ok(());
