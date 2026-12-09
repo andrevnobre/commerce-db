@@ -1,0 +1,21 @@
+# The engine, one container. Its first admin credential is
+# COMMERCEDB_TOKEN (at least 32 bytes) if set, otherwise a token printed
+# once in its log. Plaintext gRPC on the loopback: put a TLS proxy in
+# front before exposing it.
+#
+#   COMMERCEDB_TOKEN=... docker compose up -d
+
+name: commerce-engine
+
+services:
+  engine:
+    build: .
+    image: commerce-db
+    environment:
+      - COMMERCEDB_TOKEN
+    volumes:
+      - data:/data
+    ports: ["127.0.0.1:50051:50051"]
+
+volumes:
+  data:
