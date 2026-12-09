@@ -165,7 +165,12 @@ impl<S: Storage + 'static> Service<S> {
             .add_service(InspectionServer::new(self.clone()))
             .add_service(ShapesServer::new(self.clone()))
             .add_service(AdminServer::new(self))
-            .serve_with_incoming(TcpIncoming::from(listener))
+            // TCP_NODELAY: a gRPC answer leaves in small writes (headers,
+            // then data). With Nagle's algorithm on, the second waits for
+            // the client to acknowledge the first, and Linux delays that
+            // acknowledgement by up to 40 ms: every call on a quiet
+            // connection took 40 ms (#126). macOS's loopback hid it.
+            .serve_with_incoming(TcpIncoming::from(listener).with_nodelay(Some(true)))
             .await
     }
 
