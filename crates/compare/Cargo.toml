@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+measure = { path = "../measure" }
 probe = { path = "../probe" }
 serde_json = "1.0.157"
 server = { path = "../server" }

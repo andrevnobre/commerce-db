@@ -86,6 +86,25 @@ pub struct Loaded {
     pub chunks: u64,
 }
 
+/// Lets the tenant keep up to `answers` answers taking up to `bytes`, as a
+/// provider sizes a tenant's cache: the node's defaults (10,000 answers,
+/// 64 MiB) are for many small tenants on one node.
+pub async fn keep_answers(server: &Server, answers: u64, bytes: u64) -> Result<()> {
+    let mut clients = Clients::connect(server).await?;
+    clients
+        .admin
+        .set_tenant_settings(proto::SetTenantSettingsRequest {
+            name: server.tenant.clone(),
+            settings: Some(proto::TenantSettings {
+                max_answers: Some(answers),
+                max_answer_bytes: Some(bytes),
+                ..Default::default()
+            }),
+        })
+        .await?;
+    Ok(())
+}
+
 /// Creates the tenant and loads `lines` into it: the schema through
 /// `Apply`, the catalog through one `Import`.
 pub async fn load(server: &Server, lines: &[Line]) -> Result<Loaded> {
