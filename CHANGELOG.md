@@ -60,6 +60,15 @@ SDKs without notice: nothing here is for production yet.
   draws a sample of Amazon's Shopping Queries Dataset (ESCI). Results in
   `docs/benchmarks.md`, the loss stated: 0.477 against 0.620, half of it
   queries that find nothing because every word must match (#124).
+- `compare resources`: memory, CPU and disk per container while a
+  command runs. A `Dockerfile` and `compose.yaml` at the root run the
+  engine in a container. `crates/compare/glue/count.py` counts the code
+  each side needed. Results in `docs/benchmarks.md`: under the #121 load
+  the engine takes 75–78 MiB and 0.7 of a core, the stack's six parts
+  3.9–4.0 GiB and 2.7–3.4 cores; 549 of the stack's lines only keep its
+  copies in agreement (#125).
+- The stack's Kafka keeps its log in its volume (`KAFKA_LOG_DIRS`); the
+  image's default put it in `/tmp` inside the container (#125).
 
 ## v0.5.0 — 2026-12-07
 

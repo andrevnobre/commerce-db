@@ -1,0 +1,7 @@
+commerce-db:latest 152MB
+commerce-stack-sync:latest 152MB
+quay.io/debezium/connect:<none> 2.4GB
+public.ecr.aws/docker/library/redis:<none> 257MB
+public.ecr.aws/docker/library/postgres:<none> 701MB
+apache/kafka:<none> 707MB
+docker.elastic.co/elasticsearch/elasticsearch:<none> 1.74GB
