@@ -63,7 +63,7 @@ cleanup() {
     aws ec2 delete-security-group --group-id "$GROUP" && echo "  security group $GROUP deleted"
   fi
   if [ -n "$KEYPAIR" ]; then
-    aws ec2 delete-key-pair --key-name "$KEYPAIR" && echo "  key pair $KEYPAIR deleted"
+    aws ec2 delete-key-pair --key-name "$KEYPAIR" > /dev/null && echo "  key pair $KEYPAIR deleted"
   fi
   rm -rf "$WORK"
 }
