@@ -998,3 +998,112 @@ kill, every call to every part (search included, which never touches
 Redis) timed out for about a second, the same kind of pause of Docker on
 the Mac that #121 met. It stretched the window to 77 s. It is kept as
 `median-redis-2-stalled.json`.
+
+### Read speed and write cost, 2026-12-09 (#123)
+
+The benchmark we expected to lose ([design §5.4](design.md#54-performance-consequence-never-a-promise)):
+how fast each system answers, and what a durable write costs. A closed
+loop: N clients each send a request, wait for its answer and send the
+next, at 1, 4, 16, 64 and 256 clients, 10 s each. The questions are the
+agreement check's, on the benchmark catalog (10,000 products, 20,884
+variants, 300 categories): a product page, a category's first listing
+page (24 cards), a related block (10 cards), a category's facet counts
+(every enum and bool attribute and price bands), a search for a title
+word or two (first page of 24), and a variant's price change.
+
+- **Warm**: every item read once first, then items picked with Zipf's law
+  (skew 1). The engine's tenant may keep 100,000 answers (512 MiB), as
+  the stack's Redis has 1 GB: a cache sized for the working set, on both
+  sides.
+- **Cold**: nothing kept (the engine restarted, Redis flushed) before
+  each level, then every item read once.
+- **Search and facet counts are never kept on either side**: the engine
+  computes them on every request by design
+  ([§14](design.md#14-structures-above-the-storage-layer)), and the
+  stack's backend asks Elasticsearch every time. For them warm is cold.
+- **The stack's backend runs in the clients' process**: the stack never
+  pays the hop from a storefront to its backend, which a shop pays. The
+  engine always pays one (gRPC). This favours the stack.
+
+Same machine as above. Commit `2100497`. The clients' ceiling, against a
+target that answers at once: 2.8 million requests a second with one
+client, 13.7 million with 256; no run below used more than 4 of the 12
+cores on the clients' side. Three runs each, min–max.
+
+```sh
+./target/release/compare load-engine --tenant b --max-answers 100000 --max-answer-mib 512 bench.jsonl
+./target/release/compare speed --target engine --tenant b --mode warm bench.jsonl
+./target/release/compare speed --target engine --tenant b --mode cold --ops page,listing,related \
+  --reset "<restart the server>" bench.jsonl
+./target/release/compare speed --target stack --policy tuned --mode cold --ops page,listing,related \
+  --reset "docker exec commerce-stack-redis-1 redis-cli FLUSHALL" bench.jsonl
+./target/release/compare speed --target engine --tenant b --ops write bench.jsonl
+```
+
+**One client** (latency p50, nothing else in flight):
+
+| | engine, warm | stack, warm | engine, cold | stack, cold |
+|---|---|---|---|---|
+| page | **171–173 µs** | 258–315 µs | **224–227 µs** | 1.6–1.7 ms |
+| listing | **167–170 µs** | 313–346 µs | **1.6 ms** | 1.9–2.6 ms |
+| related | **126–127 µs** | 301–332 µs | **256–259 µs** | 2.6–2.9 ms |
+| facet counts | 2.8–2.9 ms | 3.0–3.8 ms | (as warm) | (as warm) |
+| search | 2.6 ms | **1.7–2.1 ms** | (as warm) | (as warm) |
+
+**The most each served**, requests a second, at the best number of
+clients:
+
+| | engine, warm | stack, warm | engine, cold | stack, cold |
+|---|---|---|---|---|
+| page | 35.5k–36.6k (64) | **200k–243k** (256) | **27.8k–30.7k** (64) | 16.2k–18.9k (256) |
+| listing | 39.6k–40.3k (256) | **120k–134k** (256) | 3.5k–3.8k (256) | **6.3k–9.9k** (256) |
+| related | 44.6k–46.3k (256) | **224k–253k** (256) | **19.2k–20.4k** (64) | 6.3k–10.1k (256) |
+| facet counts | 2.4k–2.5k (256) | **6.2k–8.4k** (256) | | |
+| search | 2.0k–2.1k (16) | **5.0k–5.7k** (256) | | |
+
+(Cold listings are 300 categories a level, so those runs are short.)
+
+**Price changes**, per second (p50 latency):
+
+| clients | engine | stack, tuned | stack, median |
+|---|---|---|---|
+| 1 | 224–259 (3.9–4.4 ms) | 252–298 (3.0–3.8 ms) | **724–768 (1.2 ms)** |
+| 16 | 313–412 (39–52 ms) | 1.6k–1.7k (8.9–9.0 ms) | **5.0k–5.8k (2.7–3.0 ms)** |
+| 256 | 329–400 (625–801 ms) | 3.9k–5.4k (45–58 ms) | **7.1k–9.3k (26–33 ms)** |
+
+Where the engine loses, plainly:
+
+- **Warm reads under load: the stack serves 4–6 times more.** One client
+  at a time, the engine answers a kept page in 0.17 ms against the
+  stack's 0.26–0.32 ms, even with its gRPC hop. But it stops at about
+  35,000–46,000 kept answers a second, while Redis read from the same
+  process goes past 200,000. Part of that is the hop the stack does not
+  pay here.
+- **Search and facet counts: about as fast alone, 2–3 times less under
+  load.** At one client both take 2–4 ms. Elasticsearch then grows to
+  5,000–8,000 a second; the engine stops at 2,000–2,500, with its p99
+  past 100 ms. A profile of the server under 64 clients of facet counts
+  put most of its waiting on the storage's block cache, in `get`. The
+  cache has 16 shards, each with its own lock, but every hit takes its
+  shard's lock to move the block in the LRU order, and the hot blocks
+  (the same postings for many searches) sit on a few shards. The server
+  used 4–5 of 12 cores.
+- **Writes: the engine does not get faster with more clients.** One at a
+  time, both take one sync (about 4 ms). With more clients, Postgres
+  commits several in one flush and the tuned stack reaches 4,000–5,000 a
+  second; the engine stays near 330–400, because a tenant's writes take
+  its lock one at a time and hold it through the sync, so no two of them
+  share one ([§17](design.md#write-to-visible-against-the-stack), the
+  peak, and #136). The median stack, deleting one key, is fastest of all
+  and is also the one that leaves listings stale for minutes (#121).
+- **The syncs differ.** Postgres syncs inside Docker's Linux VM; the
+  engine syncs on macOS with `F_FULLFSYNC`, which empties the drive's
+  whole cache. They are not the same durability cost, and the median
+  stack's 1.2 ms write is cheaper than the engine's 4 ms partly because
+  of it. #126 runs both on Linux, on one disk.
+
+Where it wins: **a read nothing is kept for.** A cold page is 0.22 ms
+against 1.6 ms, a cold related block 0.26 ms against 2.6–2.9 ms: the
+engine computes an answer from its own storage in a fraction of a
+Postgres query plus a Redis store. That is what a shopper meets right
+after a price change, and in a shop with more products than its cache.
