@@ -4277,6 +4277,53 @@ What it found:
   clients, while Postgres groups commits: a tenant's lock is held
   through the sync (#136).
 
+### Search quality
+
+#124 measures the other loss §17 names: how good search answers are,
+against a search engine built for it
+([benchmarks](benchmarks.md#search-quality-2026-12-09-124)). `compare
+quality` scores each system's first results for judged queries of
+Amazon's Shopping Queries Dataset (ESCI).
+
+Five decisions (all delegated, 2026-12-09):
+
+1. **Elasticsearch is asked two ways, the engine one.** With every word
+   (as the shop's backend asks it, the engine's only matching) and with
+   any word (`multi_match` as it comes, BM25). One number for each would
+   mix matching with ranking; two show which of them the loss is.
+2. **2,000 queries of the English test split, drawn with a fixed seed**;
+   the catalog is every product judged for them (37,406). Enough that a
+   difference of 0.02 in mean NDCG is more than noise, small enough to
+   load in seconds. English only: the engine's plural rules are
+   Portuguese and English, and the dataset's other languages are Spanish
+   and Japanese.
+3. **One product per ESCI product, one variant**: title; description and
+   bullet points as the description; brand and colour as text
+   attributes, which the engine searches like Elasticsearch's fields.
+4. **Elasticsearch with its default analyzer and with `english`.** The
+   default is what the stack runs; `english` is what a team serving
+   English would set. Each is its own index, built from the catalog file
+   directly: the pipeline has no part in ranking.
+5. **NDCG@10 with the dataset authors' gains** (E 1, S 0.1, C 0.01,
+   I 0), **recall@100 of Exact products** (100 is the engine's largest
+   page), overall, by words in the query and by the dataset's hard
+   queries; and the queries that found nothing. Unjudged results count
+   as irrelevant on both sides.
+
+What it found:
+
+- Elasticsearch at its best scores 0.620 against the engine's 0.477,
+  recall 0.84 against 0.46.
+- Half of the gap is matching: one query in five finds nothing when
+  every word must match (typos, sizes, a word no product has), and
+  Elasticsearch asked that way finds nothing nearly as often. The other
+  half is ranking, and only about 0.02 of it is BM25 and stemming on the
+  same matches; the rest is products missing a word that BM25 still
+  ranks.
+- So the first thing to add, if a store asks, is not BM25: it is the
+  fallback that [Search](#search) decision 1 left out, answering a query
+  that finds nothing with the products that match most of its words.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

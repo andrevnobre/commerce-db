@@ -1107,3 +1107,109 @@ against 1.6 ms, a cold related block 0.26 ms against 2.6–2.9 ms: the
 engine computes an answer from its own storage in a fraction of a
 Postgres query plus a Redis store. That is what a shopper meets right
 after a price change, and in a shop with more products than its cache.
+
+### Search quality, 2026-12-09 (#124)
+
+The second benchmark we expected to lose: not how fast search answers,
+but how good its answers are, against a search engine built for it
+([design §4](design.md#4-scope-and-non-goals): advanced relevance is out of scope).
+"Good" needs people's judgments: the [Shopping Queries Dataset](https://github.com/amazon-science/esci-data)
+(ESCI, Amazon, Apache License 2.0) has real amazon.com queries, each with
+a few dozen products judged **E**xact, **S**ubstitute, **C**omplement
+or **I**rrelevant.
+
+- **The sample**: 2,000 queries of the English (US) test split, drawn
+  with a fixed seed (124); the catalog is every product judged for them,
+  37,406 products, each with one variant. Title to title; description
+  (HTML removed) and bullet points to description; brand and colour to
+  text attributes. English only: the engine's analyzer knows Portuguese
+  and English plurals, and the dataset's other languages are Spanish
+  and Japanese.
+- **The scores**: **NDCG@10**, the first ten results with the dataset
+  authors' gains (E 1, S 0.1, C 0.01, I 0), against the best order of
+  the judged products: ranking. **Recall@100**, the share of a query's
+  Exact products in the first hundred: matching. A product nobody judged
+  for a query counts as irrelevant, on both systems.
+- **Elasticsearch four ways**: asked with every word (`cross_fields`,
+  `and`, as the shop's backend asks it and the engine matches) and with
+  any word (`multi_match` as it comes, BM25); each with its default
+  analyzer (`standard`) and with `english`, which stems "running" to
+  "run". Its index is built from the same catalog file
+  (`compare quality --load`), not through the pipeline: the question is
+  the ranking.
+- **The engine as it is**: every word must match, scored by the field it
+  matched in (title 4, attributes 2, description 1), plurals stemmed
+  ([§14](design.md#search)).
+
+Same machine as above, Elasticsearch 9.6 in Docker. Commit `2ca9050`.
+Both systems are deterministic here: a second run gave the same scores
+to the last digit, so one run each. Raw reports, the sample's checksums
+and the commands in [`results/m6/quality`](results/m6/quality/).
+
+```sh
+python3 crates/compare/esci/prepare.py --data DIR --queries 2000 --seed 124 --out SAMPLE
+./target/release/compare load-engine --tenant esci SAMPLE/catalog.jsonl
+./target/release/compare quality --target engine --tenant esci SAMPLE/judgments.jsonl
+./target/release/compare quality --target elasticsearch --index esci-english --analyzer english \
+  --load SAMPLE/catalog.jsonl --operator or SAMPLE/judgments.jsonl
+```
+
+| | NDCG@10 | recall@100 | found nothing |
+|---|---|---|---|
+| engine | 0.477 | 0.458 | 382 (19 %) |
+| Elasticsearch, every word, `standard` | 0.432 | 0.391 | 491 (25 %) |
+| Elasticsearch, every word, `english` | 0.497 | 0.488 | 348 (17 %) |
+| Elasticsearch, any word, `standard` | 0.588 | 0.794 | 14 (1 %) |
+| Elasticsearch, any word, `english` | **0.620** | **0.835** | 13 (1 %) |
+
+By words in the query (NDCG@10, and the queries that found nothing),
+and by the dataset's own "hard" queries (those kept in its reduced
+version):
+
+| words | queries | engine | every word, `english` | any word, `english` |
+|---|---|---|---|---|
+| 1 | 92 | 0.484 (12) | 0.574 (12) | 0.571 (10) |
+| 2 | 375 | 0.526 (56) | 0.546 (53) | 0.613 (2) |
+| 3 | 571 | 0.512 (91) | 0.531 (85) | 0.633 (1) |
+| 4 | 471 | 0.450 (87) | 0.467 (76) | 0.607 (0) |
+| 5+ | 491 | 0.424 (136) | 0.436 (122) | 0.630 (0) |
+| hard | 834 | 0.314 (220) | 0.330 (204) | 0.464 (6) |
+| other | 1166 | 0.593 (162) | 0.618 (144) | 0.731 (7) |
+
+The same 2,000 queries go to every system, so differences are compared
+query by query: the standard error of a difference in mean NDCG@10 is
+0.004–0.006 here (0.0205 ± 0.0037 between the engine and Elasticsearch
+with every word and `english`; 0.143 ± 0.006 against its best).
+
+Where the engine loses, plainly: **0.477 against 0.620**, and it finds
+none of a query's Exact products far more often (recall 0.46 against
+0.84). The loss has two halves of about the same size:
+
+- **Every word must match** (about 0.077 of the 0.143). One query in
+  five finds nothing at all, growing with the query's length: 136 of 491
+  of five words or more. A sample of them: "carrhart jackets",
+  "tesveratrol 500 mg", "natures way b-comples 100 ct" (typos);
+  "twinkle toes skechers size 9", "shower handheld sprayer 6feet" (sizes
+  and units written as no product writes them); "tree topper angel with
+  moving wings" (a word no product has). Elasticsearch asked the same
+  way finds nothing for nearly as many (17–25 %); asked with any word,
+  for 1 %.
+- **Ranking** (the other 0.066). On the 1,610 queries where both the
+  engine and Elasticsearch with every word found something, the engine
+  scores 0.591 against 0.608: with the same matching, BM25 and English
+  stemming are worth about 0.02. Asked with any word, Elasticsearch
+  scores 0.672 on those same queries: it also ranks products missing a
+  word, some of them Exact. One-word queries show what a field weight
+  leaves out: every product with the word in its title scores the same,
+  and the tie goes to the newest, where BM25 prefers a short title that
+  repeats it (0.484 against 0.57).
+
+And where the engine does not lose: asked the way the shop asks
+(every word), it beats Elasticsearch's default analyzer (0.477 against
+0.432; it stems plurals, `standard` stems nothing) and is within 0.02
+of the `english` one. The engine compares to a search engine configured
+like a shop's filter; it loses to one configured like a search engine.
+The largest single lever is matching, not BM25: answering a query that
+finds nothing with the products matching most of its words. That
+fallback was left out on purpose ([§14](design.md#search), decision 1),
+"to be added if a store asks"; this is the measure of what it costs.

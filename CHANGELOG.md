@@ -54,6 +54,12 @@ SDKs without notice: nothing here is for production yet.
   --max-answer-mib N` sizes the tenant's kept answers. Results in
   `docs/benchmarks.md`, losses stated: under load the stack serves more
   warm reads, searches and writes (#123).
+- `compare quality`: search quality on judged queries, NDCG@10 and
+  recall@100, against Elasticsearch asked with every word or any word,
+  with its `standard` or `english` analyzer. `crates/compare/esci/prepare.py`
+  draws a sample of Amazon's Shopping Queries Dataset (ESCI). Results in
+  `docs/benchmarks.md`, the loss stated: 0.477 against 0.620, half of it
+  queries that find nothing because every word must match (#124).
 
 ## v0.5.0 — 2026-12-07
 
