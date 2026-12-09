@@ -15,6 +15,9 @@
 #   MAX_HOURS=12   the machine powers itself off and is terminated after this,
 #                  whatever happens to this script
 #   YES=1          do not ask before creating
+#   UNITS="visible/tuned-2 speed/engine-1"
+#                  only those runs (the command at the end of runs.log
+#                  names the ones that failed)
 #
 # It runs for several hours. On macOS, `caffeinate -i crates/compare/linux/aws.sh`
 # keeps the laptop awake; if the connection drops, it keeps polling.
@@ -60,7 +63,7 @@ cleanup() {
     echo "  instance $INSTANCE terminated"
   fi
   if [ -n "$GROUP" ]; then
-    aws ec2 delete-security-group --group-id "$GROUP" && echo "  security group $GROUP deleted"
+    aws ec2 delete-security-group --group-id "$GROUP" > /dev/null && echo "  security group $GROUP deleted"
   fi
   if [ -n "$KEYPAIR" ]; then
     aws ec2 delete-key-pair --key-name "$KEYPAIR" > /dev/null && echo "  key pair $KEYPAIR deleted"
@@ -112,8 +115,8 @@ echo "installing (about 10 minutes)"
   || { tail -30 "$WORK/setup.log" >&2; exit 1; }
 
 echo "running; progress every 5 minutes"
-"${SSH[@]}" "cd commerce-db && COMMIT=$COMMIT RUNS=$RUNS ONLY=$ONLY \
-  nohup crates/compare/linux/runs.sh > runs.out 2>&1 < /dev/null &"
+"${SSH[@]}" "cd commerce-db && (COMMIT=$COMMIT RUNS=$RUNS ONLY=$ONLY \
+  nohup crates/compare/linux/runs.sh ${UNITS:-} > runs.out 2>&1 < /dev/null &)"
 while ! "${SSH[@]}" 'test -f commerce-db/results/DONE' 2> /dev/null; do
   sleep 300
   "${SSH[@]}" 'tail -1 commerce-db/results/runs.log' 2> /dev/null || echo "(no answer; still polling)"
@@ -122,4 +125,4 @@ done
 mkdir -p "$DEST"
 "${SSH[@]}" 'tar czf - -C commerce-db/results .' | tar xzf - -C "$DEST"
 echo "results in $DEST"
-grep FAILED "$DEST/runs.log" || echo "no run failed"
+grep -E "FAILED|to run again" "$DEST/runs.log" || echo "no run failed"
