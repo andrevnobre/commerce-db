@@ -1213,3 +1213,109 @@ The largest single lever is matching, not BM25: answering a query that
 finds nothing with the products matching most of its words. That
 fallback was left out on purpose ([§14](design.md#search), decision 1),
 "to be added if a store asks"; this is the measure of what it costs.
+
+### What there is to run, 2026-12-09 (#125)
+
+The operational cost of [design §5.3](design.md#53-productivity--time-to-a-correct-integration-secondary)
+as numbers: the parts each system runs, what they take from the machine
+at rest and under load, and the code written to make them agree.
+
+- **Parts.** The stack: Postgres, Redis, Elasticsearch, Kafka, Kafka
+  Connect with Debezium, and the sync worker: six containers, three of
+  them JVMs. The engine: one container. Both also need the shop's own
+  backend; it is not counted on either side.
+- **Measured the same way.** The engine runs in a container for this
+  (`Dockerfile` and `compose.yaml` at the root), so every part is
+  measured by the same counters (`compare resources`): memory from
+  `docker stats` once a second (the container's memory less the page
+  cache it could give back; a heap reserved up front counts), CPU from
+  each container's `cpu.stat` before and after, disk with `du` over
+  each part's data directory at the end.
+- **Three moments**, each run on a fresh system: **empty** (started, 30 s
+  after), **loaded** (the probe's catalog, 10,000 products, 30 s after
+  the load), and **under load**: the #121 write-to-visible run, 50 price
+  changes a second for 5 minutes with four readers, on the tuned stack.
+
+Same machine as above; Docker Desktop's VM has 12 cores and 7.75 GiB.
+The engine's runs at commit `096a1ee`, the stack's at `5b5884c` (Kafka's
+log in its volume, below). Three runs each, min–max. Raw reports in
+[`results/m6/resources`](results/m6/resources/).
+
+```sh
+docker compose up -d                                  # the engine, in a container
+./target/release/compare resources --label "engine, under load" \
+  --parts commerce-engine-engine-1:/data \
+  --run "compare probe --target engine --tenant t"
+```
+
+**Memory (MiB), CPU (s) and disk (MiB), per part:**
+
+| part | empty | loaded | under load, mean (peak) | CPU under load | disk, loaded → after |
+|---|---|---|---|---|---|
+| **engine** | 2 | 29–30 | 75–78 (97–103) | 239–245 | 9 → 47 |
+| postgres | 61–62 | 92–93 | 111–112 (114–116) | 147–175 | 70 → 70 |
+| redis | 12 | 12 | 15–16 (17–20) | 27–32 | (none kept) |
+| elasticsearch | 2,021–2,051 | 2,129–2,164 | 2,310–2,446 (2,345–2,516) | 529–713 | 17 → 5 |
+| kafka | 416–452 | 527–563 | 633–647 (732–816) | 187–195 | 24 → 36 |
+| connect (Debezium) | 573–603 | 694–749 | 814–880 (913–1,054) | 15–17 | (in Kafka) |
+| sync worker | (starts with the load) | 24 | 24–25 | 2 | — |
+| **stack, all parts** | 3.1 GiB | 3.4–3.5 GiB | 3.9–4.0 GiB (4.2–4.4) | 913–1,131 | 111 |
+
+**Under load**, over the 5-minute run:
+
+| | engine | stack |
+|---|---|---|
+| reads served | 0.78–0.81 million | 1.0–1.7 million |
+| CPU of the parts | 239–245 s (0.7 of a core) | 913–1,131 s (2.7–3.4 cores) |
+| CPU per 1,000 reads, the parts | 301–312 ms | 665–908 ms |
+| the same, with the client's process (the probe, and the stack's backend) | 498–538 ms | 873–1,131 ms |
+| CPU at rest, loaded | 0 | about 0.5 of a core, 0.4 of it Kafka |
+
+The readers send each read when the last is answered, so each system
+served as many as it could, and the stack served more (#123); CPU per
+1,000 reads is the fair line. The stack's backend runs in the client's
+process, so its work is in the last line only.
+
+**Code written for the shop**, by `crates/compare/glue/count.py`: lines
+not blank and not only a comment, tests and the benchmark's own tools
+(the catalog loaders, the probe and its two targets) left out on both
+sides.
+
+| | stack | engine |
+|---|---|---|
+| keeping copies in agreement: the sync worker, the search document, the cache's reads and invalidation | 549 | 0 |
+| reading and writing: queries, types, connections, errors | 528 | 36 |
+| configuration: compose, scripts, image, schema, connector, Redis | 247 | 26 |
+
+What it shows:
+
+- **Memory: about 50 times less.** 75–78 MiB for the engine under load
+  against 3.9–4.0 GiB for the stack. Most of the stack's is three JVMs
+  that reserve their heap at start: Elasticsearch alone holds 2 GiB
+  empty, Kafka and Connect half a gigabyte each. Postgres and Redis,
+  the parts that hold the data, take 130 MiB together.
+- **CPU: less than half per read, and nothing at rest.** The stack does
+  work after every write's "ok" that #123 did not count: Debezium reads
+  Postgres's log, Kafka stores the change, the worker re-reads the
+  product and Elasticsearch indexes it. Elasticsearch is the largest
+  part of the stack's CPU (it also serves the searches and counts), and
+  Kafka uses 0.4 of a core even with nothing to do. The sync worker
+  itself is cheap: 2 s in 5 minutes.
+- **Disk: small on both sides.** The engine's directory grows from 9 to
+  47 MiB over 15,000 price changes; the stack's Postgres holds 70 MiB,
+  and Kafka keeps every change for its retention (7 days by default):
+  24 to 36 MiB here.
+- **Code: 549 lines exist only so the copies agree**, as many as all
+  the reading and writing, and none on the engine's side, where the
+  shop's code is the client and its credential.
+- **Images**: the engine's is 152 MB; the stack's six take about 6 GB
+  (Connect 2.4 GB, Elasticsearch 1.7 GB, Kafka and Postgres 0.7 GB
+  each, Redis 0.26 GB, the worker 0.15 GB).
+
+Found along the way: the Kafka image keeps its log in
+`/tmp/kraft-combined-logs` unless told otherwise, so the volume our
+compose file mounted for it held nothing, and the topics were lost
+whenever the container was recreated. `KAFKA_LOG_DIRS` now points at the
+volume ([`stack/SETTINGS.md`](../stack/SETTINGS.md)); the runs of #121–#124
+had the log in the container's own filesystem, which no failure they ran
+touched.

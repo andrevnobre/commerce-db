@@ -57,6 +57,7 @@ const USAGE: &str = "usage: compare export [--products N] [--per-category N]
        compare quality --target engine|elasticsearch [--endpoint URL --tenant T] \
 [--es URL] [--index NAME] [--operator and|or] [--analyzer standard|english] [--load CATALOG] \
 [--json] JUDGMENTS
+       compare resources --parts NAME[:DATA_DIR],... [--label TEXT] [--run CMD | --seconds S] [--json]
 The engine's credential is read from COMMERCEDB_TOKEN.";
 
 /// Products whose five surfaces are checked before a run.
@@ -125,6 +126,9 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
     let mut operator = compare::quality::Operator::Or;
     let mut analyzer = "standard".to_owned();
     let mut load = None;
+    let mut parts = Vec::new();
+    let mut label = String::new();
+    let mut run_command = None;
     while let Some(flag) = args.next() {
         let mut value = || {
             args.next()
@@ -175,6 +179,14 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
             }
             "--analyzer" => analyzer = value()?,
             "--load" => load = Some(value()?),
+            "--parts" => {
+                parts = value()?
+                    .split(',')
+                    .map(compare::resources::Part::parse)
+                    .collect();
+            }
+            "--label" => label = value()?,
+            "--run" => run_command = Some(value()?),
             "--kill" => kill = Some(value()?),
             "--start" => start = Some(value()?),
             "--fault-at" => fault_at = Duration::from_secs_f64(parse(&flag, &value()?)?),
@@ -442,6 +454,20 @@ fn main_with(args: Vec<String>) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                 Ok::<_, String>(quality::Report::of(name, scored))
             })?;
+            if json {
+                println!("{}", report.to_json());
+            } else {
+                println!("{report}");
+            }
+            Ok(())
+        }
+        "resources" => {
+            if parts.is_empty() {
+                return Err(format!("--parts is required\n{USAGE}"));
+            }
+            let report =
+                compare::resources::measure(&label, &parts, run_command.as_deref(), seconds)
+                    .map_err(|e| e.to_string())?;
             if json {
                 println!("{}", report.to_json());
             } else {

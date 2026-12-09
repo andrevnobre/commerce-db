@@ -1,0 +1,19 @@
+compare: 200 products checked: all five surfaces show the loaded price; running the probe
+      336.26 real       124.66 user       228.70 sys
+            14106624  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                1905  page reclaims
+                 146  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+             3680600  messages sent
+             3533996  messages received
+                   0  signals received
+                   2  voluntary context switches
+            20158908  involuntary context switches
+       1969899678519  instructions retired
+       1123780426944  cycles elapsed
+             8028592  peak memory footprint

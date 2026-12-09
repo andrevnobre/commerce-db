@@ -4324,6 +4324,42 @@ What it found:
   fallback that [Search](#search) decision 1 left out, answering a query
   that finds nothing with the products that match most of its words.
 
+### What there is to run
+
+#125 puts §5.3's cost in numbers: the parts each system runs, what they
+take at rest and under the #121 load, and the code written so they
+agree ([benchmarks](benchmarks.md#what-there-is-to-run-2026-12-09-125)).
+
+Five decisions (all delegated, 2026-12-09):
+
+1. **Code in three groups, counted the same way on both sides**: what
+   keeps copies in agreement (the sync worker, the search document, the
+   cache's reads and invalidation), reading and writing, and
+   configuration. Lines not blank and not only comments; tests and the
+   benchmark's tools left out (`crates/compare/glue/count.py`). Reading
+   code is not called glue, but its size shows.
+2. **The engine in a container too** (`Dockerfile`, `compose.yaml`), so
+   one set of counters measures every part: `docker stats` for memory,
+   each container's `cpu.stat` for CPU, `du` for disk.
+3. **The #121 load**, 50 price changes a second with readers, on the
+   tuned stack: a shop's steady state, not a peak.
+4. **Data directories for disk**, images listed apart.
+5. **Mean and peak memory**, sampled once a second; CPU exact from the
+   counters, and per 1,000 reads, since each system served as many
+   reads as it could.
+
+What it found:
+
+- Under load the engine takes 75–78 MiB and 0.7 of a core; the stack
+  3.9–4.0 GiB and 2.7–3.4 cores, three JVMs holding most of the memory.
+  Per 1,000 reads the engine's parts use 301–312 ms of CPU, the stack's
+  665–908 ms, and at rest the stack still uses half a core, most of it
+  Kafka.
+- 549 lines of the stack exist only so its copies agree; the engine
+  needs none.
+- Kafka's log was not in its volume; the stack's compose file now says
+  where it goes.
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

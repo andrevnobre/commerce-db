@@ -15,13 +15,14 @@
 //!
 //! Both are loaded from the same catalog file ([`catalog`]), the probe's
 //! own catalog, before anything is timed. [`speed`] measures how fast
-//! each answers, and [`quality`] how good their searches are, on judged
-//! queries.
+//! each answers, [`quality`] how good their searches are, on judged
+//! queries, and [`resources`] what each part takes from the machine.
 
 pub mod agree;
 pub mod catalog;
 pub mod engine;
 pub mod quality;
+pub mod resources;
 pub mod speed;
 pub mod typical;
 
