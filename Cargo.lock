@@ -294,6 +294,7 @@ dependencies = [
  "catalog",
  "measure",
  "probe",
+ "reqwest",
  "serde_json",
  "server",
  "shapes",
