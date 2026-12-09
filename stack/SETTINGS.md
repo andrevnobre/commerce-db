@@ -71,6 +71,7 @@ TTLs are set per key by the app, not here; they belong to #120.
 | KRaft, node 1 as broker and controller | (several `KAFKA_*` variables) | docs — the single-node example of the Apache Kafka image ([apache/kafka](https://hub.docker.com/r/apache/kafka)) |
 | replication factors and min ISR | `1` | reason — one broker cannot hold more copies |
 | `group.initial.rebalance.delay.ms` | `0` | reason — a consumer starting alone need not wait 3 s for others; it changes start-up only, not a running pipeline |
+| `log.dirs` | `/var/lib/kafka/data` | reason — the image's default is `/tmp/kraft-combined-logs`, inside the container, so the volume mounted for Kafka's data held nothing and the topics were lost whenever the container was recreated. Found by #125, measuring disk; the runs before it kept Kafka's log in the container's own filesystem |
 
 Producer batching (`linger.ms`, Kafka 4's default 5 ms) and every other
 broker setting are defaults.
