@@ -4264,9 +4264,11 @@ Five decisions (D1 shown to André, the rest delegated, 2026-12-09):
 
 What it found:
 
-- One request at a time, the engine is the faster on every kept read
-  (0.13–0.17 ms against 0.26–0.35 ms) and far faster on a cold one (a
-  page 0.22 ms against 1.6 ms).
+- One request at a time, on the Mac, the engine is the faster on every
+  kept read (0.13–0.17 ms against 0.26–0.35 ms) and far faster on a
+  cold one (a page 0.22 ms against 1.6 ms). On Linux the first lead was
+  gone: it had been Docker Desktop's VM between the stack's backend and
+  Redis ([Published runs on Linux](#published-runs-on-linux)).
 - Under load the stack serves 4–6 times more warm reads (Redis in the
   same process, no hop), and Elasticsearch 2–3 times more searches and
   counts. The engine's searches and counts stop at about 2,500 a second
@@ -4359,6 +4361,57 @@ What it found:
   needs none.
 - Kafka's log was not in its volume; the stack's compose file now says
   where it goes.
+
+### Published runs on Linux
+
+#126 runs #121, #122, #123 and #125 again on one Linux machine, so that
+a stranger can repeat them, and the Linux numbers replace the Mac's in
+the published tables
+([benchmarks](benchmarks.md#the-machine-2026-12-10-126)).
+
+Five decisions (all delegated, 2026-12-09):
+
+1. **An AWS `c7g.4xlarge` on EBS gp3.** It has 16 Graviton3 cores,
+   32 GB and a 100 GB network disk, the kind of disk a production
+   database runs on. These are the same cores as the `c7gd` of #88,
+   without the local NVMe nobody would use here. US$0.58 an hour.
+2. **One machine, cores split in half.** Every container of the system
+   being measured runs on cores 0–7, and the clients, with the stack's
+   backend inside them, on cores 8–15. The split is even because the
+   stack's backend does real work on the clients' side.
+3. **#121, #122, #123 and #125 again**, three runs each, everything as
+   on the Mac. #124 is not run again: its scores do not depend on the
+   machine.
+4. **The Linux numbers replace the Mac's** in the published tables.
+   The Mac's raw reports stay, marked as a laptop's.
+5. **bash and the AWS CLI**: one script (`crates/compare/linux/aws.sh`)
+   creates the machine, installs, runs, copies the results back and
+   deletes what it created, also on a failure. The machine also
+   switches itself off after 12 hours.
+
+What it found:
+
+- **A bug only Linux shows.** The gRPC server left Nagle's algorithm
+  on. An answer leaves in two writes, and the second waited for the
+  client to acknowledge the first, which Linux delays by up to 40 ms.
+  So every call on a quiet connection took 40 ms. macOS's loopback hid
+  it. The server now sets `TCP_NODELAY`, and the engine's runs were
+  made again.
+- **The stack got faster than on the Mac**, because Docker Desktop's VM
+  is gone from its path. Its acknowledgement and its pages, listings
+  and related blocks are now as fast as the engine's, and one warm read
+  is 0.06 ms against the engine's 0.20 ms. At the sale-like peak it
+  keeps up, while the engine falls 14 s behind at the p50, in every run.
+- **What §5.1 is about did not move.** The engine shows every write on
+  every surface at its acknowledgement. The stack's search and facets
+  stay about 1 s behind its acknowledgement, 14–17 s after Postgres
+  restarts, and 50 s after its worker crashes.
+- **The engine's write path is now the clearest loss.** One write at a
+  time takes 3.4 ms against Postgres's 1.4–2.2 ms, on the same disk.
+  Under load the engine stays at about 350 a second, against
+  3,900–4,500, and that is the peak's whole story (#136).
+- **Search and facet counts under load** stop at 1,400–1,600 a second on
+  8 cores, against Elasticsearch's 3,400–9,000 (#139).
 
 ## Open questions
 

@@ -26,9 +26,11 @@ register() {
   echo "registering the Debezium connector"
   curl -fsS -X PUT -H 'content-type: application/json' \
     --data @debezium/postgres.json "$connect/connectors/stack-postgres/config" > /dev/null
+  # Until Connect has created it, the connector's status is a 404: not
+  # yet, rather than a failure.
   for _ in $(seq 1 60); do
-    state=$(curl -fsS "$connect/connectors/stack-postgres/status" \
-      | sed -n 's/.*"tasks":\[{"id":0,"state":"\([A-Z]*\)".*/\1/p')
+    state=$(curl -fsS "$connect/connectors/stack-postgres/status" 2> /dev/null \
+      | sed -n 's/.*"tasks":\[{"id":0,"state":"\([A-Z]*\)".*/\1/p' || true)
     if [ "$state" = RUNNING ]; then return 0; fi
     sleep 1
   done

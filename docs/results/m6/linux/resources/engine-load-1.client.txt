@@ -1,0 +1,2 @@
+compare: 200 products checked: all five surfaces show the loaded price; running the probe
+330.55 real 189.75 user 195.95 sys
