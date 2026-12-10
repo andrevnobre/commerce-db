@@ -4470,6 +4470,50 @@ facets catch up 0.6–1.7 s later, which is the one-second lag of the
 tables. Under median, the stack's listing keeps the old price after
 its page has the new one.
 
+### The comparison, published
+
+#128 closes M6 by putting every result of #121–#126 on one page,
+[comparison.md](comparison.md). The rule is the one this section
+began with: a comparison is believed only if its losses are as easy to
+find as its wins.
+
+Four decisions (agreed with André, 2026-12-10):
+
+1. **A summary page that links down.** `comparison.md` holds the claim,
+   the method in a page and one table: freshness, failures, running
+   cost, speed and search quality, each row with both systems and
+   which is better. Every row links to its full table in
+   [benchmarks](benchmarks.md#against-the-typical-stack), where the
+   numbers live. Moving the tables would have broken every link to
+   them already published.
+2. **The README's headline is the freshness number with a loss in the
+   same sentence.** Every surface under 7 ms at p99 and no stale read;
+   the stack's search and facets 1.9 s and 35 % stale reads; the stack
+   writes about 10 times faster and ranks search better.
+3. **An invitation before the announcement.** An issue labelled
+   `fairness`, opened with v0.6.0 and pinned, asks people who run
+   Postgres, Redis, Debezium, Kafka or Elasticsearch where the stack's
+   setup is worse than theirs. Every suggestion is measured again and
+   published, even when the engine looks worse. The wider announcement
+   waits about a week for it.
+4. **v0.6.0 is tagged at once**, so the invitation points at the
+   version that was measured. A suggestion that changes a number
+   becomes a later release.
+
+What M6 says, in one line each:
+
+- **Freshness holds.** No read after an acknowledgement showed an old
+  price, on any surface, in any run. The stack's search and facets are
+  about 1 s behind, and 15–50 s behind after a crash.
+- **Running it is cheaper.** One process, about 50 times less memory,
+  no code to keep copies in agreement.
+- **Raw speed is the stack's.** Cached reads, searches and counts, and
+  writes to one tenant, which is the whole story of the sale-like peak
+  ([#136](https://github.com/andrevnobre/commerce-db/issues/136),
+  [#139](https://github.com/andrevnobre/commerce-db/issues/139)).
+- **Search quality is the stack's.** The first fix is a fallback for
+  queries that find nothing ([Search quality](#search-quality)).
+
 ## Open questions
 
 - What the CDC ingest layer actually looks like — see the note in

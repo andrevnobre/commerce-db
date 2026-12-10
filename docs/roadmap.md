@@ -168,6 +168,16 @@ registration changes nothing; and a registered shape's kept read is within
 
 ## M6 — Comparison benchmark
 
+**Done** on 2026-12-10 ([v0.6.0](../CHANGELOG.md)), published in
+[comparison.md](comparison.md). On one Linux machine, every write showed
+on every surface at its acknowledgement, with no stale read, while the
+typical stack's search and facets stayed about 1 s behind. The engine
+runs as one process in about 50 times less memory. It loses on raw
+speed (cached reads, searches, writes to one tenant, a sale-like peak)
+and on search quality. Those losses are in the same table as the wins,
+and two are open issues (#136, #139). An issue labelled `fairness`
+invites people who run the stack to say where its setup is unfair.
+
 The first public number ([§17](design.md#17-benchmark-honesty)).
 
 - The typical stack from [§3](design.md#3-the-problem), assembled with

@@ -8,6 +8,13 @@ stock or availability is visible on every read surface — product page,
 category listings, facets, search — within milliseconds, with no sync
 pipeline to operate.
 
+On one Linux machine, a price change shows on every surface in under
+7 ms at p99, and no read after the acknowledgement is stale. On the
+typical stack (Postgres, Redis, Debezium, Kafka, Elasticsearch), search
+and facets take 1.9 s, and 35 % of reads are stale. The stack writes
+about 10× faster and its search ranks better:
+[the full comparison](docs/comparison.md), losses included.
+
 ![Changing a price in the demo store: the listing shows it on the next read, and Inspect shows the write dropping the one answer that showed the old price](docs/images/demo-store.gif)
 
 *The [demo store](apps/demo-store): a price changes in Manage; the listing
@@ -15,20 +22,22 @@ shows it on the next read; Inspect shows that write's closure — what it
 changed, and the kept answers it dropped before it was acknowledged.*
 
 > **Status: early — not for production.** Built so far (milestones M0 to
-> M5): products, categories and edges; read shapes kept materialized and
+> M6): products, categories and edges; read shapes kept materialized and
 > invalidated before each write is acknowledged, facet counts and search
 > among them; typed, idempotent writes and a streaming bulk import; a gRPC
 > server with Go and TypeScript SDKs; an LSM storage layer written here,
 > crash-tested on a simulated file system, with group commit;
 > multi-tenancy — tenants with their own settings and versions,
 > credentials scoped to tenants and roles, an audited inspection API,
-> quotas, and memory and writes shared fairly between tenants; and
+> quotas, and memory and writes shared fairly between tenants;
 > **shapes a provider registers** in a small SQL-flavoured language
 > ([shapes.md](docs/shapes.md)), checked against each tenant's schema,
 > kept fresh like the built-in ones, with refusals that say why and what
 > to write instead, a cost estimate before registering, and introspection
-> of every shape and attribute. Not built yet: the comparison benchmark
-> against a typical stack (M6). See the [roadmap](docs/roadmap.md).
+> of every shape and attribute; and **a comparison against the typical
+> stack** ([comparison.md](docs/comparison.md)), measured on one Linux
+> machine by one script, its losses published beside its wins. See the
+> [roadmap](docs/roadmap.md).
 
 ## The problem
 
@@ -141,6 +150,8 @@ cargo run --release -p probe -- neighbours
 | [`crates/server`](crates/server) | the gRPC server and the wire contract: credentials and roles, quotas, the inspection audit |
 | [`crates/probe`](crates/probe) | the write-to-visible probe: page, listing, related block, facet counts and search; and the neighbours benchmark |
 | [`crates/bench`](crates/bench) | the storage benchmark: a catalog's real batches replayed into each storage implementation |
+| [`crates/compare`](crates/compare) | the comparison: loading both systems from one catalog file, the agreement check, read speed, search quality, resources, and the Linux runs |
+| [`crates/stack`](crates/stack), [`stack/`](stack) | the typical stack it is compared with: Postgres, Redis, Debezium, Kafka, Elasticsearch, the sync worker and the storefront backend |
 | [`crates/measure`](crates/measure) | latency histogram and seeded randomness shared by the probe and the benchmark |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
 | [`apps/demo-store`](apps/demo-store) | the demo store (Next.js): two stores, each with its own catalog and attributes, and a page that puts it side by side with the typical stack |
@@ -168,6 +179,10 @@ solved yet.
 
 - [Design](docs/design.md) — the problem, scope, data model, consistency,
   storage, every decision with its alternatives, and the open questions
+- [Comparison](docs/comparison.md) — against the typical stack: the claim,
+  the method, every result, the losses beside the wins
+- [Benchmarks](docs/benchmarks.md) — every measurement in full, with the
+  machine and the command that made it
 - [Roadmap](docs/roadmap.md) — milestones from the storage layer to the first
   public benchmark, tracked as
   [GitHub milestones](https://github.com/andrevnobre/commerce-db/milestones)
