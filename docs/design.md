@@ -2545,6 +2545,10 @@ counts beside it. Price bands are cut at R$ 50, 100 and 200, values of
 the index's own series, so they cost no edge scan. Answers computed per
 read say so where kept ones link to what they are made of.
 
+M6 added a side-by-side page (#127): the same catalog in the engine and
+in the typical stack, one price change sent to both, each surface
+watched on each side ([§17](#the-side-by-side-demo)).
+
 ### The attribute index
 
 The first structure of M2 (#47): for each enum and bool attribute value,
@@ -4412,6 +4416,59 @@ What it found:
   3,900–4,500, and that is the peak's whole story (#136).
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
   8 cores, against Elasticsearch's 3,400–9,000 (#139).
+
+### The side-by-side demo
+
+#127 puts the comparison on one screen: the demo store's clothes catalog
+in both systems, one price change sent to both, and every surface that
+shows the price read again on each side until it shows the new one
+(`/side-by-side` in the [demo store](../apps/demo-store), recording in
+`images/side-by-side.gif`). It is a showcase, not a measurement: the
+tables above are the results, and the page says so.
+
+Five decisions (all delegated, 2026-12-10):
+
+1. **The stack is reached through `stack serve`**, a small HTTP server
+   (axum) over `stack::app`, the backend the tables measure. Writing a
+   second backend in TypeScript would have shown different code, with
+   different bugs. The server is demo code and is not counted as glue.
+   It adds a network hop the stack did not pay in #123, as a real
+   storefront's backend would.
+2. **One policy per run, tuned by default, named on screen.** A switch
+   on the page would make two backends share one Redis. A median write
+   would then leave listings stale for a tuned reader, so neither
+   column would show either policy. `side-by-side.sh median` runs the
+   other one, and the column's heading says which policy runs and what
+   it deletes. The recording shows tuned: the stack at its best.
+3. **The demo store's clothes catalog, written as a catalog file.** The
+   seed's product plan is shared. `seed` turns it into SDK writes, and
+   `npm run catalog-file` into the file that `compare load-engine` and
+   `stack/run.sh load` both read. `compare agree` then checks that the
+   two answer alike on every surface before the page opens.
+4. **A page in the demo store with two columns of five surfaces.** These
+   are the product page, its card in the category listing, in another
+   product's related block and in a search for its title, and the
+   category's facet count at the new price. The page reads both sides
+   about every 100 ms, without a version, as another shopper would.
+   Both writes are sent at once from the server. A surface's time is a
+   window after its own side's acknowledgement: from the start of the
+   last read that missed the change to the end of the first that saw
+   it. Facets count products at the new price rather than reading a
+   price, because a product's other variants may keep the old one.
+5. **One script, and a recording anyone can make again.**
+   `apps/demo-store/side-by-side.sh` builds, starts the stack afresh,
+   loads both, checks they agree, and runs `stack serve` and the store.
+   `npm run record` drives headless Chrome over the DevTools protocol
+   and turns its screencast into a GIF with ffmpeg, so there is nothing
+   to install.
+
+What it shows, on a MacBook with Docker Desktop: both
+acknowledgements in 6–30 ms. Every engine surface and the stack's
+page, listing and related block (tuned) show the change at the first
+read after the acknowledgement, under 100 ms. The stack's search and
+facets catch up 0.6–1.7 s later, which is the one-second lag of the
+tables. Under median, the stack's listing keeps the old price after
+its page has the new one.
 
 ## Open questions
 

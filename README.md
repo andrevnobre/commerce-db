@@ -93,6 +93,17 @@ over every tenant. Writes are idempotent and atomic; a read after a write
 through the same store sees it. The wire contract is
 [`commerce.proto`](crates/server/proto/commerce/v1/commerce.proto).
 
+To see the comparison on one screen — one price change sent to this
+engine and to the typical stack (Postgres, Redis, Debezium, Kafka,
+Elasticsearch), every surface watched on both
+([demo store](apps/demo-store#side-by-side)):
+
+```sh
+apps/demo-store/side-by-side.sh               # http://localhost:3000/side-by-side
+```
+
+![One price change sent to commerce-db and to the typical stack: every engine surface shows it at the first read; the stack's search and facets about a second later](docs/images/side-by-side.gif)
+
 To measure write-to-visible latency
 ([§17](docs/design.md#the-write-to-visible-probe)):
 
@@ -132,7 +143,7 @@ cargo run --release -p probe -- neighbours
 | [`crates/bench`](crates/bench) | the storage benchmark: a catalog's real batches replayed into each storage implementation |
 | [`crates/measure`](crates/measure) | latency histogram and seeded randomness shared by the probe and the benchmark |
 | [`sdk/go`](sdk/go), [`sdk/ts`](sdk/ts) | client libraries |
-| [`apps/demo-store`](apps/demo-store) | the demo store (Next.js): two stores, each with its own catalog and attributes |
+| [`apps/demo-store`](apps/demo-store) | the demo store (Next.js): two stores, each with its own catalog and attributes, and a page that puts it side by side with the typical stack |
 
 ## What it is not
 

@@ -125,6 +125,56 @@ const slug = (text: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
 
+/** A product as a catalog plans it, before it is written anywhere. */
+export interface Planned {
+  id: string;
+  status: "active" | "draft";
+  title: string;
+  description: string;
+  category: string;
+  rank: number;
+  /** The product attribute's value. */
+  value: string;
+  variants: { sku: string; size: string; price: number; stock: number }[];
+  /** The products its related block shows, by position. */
+  related: { product: string; position: number }[];
+}
+
+/**
+ * Every product of `catalog`, in order. The last of each family is a
+ * draft; every fourth variant is out of stock; each product's related
+ * block shows the next two of its family.
+ */
+export function plan(catalog: Catalog = roupas): Planned[] {
+  const products: Planned[] = [];
+  let n = 0;
+  for (const family of catalog.families) {
+    const ids = family.items.map((item) => slug(`${family.noun} ${item}`));
+    family.items.forEach((item, i) => {
+      const id = ids[i]!;
+      const value = catalog.values[(n + i) % catalog.values.length]!;
+      products.push({
+        id,
+        status: i === family.items.length - 1 ? "draft" : "active",
+        title: `${family.noun} ${item}`,
+        description: `${family.noun} ${item}, ${catalog.describe(value)}.`,
+        category: family.category,
+        rank: i,
+        value,
+        variants: family.sizes.map((size, s) => ({
+          sku: `${id}-${slug(size)}`,
+          size,
+          price: family.price + i * 1000,
+          stock: (i + s) % 4 === 0 ? 0 : 5 + i,
+        })),
+        related: [1, 2].map((offset) => ({ product: ids[(i + offset) % ids.length]!, position: offset })),
+      });
+    });
+    n += family.items.length;
+  }
+  return products;
+}
+
 /** Loads `catalog` into `store`, which must be empty; returns its product count. */
 export async function seed(store: Store, catalog: Catalog = roupas): Promise<number> {
   const { families, values, variantAttribute, productAttribute } = catalog;
@@ -135,38 +185,71 @@ export async function seed(store: Store, catalog: Catalog = roupas): Promise<num
     ...values.map((value) => op.addEnumValue(productAttribute, value)),
     ...catalog.categories.map((category) => op.putCategory(category)),
   ];
-  const related: Op[] = [];
-  let n = 0;
-  for (const family of families) {
-    const ids = family.items.map((item) => slug(`${family.noun} ${item}`));
-    family.items.forEach((item, i) => {
-      const id = ids[i]!;
-      const value = values[(n + i) % values.length]!;
-      ops.push(
-        op.upsertProduct({
-          id,
-          status: i === family.items.length - 1 ? "draft" : "active",
-          title: `${family.noun} ${item}`,
-          description: `${family.noun} ${item}, ${catalog.describe(value)}.`,
-          attributes: { [productAttribute]: { kind: "enum", value } },
-          variants: family.sizes.map((size) => ({
-            sku: `${id}-${slug(size)}`,
-            attributes: { [variantAttribute]: { kind: "enum", value: size } },
-            price: brl(family.price + i * 1000),
-          })),
-        }),
-        ...family.sizes.map((size, s) => op.adjustStock(`${id}-${slug(size)}`, (i + s) % 4 === 0 ? 0 : 5 + i)),
-        op.linkCategory(id, family.category, i),
-      );
-      for (const offset of [1, 2]) {
-        related.push(op.linkRelated(id, ids[(i + offset) % ids.length]!, offset));
-      }
-    });
-    n += family.items.length;
+  const products = plan(catalog);
+  for (const p of products) {
+    ops.push(
+      op.upsertProduct({
+        id: p.id,
+        status: p.status,
+        title: p.title,
+        description: p.description,
+        attributes: { [productAttribute]: { kind: "enum", value: p.value } },
+        variants: p.variants.map((v) => ({
+          sku: v.sku,
+          attributes: { [variantAttribute]: { kind: "enum", value: v.size } },
+          price: brl(v.price),
+        })),
+      }),
+      ...p.variants.map((v) => op.adjustStock(v.sku, v.stock)),
+      op.linkCategory(p.id, p.category, p.rank),
+    );
   }
-  ops.push(...related);
+  for (const p of products) {
+    ops.push(...p.related.map((r) => op.linkRelated(p.id, r.product, r.position)));
+  }
   for (let at = 0; at < ops.length; at += 64) {
     await store.apply(`seed-${at}`, ...ops.slice(at, at + 64));
   }
-  return n;
+  return products.length;
+}
+
+/**
+ * `catalog` as a catalog file (`crates/stack/src/file.rs`): one JSON
+ * object per line, the file both systems of the side-by-side demo are
+ * loaded from — the engine with `compare load-engine`, the stack with
+ * `stack/run.sh load`.
+ */
+export function catalogFile(catalog: Catalog = roupas): string {
+  const { families, values, variantAttribute, productAttribute } = catalog;
+  const sizes = [...new Set(families.flatMap((f) => f.sizes))];
+  const lines: object[] = [
+    { kind: "attribute", name: productAttribute, type: "enum", values },
+    { kind: "attribute", name: variantAttribute, type: "enum", values: sizes },
+    ...catalog.categories.map((c) => ({
+      kind: "category",
+      id: c.id,
+      name: c.name,
+      slug: c.slug,
+      parent: c.parent ?? null,
+      rank: c.rank,
+    })),
+    ...plan(catalog).map((p) => ({
+      kind: "product",
+      id: p.id,
+      status: p.status,
+      title: p.title,
+      description: p.description,
+      attributes: { [productAttribute]: p.value },
+      variants: p.variants.map((v) => ({
+        sku: v.sku,
+        attributes: { [variantAttribute]: v.size },
+        price_minor: v.price,
+        currency: "BRL",
+        stock: v.stock,
+      })),
+      categories: [{ category: p.category, rank: p.rank }],
+      related: p.related,
+    })),
+  ];
+  return lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
 }

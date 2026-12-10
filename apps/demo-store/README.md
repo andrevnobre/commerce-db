@@ -48,3 +48,44 @@ The browser talks to Next, and Next to commerce-db through the SDK: the
 browser never talks to the engine (`docs/design.md` §7). Each visitor's
 latest write version is kept in a cookie and sent with every read, so a
 page loaded after a write always shows it.
+
+## Side by side
+
+`/side-by-side` puts the same price change on two backends: commerce-db,
+and the typical stack the [comparison benchmark](../../docs/benchmarks.md)
+measures (Postgres, Redis, Debezium, Kafka, a sync worker and
+Elasticsearch). The stack is reached through `stack serve`, which runs the
+same backend code the benchmark runs, over HTTP.
+
+![One price change sent to commerce-db and to the typical stack: every engine surface shows it at the first read; the stack's search and facets about a second later](../../docs/images/side-by-side.gif)
+
+The page shows five places that hold the price, on each side:
+
+- the product page;
+- its card in the category listing;
+- its card in another product's related block;
+- its card in a search for its title;
+- the category's facet count at the new price.
+
+Each side is read about every 100 ms, as another shopper would read it.
+Each place turns green when it shows the new price, with how long after
+that side's acknowledgement.
+
+```sh
+apps/demo-store/side-by-side.sh          # or: side-by-side.sh median
+# then http://localhost:3000/side-by-side
+```
+
+The script needs Docker, Rust and Node. It builds the binaries and starts
+the stack afresh: anything it held is deleted. It writes this store's
+clothes catalog as a catalog file (`npm run catalog-file`) and loads it
+into both systems. The engine runs on 127.0.0.1:50052, with its data in a
+temporary directory. Before the store starts, the script checks that the
+two systems give the same answers (`compare agree`).
+
+The stack's policy is `tuned` by default: a price change deletes the
+product page, its listings and every related block that shows it. With
+`median`, the change deletes only the page, as most shops do. Listings
+and related blocks then keep the old price until their 5-minute TTL runs
+out. While the demo runs, `npm run record` records
+`docs/images/side-by-side.gif` again.

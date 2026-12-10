@@ -6,20 +6,29 @@
 //! stack sync --postgres URL --kafka HOSTS --elasticsearch URL
 //!            [--group G] [--topic-prefix P] [--index I] [--max-batch N]
 //! stack wait-indexed --elasticsearch URL --count N [--index I] [--timeout SECONDS]
+//! stack serve [--listen ADDR] [--policy median|tuned] [--ttl SECONDS]
+//!             [--postgres URL] [--redis URL] [--elasticsearch URL]
 //! ```
+//!
+//! `serve` answers the storefront backend's calls over HTTP
+//! ([`stack::serve`]); by default it listens on 127.0.0.1:8090 and reaches
+//! the stack as `stack/run.sh` starts it.
 
 use std::io::{BufReader, stdin, stdout};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::time::Duration;
 
-use stack::{export, file, load, sync};
+use stack::app::{self, App, Policy};
+use stack::{export, file, load, serve, sync};
 
 const USAGE: &str = "usage: stack export [--products N] [--per-category N] [--seed N]
        stack load --postgres URL [FILE]
        stack sync --postgres URL --kafka HOSTS --elasticsearch URL [--group G] \
 [--topic-prefix P] [--index I] [--max-batch N]
-       stack wait-indexed --elasticsearch URL --count N [--index I] [--timeout SECONDS]";
+       stack wait-indexed --elasticsearch URL --count N [--index I] [--timeout SECONDS]
+       stack serve [--listen ADDR] [--policy median|tuned] [--ttl SECONDS] [--postgres URL] \
+[--redis URL] [--elasticsearch URL]";
 
 fn main() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -163,6 +172,30 @@ async fn main_with(args: Vec<String>) -> Result<(), String> {
                 took.as_secs_f64()
             );
             Ok(())
+        }
+        "serve" => {
+            let policy = match args.take("policy").as_deref() {
+                None | Some("tuned") => Policy::Tuned,
+                Some("median") => Policy::Median,
+                Some(other) => return Err(format!("--policy: median or tuned, not {other}")),
+            };
+            let mut config = app::Config::local(policy);
+            config.ttl = Duration::from_secs(args.number("ttl", config.ttl.as_secs())?);
+            if let Some(url) = args.take("postgres") {
+                config.postgres = url;
+            }
+            if let Some(url) = args.take("redis") {
+                config.redis = url;
+            }
+            if let Some(url) = args.take("elasticsearch") {
+                config.elasticsearch = url;
+            }
+            let listen = args
+                .take("listen")
+                .unwrap_or_else(|| "127.0.0.1:8090".into());
+            args.done()?;
+            let app = App::connect(config).await.map_err(|e| e.to_string())?;
+            serve::serve(app, &listen).await.map_err(|e| e.to_string())
         }
         _ => Err(format!("unknown command {command}\n{USAGE}")),
     }

@@ -17,7 +17,7 @@ app ──write──▶ Postgres ──WAL──▶ Debezium ──▶ Kafka �
   changes, reads the touched products from Postgres, and sends their
   documents to **Elasticsearch**, which serves search and facet counts.
 - **Redis** caches product pages, category listings and related blocks
-  for the app (the app's side arrives in #120).
+  for the app.
 
 Every setting and its source: [SETTINGS.md](SETTINGS.md).
 
@@ -65,3 +65,15 @@ Every run needs a freshly loaded stack (`./run.sh down`, `up`, `load`),
 because a run changes prices. To check that the engine and the stack give
 the same answers, load the benchmark catalog into both and run
 `compare agree --tenant T FILE`.
+
+## Over HTTP
+
+`stack serve` puts the same backend behind a small HTTP server
+([`crates/stack/src/serve.rs`](../crates/stack/src/serve.rs)), on
+127.0.0.1:8090 by default. The side-by-side page of the
+[demo store](../apps/demo-store#side-by-side) calls it:
+
+```sh
+../target/release/stack serve --policy tuned     # or median; --ttl SECONDS
+curl localhost:8090/products/camiseta-basica
+```

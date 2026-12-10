@@ -88,6 +88,16 @@ SDKs without notice: nothing here is for production yet.
   healthcheck goes over TCP, so it no longer passes during the image's
   initialisation. Debezium's image is pinned to its current digest,
   after quay.io pushed the tag again (#126).
+- The side-by-side demo: `/side-by-side` in the demo store sends one
+  price change to the engine and to the typical stack. It then shows,
+  on each side, when the page, listing, related block, search and facet
+  counts first show the new price. `stack serve` puts the stack's
+  backend (`stack::app`) behind HTTP. `npm run catalog-file` writes the
+  demo store's catalog as a catalog file for both systems.
+  `apps/demo-store/side-by-side.sh [tuned|median]` starts everything
+  with one command and checks the two agree first. `npm run record`
+  records `docs/images/side-by-side.gif` with headless Chrome and
+  ffmpeg (#127).
 
 ## v0.5.0 — 2026-12-07
 

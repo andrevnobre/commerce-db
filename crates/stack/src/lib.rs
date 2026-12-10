@@ -9,7 +9,8 @@
 //! - [`load`]: the file loaded into Postgres;
 //! - [`sync`]: the worker that keeps Elasticsearch following Postgres;
 //! - [`app`]: the storefront backend: cache-aside reads, searches, and
-//!   price changes that delete cached answers.
+//!   price changes that delete cached answers;
+//! - [`serve`]: that backend over HTTP, for the side-by-side demo.
 //!
 //! [`sync`] and [`app`] are the glue code a team writes, and the
 //! comparison counts.
@@ -19,6 +20,7 @@ pub mod doc;
 pub mod export;
 pub mod file;
 pub mod load;
+pub mod serve;
 pub mod sync;
 
 #[cfg(test)]
