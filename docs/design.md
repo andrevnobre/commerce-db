@@ -4472,7 +4472,9 @@ What it found:
 - **The engine's write path is now the clearest loss.** One write at a
   time takes 3.4 ms against Postgres's 1.4–2.2 ms, on the same disk.
   Under load the engine stays at about 350 a second, against
-  3,900–4,500, and that is the peak's whole story (#136).
+  3,900–4,500, and that is the peak's whole story (#136). (Fixed by
+  #136: rerun, 3,700–3,900 a second, and the engine keeps up with the
+  peak. One write alone still takes 3.4 ms.)
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
   8 cores, against Elasticsearch's 3,400–9,000 (#139).
 

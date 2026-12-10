@@ -13,8 +13,11 @@ SDKs without notice: nothing here is for production yet.
   different tenants already did (#88). On a laptop, one tenant's price
   changes went from about 350 a second to about 7,000 at 64 clients,
   and the #121 peak (500 a second) is acknowledged at p99 10–13 ms
-  instead of falling 2–12 s behind. The published Linux tables predate
-  this (`docs/benchmarks.md`, *One tenant's write ceiling*).
+  instead of falling 2–12 s behind. Rerun on the comparison's Linux
+  machine, one tenant takes 3,700–3,900 writes a second (about 350
+  before; the tuned stack 3,900), and the peak is acknowledged at p50
+  6.0 ms and p99 22 ms instead of 14 s and 46 s, as the stack does
+  (`docs/benchmarks.md`, *One tenant's write ceiling*).
 - `storage`: `Storage::submit` puts a batch in line and returns a
   `Pending`, durable once `Pending::wait` returns. A batch can be
   chained to an earlier one (`Link`): it is written only if that one

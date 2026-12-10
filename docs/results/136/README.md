@@ -1,4 +1,4 @@
-# #136 runs: one tenant's write ceiling, on the Mac
+# #136 runs: one tenant's write ceiling
 
 The raw reports behind [One tenant's write ceiling, 2026-12-10](../../benchmarks.md#one-tenants-write-ceiling-2026-12-10-136).
 
@@ -20,4 +20,10 @@ Each holds, three runs each:
 `ceiling.sh BIN_DIR OUT_DIR` expects `probe.jsonl` (from `compare
 export`) next to itself, and uses that directory for the engine's data.
 
-The published Linux tables (`../m6/linux/`) predate #136.
+`linux/`: the engine's units of the published comparison, rerun after
+#136 on the same kind of machine (an AWS `c7g.4xlarge`, same kernel,
+another instance) at commit `090605b`, by `crates/compare/linux/aws.sh`
+with `UNITS` set to the engine's runs only: write-to-visible, the peak,
+the restart, speed, and resources. `machine.txt` and `runs.log` say
+where and when. The stack was not rerun; its numbers stay those of
+`../m6/linux/`, which hold the engine's runs before #136.

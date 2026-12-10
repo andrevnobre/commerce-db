@@ -701,10 +701,59 @@ counted from when each write was due:
   its own sync. The gain is in writes that overlap.
 - **The ceiling is now the work, and 64 clients find it.** At 256 the
   rate drops a little and the latency grows with the queue.
-- **The Linux tables of the comparison predate this.** There, the
-  engine took about 350 writes a second on one tenant against the
-  stack's 3,900–4,500, and fell 14 s behind at the peak. Those tables
-  are rerun with the next published batch, not edited by hand.
+
+**On Linux**, the engine's units of the comparison were rerun after
+#136 on the same kind of machine ([the Linux
+machine](#the-machine-2026-12-10-126): a `c7g.4xlarge`, same kernel,
+another instance), at commit `090605b`. The stack was not rerun. Raw
+reports in [`results/136/linux/`](results/136/linux/); before is
+v0.6.0's, in [`results/m6/linux/`](results/m6/linux/). Three runs each,
+min–max.
+
+Price changes on one tenant, a second (p50 / p99):
+
+| clients | v0.6.0 | after #136 | stack, tuned (v0.6.0) |
+|---|---|---|---|
+| 1 | 289–291 (3.4–3.5 / 3.7 ms) | 302–321 (3.3–3.4 / 3.7–3.8 ms) | 435–440 (2.2 ms) |
+| 4 | 328–329 (12 / 15 ms) | 673–678 (6.0–6.1 / 6.8–7.2 ms) | |
+| 16 | 348–351 (46 / 51 ms) | 2,190–2,202 (7.7 / 10.0–10.5 ms) | 3.2k (4.8 ms) |
+| 64 | 349–352 (183 / 190–193 ms) | **3,746–3,910** (15.4–15.7 / 29–30 ms) | |
+| 256 | 348–350 (730–734 / 772–784 ms) | 3,443–3,487 (72–74 / 140–149 ms) | 3.9k (60–68 ms) |
+
+The sale-like peak (500 a second for a minute, 8 writers), counted
+from when each write was due:
+
+| | | v0.6.0 | after #136 | stack, tuned (v0.6.0) |
+|---|---|---|---|---|
+| acknowledgement | p50 | 14 s | **6.0 ms** | 6.0–6.1 ms |
+| | p90 | 40–41 s | 11.3–11.4 ms | 11–12 ms |
+| | p99 | 46 s | 21.8–22.5 ms | 21–25 ms |
+| page, listing, related | p50 | 14 s | 6.9–8.1 ms | 7.8–9.2 ms |
+| | p99 | 46 s | 22.9–24.9 ms | 24–29 ms |
+| search, facets | p50 | 14 s | 7.1–9.0 ms | 1.08–1.18 s |
+| | p99 | 46 s | 23.1–26.7 ms | 2.14–2.75 s |
+| stale reads after an ack | | 0 | 0 | 32 % of reads |
+
+- **One tenant now takes about 3,800 writes a second on Linux**, 11
+  times v0.6.0, and in reach of the tuned stack's 3,900. The Mac's
+  7,000 does not carry over: a Graviton3 core does the work under the
+  lock more slowly, as it does a search.
+- **The engine keeps up with the peak**, as the stack does, and shows
+  each write everywhere at its acknowledgement: no stale read in about
+  0.8 million reads a run.
+- **Nothing else moved.** Write-to-visible at 50 a second, read speed
+  warm and cold, memory, CPU and disk are within a few percent of
+  v0.6.0, reads slightly faster on this instance.
+- **The restart**: the container was back in 261–275 ms and no read
+  was stale, as before. In one run of three, the client's last failed
+  call came 1.23 s after the kill, not 0.27 s, so the window's writes
+  showed after 1.5 s. The calls failed at the kill and again about 1.2
+  s later, with none between, while the engine was already serving. That
+  points at the client's reconnection, not the engine's recovery: a
+  connection attempt lost while the container was down is retried by
+  TCP after 1 s. It was not traced further.
+- The comparison's tables are v0.6.0's. [The comparison](comparison.md)
+  marks the rows this changes.
 
 ## Registered shapes
 
@@ -1038,7 +1087,8 @@ above. Three runs each:
   tenant*), and they hold it through the disk's sync, so no two writes
   share a sync. §17 already noted that this sustains "a few hundred
   writes a second". #136 is the work to lift it. (It did, after these
-  runs: see [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136).)
+  runs: rerun on Linux, the engine keeps up, with an acknowledgement
+  p50 of 6.0 ms and p99 of 22 ms; see [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136).)
 - **On the Mac**, both fell behind, and the engine's three runs
   disagreed (p50 12 ms, 55 ms and 2.65 s). The stack's p90 there was
   5.3–5.7 s: Docker Desktop's VM. On Linux the stack keeps up, and the
@@ -1256,7 +1306,8 @@ Where the engine loses, plainly:
   writes in one flush, and the stack reaches 3,900–4,500 a second. A
   tenant's writes take its lock one at a time and hold it through the
   sync, so no two of them share one (the peak in #121, and #136; since
-  fixed on `main`, see [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136)).
+  fixed: rerun on Linux, 3,700–3,900 a second at 64 clients, see
+  [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136)).
 - **One write at a time, the engine is slower too: 3.4 ms against 2.2
   and 1.4 ms.** The disk is the same now. On the Mac, the engine's sync
   was macOS's `F_FULLFSYNC`, which empties the drive's whole cache. So
