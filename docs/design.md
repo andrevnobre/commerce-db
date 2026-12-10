@@ -2703,18 +2703,24 @@ enums, would make a range the union of hundreds of lists. Four decisions:
    exact at a fixed cost, but a price change rewrites a block per bit that
    flips, on the write this project makes most, and every query reads all
    the slices.
-2. **Bands at the 1-2-5 series, fixed.** Boundaries at 1, 2, 5, 10, 20,
-   50, … of the stored integer, mirrored for negatives, with zero a band
-   of its own. Scales are powers of ten, so the series is the same in a
-   price's cents or a weight's grams: 5000 is R$ 50.00 and 200 at scale 2
-   is 2 kg. Three bands a decade keep wide queries to a few unions, and a
-   fixed series means nothing to configure and nothing to rebuild when a
-   store changes its mind. The bands a storefront shows are a query
-   parameter of the facets (#49), not the index's: any boundary is whole
-   bands plus a scan at the ends. A finer series, such as the ten-step
-   R10, would make edge scans about three times smaller at the cost of
-   more unions and more band crossings; it is a local change, if #49
-   measures edge scans as the cost.
+2. **Bands at every number of two significant digits, fixed** (since
+   #139; the 1-2-5 series before). Boundaries at 1, 2, …, 9, 10, 11, …,
+   99, 100, 110, …, 990, 1000, 1100, … of the stored integer, mirrored
+   for negatives, with zero a band of its own: 9 bands below 10, then 90
+   a decade. Scales are powers of ten, so the series is the same in a
+   price's cents or a weight's grams. A fixed series means nothing to
+   configure and nothing to rebuild when a store changes its mind. The
+   bands a storefront shows are a query parameter of the facets (#49),
+   not the index's: any boundary is whole bands plus a scan at the ends.
+   Shops cut at round numbers (R$ 50, 150, 250, 400), and each of those
+   is an edge here, so their filters and facet bands are sets alone.
+   With 1-2-5, R$ 200–400 sat inside one band, 200–499.99, and every
+   facet count scanned that band for the whole shop: 62 % of the
+   benchmark catalog's prices, to count one category's 84 variants
+   (#139). Where an edge is not on the series, the scan is of a band
+   1/90th of a decade wide, so the worst case shrank too. The cost: a
+   price change crosses an edge more often (each crossing rewrites two
+   band blocks), and a wide query unions more lists, read in one scan.
 3. **A price is a variant's, in its currency.** The currency is in the
    key and a query names one, so R$ 50 is never compared with US$ 50;
    unpriced variants are in no range. A price is matched on the variant,
@@ -2738,6 +2744,61 @@ only by the brute force.
 
 Measured with the probe, alternating builds, the median acknowledgement
 went from 28 µs to 29–30 µs.
+
+### Where search and facet counts spend their time (#139)
+
+The comparison (#123) left the engine at 1,400 facet counts and 1,600
+searches a second on the Linux machine, where Elasticsearch did
+3,400–9,000. A profile on a laptop had put most of the waiting on the
+block cache's shard locks, and #139 was opened for that. Measured
+first (laptop, 2026-12-10, the engine alone):
+
+- 256 shards instead of 16 changed nothing, and hits under a read lock
+  with no LRU update — the best a cache fix could do — gained 0–6 %.
+- The server used 11 of 12 cores. #123 had seen 4–5 because the stack's
+  Docker VM shared the laptop. With every core busy, a thread waiting
+  for a lock would wait for a core anyway: the lock was where the queue
+  showed, not what limited it.
+- Throughput was cores ÷ CPU per request: on Linux, 8 cores ÷ 5.7 ms
+  per facet count = 1,400 a second, the measured ceiling.
+
+So #139 became "less CPU per request". Five decisions:
+
+1. **The block cache stays as it is.** The measurement above is the
+   reason; a CLOCK cache with read-locked hits is more code for at most
+   6 %.
+2. **Finer bands, not a smarter scan.** About 85 % of a facet count was
+   the price bands' edge scans (*Range filters*, decision 2). Reading
+   the values of only the category's documents from their products,
+   when that reads fewer keys than the band, was tried first: +36 %,
+   and slower than the scan for wide categories, as reaching a product
+   is a seek in every table. Bands at two significant digits made the
+   benchmark's edges whole bands: +160 %, and the per-product read then
+   added nothing, so it was dropped. Per-document values kept apart
+   (Lucene's doc values) would be the general answer, for edges off the
+   series too; at a band 1/90th of a decade wide, they are not needed
+   yet.
+3. **The layout change is refused, not migrated.** A tenant record
+   carries `index_format` (0 before #139, 1 since); the server refuses
+   to open a directory with an older tenant and says to load the data
+   again. Old band lists would answer for the wrong bounds without an
+   error, so silence was not an option. A rebuild on open would be code
+   that runs once per user, as decided for v0.2.0's format (*Storage*);
+   the project is pre-1.0 and its one store is seeded by a script.
+4. **A card reads a summary, not a product.** Search, listings and
+   related blocks built each card from a whole product: every key of its
+   family, the names of every attribute value, a record per category and
+   a header per related product — to show a title, a lowest price and
+   whether it can be bought. `Reader::summary` reads the family once and
+   decodes only the header and the variants. Free cards would have made
+   search 3 times faster; the summary gave 5–15 %, and cold listings
+   and related blocks 20–40 %, because what is left is the scan itself.
+5. **What is left is the storage's cursor.** Positioning a cursor in a
+   table decodes the whole block into a vector of entries, in every
+   table of the scan, to read one or two keys; a search pays it for the
+   postings of each word and for each of its 24 cards. Decoding lazily
+   from the nearest restart point, as LevelDB's block iterator does, is
+   the next step, measured but not built here.
 
 ### Facet counts
 
@@ -2776,8 +2837,9 @@ each value of each facet. Five decisions:
 4. **Band boundaries come with the request.** `price: [5000, 10000,
    20000]` gives "up to R$ 49.99", "R$ 50–99.99", … Each band is whole
    index bands plus the scans at its ends (*Range filters*), so any
-   boundaries work, and boundaries on the 1-2-5 series cost no scan at
-   all. The index's own bands would have fixed the store's choice of
+   boundaries work, and boundaries on the index's series (every number
+   of two significant digits, since #139) cost no scan at all. The
+   index's own bands would have fixed the store's choice of
    bands to the series.
 5. **Computed per request, never kept.** An answer depends on every
    product in the category's subtree; kept, it would need either a tag
@@ -4337,7 +4399,10 @@ What it found:
   counts. The engine's searches and counts stop at about 2,500 a second
   with most cores idle: a profile puts the waiting on the storage's
   block cache, whose hits each take a shard's lock to update the LRU
-  order, while the hot blocks share a few of its 16 shards.
+  order, while the hot blocks share a few of its 16 shards. (#139
+  measured otherwise: alone, the engine used 11 of 12 cores, and the
+  limit was the CPU per request, not the locks; see *Where search and
+  facet counts spend their time*.)
 - The engine's writes stay near 330–400 a second at any number of
   clients, while Postgres groups commits: a tenant's lock is held
   through the sync (#136).
@@ -4476,7 +4541,9 @@ What it found:
   #136: rerun, 3,700–3,900 a second, and the engine keeps up with the
   peak. One write alone still takes 3.4 ms.)
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
-  8 cores, against Elasticsearch's 3,400–9,000 (#139).
+  8 cores, against Elasticsearch's 3,400–9,000 (#139). (#139: the CPU
+  per request, not the block cache's locks; facet counts 2.4–3 times
+  cheaper on the laptop, search 5–15 %. Not rerun on Linux.)
 
 ### The side-by-side demo
 

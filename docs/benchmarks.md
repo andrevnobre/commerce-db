@@ -755,6 +755,75 @@ from when each write was due:
 - The comparison's tables are v0.6.0's. [The comparison](comparison.md)
   marks the rows this changes.
 
+### Search and facet counts, 2026-12-10 (#139)
+
+The comparison left the engine at 1,400 facet counts and 1,600 searches
+a second on Linux (#123). #139 was opened for the block cache's locks,
+which a profile showed most threads waiting on. Measured first, on the
+laptop with the engine alone, the locks were not the limit:
+
+| | facets, 1 client | facets, most | search, 1 client | search, most |
+|---|---|---|---|---|
+| `main` | 2.61 ms | 2,668/s | 2.41 ms | 2,094/s |
+| 256 shards instead of 16 | 2.62 ms | 2,651/s | 2.51 ms | 2,043/s |
+| hits under a read lock, no LRU update | 2.65 ms | 2,696/s | 2.39 ms | 2,225/s |
+
+The last row is the best any cache fix could do, and it gains 0–6 %.
+The server used 11 of the 12 cores: the threads queued at the cache
+because that is where they queue, and would have queued for a core
+without it. On Linux, 8 cores ÷ 5.7 ms of CPU per facet count is 1,400
+a second, the measured ceiling. So #139 cut the CPU per request
+([design §14](design.md#where-search-and-facet-counts-spend-their-time-139)):
+
+- **Price bands at two significant digits.** 85 % of a facet count was
+  scanning the price keys of the whole shop at the benchmark's band
+  edges (R$ 200 and R$ 400 fell inside one band of the 1-2-5 series):
+  12,853 keys to count one category's 84 variants. Now every round
+  price is an edge of the index's bands.
+- **Cards from a summary.** A search, listing or related card read the
+  whole product (names of every attribute value, every category, the
+  related products' headers) to show a title, a price and whether it
+  can be bought.
+
+MacBook Pro (M3 Pro, macOS, internal SSD), the engine run natively and
+alone, the benchmark catalog. Before is `main` at `893e162`, after is
+the #139 branch, alternating, three runs each, min–max
+(`docs/results/139/speed.sh`):
+
+| warm | before, a second | before p99 | after, a second | after p99 |
+|---|---|---|---|---|
+| facets, 1 client | 370–378 | 2.9–3.6 ms | **867–919** | 1.3 ms |
+| facets, 64 clients | 2,364–2,634 | 108–133 ms | **7,291–7,894** | 17–23 ms |
+| facets, most (256) | 2,377–2,775 | 240–258 ms | **7,919–7,991** | 58–59 ms |
+| search, 1 client | 417–419 | 2.7–2.9 ms | 471–485 | 2.5 ms |
+| search, most (64) | 2,004–2,050 | 114–122 ms | 2,094–2,121 | 138–151 ms |
+
+| cold | before, a second | after, a second |
+|---|---|---|
+| listing, 1 client (p50) | 670–756 (1.4–1.5 ms) | 825–925 (1.1–1.2 ms) |
+| listing, most | 2,732–3,011 (256) | 3,247–3,848 (256) |
+| related, most | 19,225–20,440 (64) | 25,221–28,261 (256) |
+
+- **Facet counts are 2.4–3 times faster**, alone and under load, and
+  their p99 at 64 clients fell from over 100 ms to about 20 ms.
+- **Search gained only 5–15 %.** Free cards would have made it 3 times
+  faster (measured with cards left empty); the summary removed the
+  names and the extra records, but each card still costs a scan, and
+  each scan positions a cursor in every table, which decodes a whole
+  block to read one key. That decode is the next cost, for search and
+  for cold reads alike.
+- **Cold listings and related blocks gained 20–40 %**, from the summary.
+- **Warm pages, listings and related blocks did not move** (kept
+  answers read no products), **nor did price changes**, although a
+  price now crosses a band edge more often. One `main` run had a slow
+  minute on warm pages and listings, which widens the before ranges in
+  the raw reports; the other two match after.
+- **A data directory written before #139 is refused**: the band lists
+  changed, so load the data again.
+
+The comparison's tables are v0.6.0's, from Linux; this was not rerun
+there.
+
 ## Registered shapes
 
 ### Cost, estimated and measured, 2026-12-07 (#106)
@@ -1301,6 +1370,12 @@ Where the engine loses, plainly:
     takes its shard's lock to move the block in the LRU order.
   - The hot blocks (the same postings for many searches) sit on a few
     shards (#139).
+  - **#139 measured otherwise.** The engine had been sharing the Mac
+    with the stack's Docker VM. Alone, it used 11 of 12 cores, and the
+    best a cache fix could do gained 0–6 %. The ceiling is the CPU per
+    request: 8 cores ÷ 5.7 ms is the 1,400 a second here. #139 made facet
+    counts 2.4–3 times cheaper on the Mac; see
+    [Search and facet counts](#search-and-facet-counts-2026-12-10-139).
 - **Writes: the engine does not get faster with more clients.** It
   stays near 350 a second. With more clients, Postgres commits several
   writes in one flush, and the stack reaches 3,900–4,500 a second. A
