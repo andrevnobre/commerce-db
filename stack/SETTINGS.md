@@ -27,7 +27,7 @@ Latest stable release of each on 2026-12-08, pinned by digest in
 | Redis | 8.12.1 |
 | Elasticsearch | 9.6.0 |
 | Kafka | 4.4.0, one node, KRaft (no ZooKeeper) |
-| Debezium (Kafka Connect) | 3.7.1.Final (the tag was pushed again after 2026-12-08 and the first image deleted from quay.io; pinned again on 2026-12-09, same version) |
+| Debezium (Kafka Connect) | 3.7.1.Final (quay.io pushes this tag again and deletes the image it replaces, so a pinned digest stops resolving: pinned again on 2026-12-09 and on 2026-12-10, same version each time) |
 
 ## Postgres
 
