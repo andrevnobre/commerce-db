@@ -14,7 +14,8 @@ use crate::attributes::{AttributeNames, dangling};
 use crate::catalog::{Reader, Tx, View, check_name};
 use crate::layout::{self, ProductKey};
 use crate::model::{
-    MAX_RELATED, Membership, OpResult, Price, Product, ProductInput, Status, Variant,
+    MAX_RELATED, Membership, OpResult, Price, Product, ProductInput, ProductSummary, Status,
+    Variant, VariantSummary,
 };
 use crate::record::RecordType;
 use crate::{Catalog, Error, Result, stored};
@@ -161,6 +162,61 @@ impl<Sn: Snapshot> Reader<Sn> {
             variants: variants.into_values().collect(),
             categories,
             related: related.into_iter().map(|(_, id)| id).collect(),
+        }))
+    }
+
+    /// Reads what a product card shows, from one scan of the product's
+    /// keys: no attribute names, categories or related products are looked
+    /// up.
+    pub fn summary(&self, external_id: &str) -> Result<Option<ProductSummary>> {
+        let view = &self.view;
+        let tenant = view.tenant();
+        let Some(product) = view.product_id(external_id)? else {
+            return Ok(None);
+        };
+        let mut header = None;
+        let mut variants: BTreeMap<u64, VariantSummary> = BTreeMap::new();
+        let missing = |key: &[u8]| Error::Corruption(format!("key {key:02X?} has no variant"));
+        for (key, value) in view.scan(&layout::product_family(tenant, product))? {
+            match ProductKey::decode(tenant, product, &key)? {
+                ProductKey::Header => {
+                    header = Some(stored::decode::<stored::ProductHeader>(&value)?);
+                }
+                ProductKey::Variant(v) => {
+                    variants.insert(
+                        v,
+                        VariantSummary {
+                            price: None,
+                            stock: 0,
+                            available: true,
+                        },
+                    );
+                }
+                ProductKey::Price(v) => {
+                    let price: stored::Price = stored::decode(&value)?;
+                    variants.get_mut(&v).ok_or_else(|| missing(&key))?.price = Some(Price {
+                        amount_minor: price.amount_minor,
+                        currency: price.currency,
+                    });
+                }
+                ProductKey::Stock(v) => {
+                    let stock: stored::Stock = stored::decode(&value)?;
+                    variants.get_mut(&v).ok_or_else(|| missing(&key))?.stock = stock.quantity;
+                }
+                ProductKey::Availability(v) => {
+                    let availability: stored::Availability = stored::decode(&value)?;
+                    variants.get_mut(&v).ok_or_else(|| missing(&key))?.available =
+                        availability.available;
+                }
+                ProductKey::Category(_) | ProductKey::Related(_) => {}
+            }
+        }
+        let header = header.ok_or_else(|| dangling("product", external_id))?;
+        Ok(Some(ProductSummary {
+            status: status(header.status())?,
+            external_id: header.external_id,
+            title: header.title,
+            variants: variants.into_values().collect(),
         }))
     }
 

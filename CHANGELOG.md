@@ -26,6 +26,25 @@ SDKs without notice: nothing here is for production yet.
   of its snapshot. The observer hears every write in the tenant's order,
   one at a time, no longer under the tenant's lock.
 
+### Search and facet counts (#139)
+- Facet counts are 2.4–3 times faster on a laptop (370 → about 900 a
+  second alone, about 2,600 → 7,300–8,000 under load, p99 at 64 clients
+  from over 100 ms to about 20 ms). The block cache's locks, blamed by
+  #123's profile, were measured not to be the limit: the CPU per
+  request was (`docs/benchmarks.md`, *Search and facet counts*).
+- `catalog`: range bands are cut at every number of two significant
+  digits (1, …, 9, 10, 11, …, 99, 100, 110, …), not at 1, 2, 5, 10, …,
+  so round price edges (R$ 150, 250, 400) are whole bands and a facet
+  count no longer scans the whole shop's prices.
+- `catalog`: `Reader::summary` reads what a card shows (title, status,
+  each variant's price, stock and availability) without attribute
+  names, categories or related products; search, listings and related
+  blocks build their cards from it. Search is 5–15 % faster, cold
+  listings and related blocks 20–40 %.
+- **Breaking:** a data directory with a tenant written before #139 is
+  refused on open (`index_format` on the tenant's record); load the data
+  again.
+
 ## v0.6.0 — 2026-12-10
 
 M6: the comparison against the typical stack. The same catalog, probes

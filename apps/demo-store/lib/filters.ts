@@ -20,7 +20,7 @@ export function valueFacets(schema: AttributeRecord[]): ValueFacet[] {
     .map((a) => ({ attribute: a.name, label: a.name.charAt(0).toUpperCase() + a.name.slice(1) }));
 }
 
-/** Where the price bands are cut, in centavos: values on the 1-2-5 series cost no scan. */
+/** Where the price bands are cut, in centavos: numbers of two significant digits are edges of the index's bands, so they cost no scan. */
 export const PRICE_BOUNDARIES = [5000, 10000, 20000];
 
 /** What to count: each facet's values, then the price bands. */

@@ -59,8 +59,8 @@ pub(crate) enum PostingKey {
         /// The category's id.
         category: u64,
     },
-    /// Documents whose `field` is in a band of the 1-2-5 series, see
-    /// [`ranges::band`].
+    /// Documents whose `field` is in a band of the two-significant-digit
+    /// series, see [`ranges::band`].
     Band {
         /// The price or integer attribute.
         field: Field,

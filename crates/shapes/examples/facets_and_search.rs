@@ -13,9 +13,9 @@
 //!
 //! Every query counts six facets: size, colour, material, vegan, weight
 //! bands and price bands. Price bands are cut at 50, 100 and 200 reais,
-//! values of the index's 1-2-5 series, so each is whole index bands. Weight
-//! bands are cut at 200 and 500, also in the series, except in the query
-//! that cuts them at 250, 500 and 750, whose edges are scanned.
+//! edges of the index's bands (every number of two significant digits), so
+//! each is whole index bands. Weight bands are cut at 200 and 500, or at
+//! 250, 500 and 750: also edges.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};

@@ -169,6 +169,33 @@ fn a_tenant_record_from_before_settings_reads_as_active() {
 }
 
 #[test]
+fn a_tenant_with_the_old_range_bands_is_refused_on_open() {
+    let catalog = Catalog::new(MemoryStorage::new());
+    catalog.create_tenant("new").unwrap();
+    catalog.check_index_format().unwrap();
+    let old = catalog.create_tenant("old").unwrap();
+    // As every version before #139 wrote it: no index format.
+    let mut record: stored::TenantRecord = catalog
+        .view(keys::Space::System)
+        .unwrap()
+        .get(&layout::tenant(old))
+        .unwrap()
+        .unwrap();
+    record.index_format = 0;
+    let mut batch = storage::WriteBatch::new();
+    batch
+        .put(layout::tenant(old), prost::Message::encode_to_vec(&record))
+        .unwrap();
+    catalog.storage().write(batch).unwrap();
+    match catalog.check_index_format() {
+        Err(Error::Invalid(message)) => {
+            assert!(message.contains("\"old\"") && message.contains("load the data again"));
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
 fn tenant_settings_survive_a_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let set = TenantSettings {
@@ -386,6 +413,29 @@ fn prices_and_stock_are_per_variant() {
     assert_eq!(product.variants[1].price, Some(brl(4990)));
     assert_eq!(product.variants[1].stock, -1);
     check(&catalog, t);
+}
+
+#[test]
+fn a_summary_is_the_products_card_part() {
+    let (catalog, t) = fixture();
+    let mut input = tshirt("p1", &["P", "M", "G"]);
+    input.description = "long".into();
+    input.variants[2].price = None;
+    catalog.put_product(t, &input).unwrap();
+    catalog.put_product(t, &tshirt("p2", &["P"])).unwrap();
+    catalog.link_related(t, "p1", "p2", 0).unwrap();
+    category(&catalog, t, "c", None, 0);
+    catalog.link_category(t, "p1", "c", 3).unwrap();
+    catalog.adjust_stock(t, "p1-P", 4, true).unwrap();
+    catalog.set_availability(t, "p1-M", false).unwrap();
+    let reader = catalog.read(t).unwrap();
+    let product = reader.product("p1").unwrap().unwrap();
+    let summary = reader.summary("p1").unwrap().unwrap();
+    assert_eq!(summary, product.summary());
+    assert_eq!(summary.variants[0].stock, 4);
+    assert!(!summary.variants[1].available);
+    assert_eq!(summary.variants[2].price, None);
+    assert_eq!(reader.summary("nope").unwrap(), None);
 }
 
 #[test]

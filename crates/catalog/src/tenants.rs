@@ -97,6 +97,7 @@ impl<S: Storage> Catalog<S> {
                 max_write_rate: None,
                 max_stored_bytes: None,
                 max_answer_bytes: None,
+                index_format: stored::INDEX_FORMAT,
             };
             tx.put(layout::tenant(id), &record)?;
             tx.put(
@@ -116,6 +117,28 @@ impl<S: Storage> Catalog<S> {
         TenantId::new(found.id)
             .map(Some)
             .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has id 0")))
+    }
+
+    /// Refuses a database with a tenant whose index has an older layout
+    /// than this version reads (#139): its data must be loaded again.
+    /// The server checks this when it opens a directory.
+    pub fn check_index_format(&self) -> Result<()> {
+        let view = self.view(Space::System)?;
+        for (name, id) in self.tenants()? {
+            let record = view
+                .get::<stored::TenantRecord>(&layout::tenant(id))?
+                .ok_or_else(|| Error::Corruption(format!("tenant {name:?} has no record")))?;
+            if record.index_format != stored::INDEX_FORMAT {
+                return Err(Error::Invalid(format!(
+                    "tenant {name:?} was written by an older version (index format {}, \
+                     this one reads {}): its range bands changed in #139; \
+                     load the data again into a new data directory",
+                    record.index_format,
+                    stored::INDEX_FORMAT
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The tenant named `name`: its status and settings.

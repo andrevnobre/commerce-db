@@ -7,13 +7,20 @@
 //!   `(t, Ranges, field, value, document)`, so that every document with a
 //!   value between two bounds is one range scan;
 //! - one posting list per **band** of values, `(t, Postings, field, band,
-//!   block)`, the bands cut at the 1-2-5 series: 1, 2, 5, 10, 20, 50, ….
+//!   block)`, the bands cut at every number of two significant digits: 1,
+//!   2, …, 9, 10, 11, …, 99, 100, 110, …, 990, 1000, 1100, ….
 //!
 //! A query takes the bands that lie wholly inside its bounds as sets and
 //! scans the ordered keys only in the bands at its two ends, so it is exact
 //! and never scans more than two bands, however wide it is. A write moves
 //! a document's value key whenever the value changes, and its band only
 //! when the value crosses a band's edge.
+//!
+//! Shops cut their price filters at round numbers (R$ 50, 150, 200, 400),
+//! and every such number is a band edge, so their filters and facet bands
+//! are read as sets alone. Until #139 the bands were the 1-2-5 series (1,
+//! 2, 5, 10, 20, 50, …), where R$ 200–400 fell inside one band and each
+//! facet count scanned that band for the whole shop.
 //!
 //! The decisions are in `docs/design.md` §14, *Range filters*.
 
@@ -80,8 +87,9 @@ impl Currency {
 }
 
 /// The band a value is in: 0 for zero; for a positive value, how many of the
-/// boundaries 1, 2, 5, 10, 20, 50, … are at or below it; for a negative
-/// value, minus the band of its magnitude. Bands are in value order.
+/// boundaries 1, 2, …, 9, 10, 11, …, 99, 100, 110, … (the numbers of two
+/// significant digits) are at or below it; for a negative value, minus the
+/// band of its magnitude. Bands are in value order.
 pub(crate) fn band(value: i128) -> i64 {
     let magnitude = magnitude_band(value.unsigned_abs());
     if value < 0 { -magnitude } else { magnitude }
@@ -101,23 +109,32 @@ pub(crate) fn band_bounds(band: i64) -> (i128, i128) {
     }
 }
 
+/// Bands below 10: one per digit, 1 to 9.
+const SINGLE_DIGITS: u64 = 9;
+/// Bands in each decade from 10 up: the leads 10 to 99.
+const PER_DECADE: u64 = 90;
+
 fn magnitude_band(magnitude: u128) -> i64 {
     let Some(decade) = magnitude.checked_ilog10() else {
         return 0;
     };
-    let lead = magnitude / 10u128.pow(decade);
-    let step = match lead {
-        1 => 1,
-        2..=4 => 2,
-        _ => 3,
-    };
-    i64::from(3 * decade) + step
+    if decade == 0 {
+        return magnitude as i64;
+    }
+    // The first two digits: 10 to 99.
+    let lead = (magnitude / 10u128.pow(decade - 1)) as u64;
+    (SINGLE_DIGITS + u64::from(decade - 1) * PER_DECADE + (lead - 9)) as i64
 }
 
-/// The `k`-th boundary of the series, from 1: 1, 2, 5, 10, 20, 50, ….
+/// The `k`-th boundary of the series, from 1: 1, 2, …, 9, 10, 11, …, 99,
+/// 100, 110, ….
 fn boundary(k: u64) -> u128 {
-    let (decade, step) = ((k - 1) / 3, (k - 1) % 3);
-    [1, 2, 5][step as usize] * 10u128.pow(decade as u32)
+    if k <= SINGLE_DIGITS {
+        return k.into();
+    }
+    let after = k - SINGLE_DIGITS - 1;
+    let (decade, lead) = (after / PER_DECADE, 10 + after % PER_DECADE);
+    u128::from(lead) * 10u128.pow(decade as u32)
 }
 
 impl<Sn: Snapshot> View<Sn> {

@@ -1,4 +1,4 @@
-//! Range filters: the 1-2-5 bands, and queries checked against a brute
+//! Range filters: the bands at two significant digits, and queries checked against a brute
 //! force over the products as written, at and around every boundary.
 
 use std::collections::BTreeMap;
@@ -66,29 +66,37 @@ fn weighed(id: &str, weights: &[i64]) -> ProductInput {
 }
 
 #[test]
-fn bands_follow_the_1_2_5_series() {
-    let cases: [(i128, i64); 14] = [
+fn bands_cut_at_two_significant_digits() {
+    let cases: [(i128, i64); 17] = [
         (0, 0),
         (1, 1),
-        (2, 2),
-        (4, 2),
-        (5, 3),
-        (9, 3),
-        (10, 4),
-        (19, 4),
-        (4990, 11),
-        (5000, 12),
+        (9, 9),
+        (10, 10),
+        (11, 11),
+        (99, 99),
+        (100, 100),
+        (109, 100),
+        (110, 101),
+        (999, 189),
+        (1000, 190),
+        (4990, 229),
+        (5000, 230),
         (-1, -1),
-        (-2, -2),
-        (-9, -3),
-        (-10, -4),
+        (-9, -9),
+        (-10, -10),
+        (-15, -15),
     ];
     for (value, expected) in cases {
         assert_eq!(band(value), expected, "{value}");
     }
     assert_eq!(band_bounds(0), (0, 0));
-    assert_eq!(band_bounds(11), (2000, 4999));
-    assert_eq!(band_bounds(-3), (-9, -5));
+    assert_eq!(band_bounds(101), (110, 119));
+    assert_eq!(band_bounds(229), (4900, 4999));
+    assert_eq!(band_bounds(-9), (-9, -9));
+    // Round prices are edges: R$ 150, 250 and 400 start a band.
+    for edge in [15_000, 25_000, 40_000] {
+        assert_eq!(band_bounds(band(edge)).0, edge, "{edge}");
+    }
     // Bands tile the line, in order, across both domains.
     let (first, last) = (band(i64::MIN.into()), band(u64::MAX.into()));
     for b in first..last {
@@ -204,8 +212,12 @@ fn a_price_change_moves_its_band_only_when_it_crosses_an_edge() {
             })
             .unwrap()
     };
-    assert_eq!(written(4500), (0, 2), "49.90 to 45.00 stays in 20–50");
-    assert_eq!(written(5500), (2, 2), "45.00 to 55.00 crosses into 50–100");
+    assert_eq!(written(4950), (0, 2), "49.90 to 49.50 stays in 49–49.99");
+    assert_eq!(
+        written(5500),
+        (2, 2),
+        "49.50 to 55.00 crosses into 55–55.99"
+    );
     assert_eq!(written(5500), (0, 0), "the same price writes nothing");
     check(&catalog, t);
 }
@@ -233,8 +245,8 @@ fn deleted_products_leave_no_range_keys() {
 /// some anywhere.
 fn near_an_edge() -> impl Strategy<Value = i128> {
     prop_oneof![
-        4 => (0u32..20, 0usize..3, -1i128..=1).prop_map(|(decade, step, delta)| {
-            [1i128, 2, 5][step] * 10i128.pow(decade) + delta
+        4 => (0u32..19, 1i128..100, -1i128..=1).prop_map(|(decade, lead, delta)| {
+            lead * 10i128.pow(decade) + delta
         }),
         1 => -3i128..3,
         1 => any::<u32>().prop_map(i128::from),
