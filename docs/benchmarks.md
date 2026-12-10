@@ -764,32 +764,119 @@ checksum was computed eight bytes at a time, a 4 KiB read took 10 µs.
 
 ## Against the typical stack
 
+### The machine, 2026-12-10 (#126)
+
+Every table in this part, except search quality, was measured on one
+Linux machine, with both systems in containers, by one script. These
+tables were first published from a MacBook with Docker Desktop. Those
+raw reports stay in [`results/m6/`](results/m6/), beside the Linux ones
+in [`results/m6/linux/`](results/m6/linux/), and what moved is listed
+below.
+
+**Machine.**
+
+- An AWS `c7g.4xlarge` in `us-east-1`: 16 Graviton3 cores
+  (Neoverse-V1), 32 GB, one thread per core.
+- Ubuntu 24.04 (arm64, kernel 7.0) and Docker 29.1.
+- One 100 GB EBS gp3 disk with ext4, at gp3's defaults (3,000 IOPS,
+  125 MB/s). It is the kind of network disk a production database runs
+  on, shared by both systems.
+- Every container of the system being measured runs on cores 0–7
+  (`docker update --cpuset-cpus`). The benchmark's clients, with the
+  stack's backend inside them, run on cores 8–15 (`taskset`).
+- The engine runs in its own container (`compose.yaml` at the root), as
+  in #125, so both systems pay the same Docker networking.
+
+**Commits.** The stack's runs are at `d1f78a7`. They also include the
+loading fix that is now `278e872`: before it, `stack/run.sh` stopped when
+the connector's first status came back as a 404, and about one load in
+five failed. The engine's runs are at `93f5824`.
+
+The engine's first runs, made beside the stack's, are not published.
+The server had left Nagle's algorithm on, and Linux delays a TCP
+acknowledgement by up to 40 ms. So each answer, written in two pieces,
+waited 40 ms for the second piece to leave. A price change took about
+a minute to acknowledge in the #121 load, and one client read 24 pages
+a second. macOS's loopback hides this. The server now sets `TCP_NODELAY`
+on every connection, and the engine's units were run again on a second
+instance of the same type. Each half's `machine.txt` names its instance.
+
+**To repeat it**, from a clean checkout of one of those commits, with
+the AWS CLI logged in:
+
+```sh
+crates/compare/linux/aws.sh                  # everything, three runs each
+UNITS="visible/engine-1 speed/tuned-2" crates/compare/linux/aws.sh   # only some
+```
+
+The script does this:
+
+- It creates the instance, with a key pair and a security group open
+  only to the caller's IP on port 22.
+- It copies `git archive HEAD` across, installs everything
+  (`setup.sh`), runs every unit (`runs.sh`) and copies the results into
+  `docs/results/m6/linux/`.
+- It deletes what it created when it ends, also on a failure or Ctrl-C.
+  The instance also switches itself off after 12 hours.
+
+Any Linux machine with 16 cores can run `setup.sh` and then `runs.sh`
+directly. Each run starts on a freshly started, freshly loaded system,
+and a run that fails can be run again on its own (`runs.sh
+visible/tuned-2`). The full set takes about four and a half hours, and the
+instance costs US$0.58 an hour on demand.
+
+**What moved from the Mac:**
+
+- **The stack got faster.** On the Mac, every call from the stack's
+  backend to Redis and Postgres crossed Docker Desktop's VM. On Linux:
+  - its acknowledgement went from 7 ms to 3.3 ms (tuned policy);
+  - its pages, listings and related blocks are now about as fresh as
+    the engine's;
+  - one warm read takes 0.06 ms instead of 0.26–0.32 ms;
+  - it keeps up with the sale-like peak.
+
+  On the Mac, its tables lost ground that was the VM's, not the
+  stack's.
+- **The engine got slower on one core.** A Graviton3 core is slower
+  than an M3 Pro's: one search takes 4.5 ms against 2.6 ms.
+- **The engine falls behind at the peak in every run.** On the Mac, its
+  runs disagreed. On Linux it acknowledges about 350 writes a second on
+  one tenant (#136), and the peak sends 500.
+- **What did not move** is what the design is about. The engine shows
+  every write on every surface at its acknowledgement, with no stale
+  read. The stack's search and facets stay about 1 s behind its
+  acknowledgement, and the median policy's listings stay behind for
+  the TTL.
+
 ### Write-to-visible, 2026-12-08 (#121)
 
 How long a price change takes to show on each surface, for this engine
 and for the typical stack (`stack/`: Postgres, Debezium and Kafka, a sync
 worker, Elasticsearch, Redis) under its two write policies
 ([design §17](design.md#the-stack-as-a-target)). The raw reports are in
-[`results/m6/`](results/m6/), one JSON per run, with the sync worker's
-lag log beside each stack run.
+[`results/m6/linux/visible/`](results/m6/linux/visible/), one JSON per
+run, with the sync worker's lag log beside each stack run.
 
-**Machine.** MacBook Pro, M3 Pro, macOS, internal SSD. The stack runs
-in Docker Desktop with 8 GB; the engine runs natively on the same
-machine, with the stack's containers stopped. Commit `5a5a273`.
+It ran on [the Linux machine](#the-machine-2026-12-10-126).
 
-**Workload.** 10,000 products, 24 per category, every product in one
-related block. 15,000 price changes at 50 a second, so the writes span
-one TTL (300 s), Zipf skew 1. 4 readers keep caches warm from 30 s
-before the first write; 4 lookers per surface check each write on the
-schedule of [design §17](design.md#probing-over-the-network) (5 ms or a
-tenth of the write's age), for at most 360 s. Each run starts on a
-freshly loaded system.
+**Workload.**
+
+- 10,000 products, 24 per category, every product in one related block.
+- 15,000 price changes at 50 a second, so the writes span one TTL
+  (300 s), with Zipf skew 1.
+- 4 readers keep caches warm, starting 30 s before the first write.
+- 4 lookers per surface check each write on the schedule of
+  [design §17](design.md#probing-over-the-network): every 5 ms, or
+  every tenth of the write's age, for at most 360 s.
+- Each run starts on a freshly loaded system.
+
+`runs.sh` runs these commands, with the cores pinned:
 
 ```sh
-cargo build --release -p compare -p server
+cargo build --release -p compare
 ./target/release/compare export > probe.jsonl
-# the engine
-./target/release/commerce-db --dir data &
+# the engine, in its container
+docker compose up -d
 ./target/release/compare load-engine --tenant t probe.jsonl
 ./target/release/compare probe --target engine --tenant t --json
 # the stack, freshly loaded for each run
@@ -801,80 +888,84 @@ cargo build --release -p compare -p server
 
 | | | engine (gRPC) | stack, tuned | stack, median |
 |---|---|---|---|---|
-| acknowledgement | p50 | 3.4–4.5 ms | 7.0–7.1 ms | 3.9–4.0 ms |
-| | p99 | 8.3–8.5 ms | 13 ms | 9.0–9.1 ms |
-| product page | p50 | 3.8–4.9 ms | 9.9–10 ms | 7.1–7.3 ms |
-| | p99 | 8.7–8.9 ms | 16–17 ms | 13–14 ms |
-| | max | 12–68 ms | 35–155 ms | 29–41 ms |
-| category listing | p50 | 4.6–5.7 ms | 11–12 ms | **156 s** |
-| | p99 | 9.2–9.8 ms | 18–20 ms | **316–318 s** |
-| | max | 12–69 ms | 37–163 ms | 328–329 s |
-| related block | p50 | 3.8–4.9 ms | 11 ms | **154 s** |
-| | p99 | 8.7–9.0 ms | 18–20 ms | **318 s** |
-| | max | 12–68 ms | 37–159 ms | 329–330 s |
-| facet counts | p50 | 4.3–5.4 ms | **1.02–1.03 s** | **1.03–1.04 s** |
-| | p99 | 9.3–9.5 ms | 1.88–1.90 s | 1.87–1.91 s |
-| | max | 13–69 ms | 2.14–2.25 s | 2.09–2.26 s |
-| search | p50 | 3.9–5.0 ms | **1.02–1.03 s** | **1.03–1.04 s** |
-| | p99 | 8.8–9.0 ms | 1.87–1.90 s | 1.87–1.90 s |
-| | max | 12–69 ms | 2.16–2.19 s | 2.07–2.24 s |
-| stale reads after an ack | | 0 | 884,702–888,361 | 2,200,479–2,208,450 |
-| of all reads | | 0 % | 43 % | 53 % |
+| acknowledgement | p50 | 3.5 ms | 3.3–3.4 ms | 2.5–2.6 ms |
+| | p99 | 3.9–4.0 ms | 5.4–5.6 ms | 4.5–5.1 ms |
+| product page | p50 | 4.1 ms | 4.6–4.7 ms | 4.1–4.4 ms |
+| | p99 | 5.7–5.8 ms | 7.1–7.2 ms | 7.1–8.2 ms |
+| | max | 7.0–18 ms | 13–19 ms | 11–16 ms |
+| category listing | p50 | 5.6 ms | 5.5 ms | **156 s** |
+| | p99 | 6.8–6.9 ms | 8.3–8.4 ms | **316–318 s** |
+| | max | 9.1–20 ms | 13–19 ms | 328–330 s |
+| related block | p50 | 4.1–4.2 ms | 5.3 ms | **154 s** |
+| | p99 | 5.8–5.9 ms | 8.0–8.2 ms | **318 s** |
+| | max | 8.0–18 ms | 14–19 ms | 329 s |
+| facet counts | p50 | 5.6 ms | **1.04–1.05 s** | **1.04–1.05 s** |
+| | p99 | 6.7–6.9 ms | 1.88–1.90 s | 1.86–1.91 s |
+| | max | 9.7–20 ms | 2.16–2.28 s | 2.18–2.21 s |
+| search | p50 | 4.3 ms | **1.04–1.06 s** | **1.05–1.06 s** |
+| | p99 | 6.0 ms | 1.89–1.90 s | 1.87–1.90 s |
+| | max | 7.5–20 ms | 2.16–2.31 s | 2.23–2.28 s |
+| stale reads after an ack | | 0 | 1.02 million | 2.73–2.74 million |
+| of all reads | | 0 % | 35 % | 46 % |
 | writes never seen | | 0 | 0 | 0 |
 
 - **The engine shows every write on every surface at its
-  acknowledgement**: write-to-visible is the acknowledgement plus one
-  look, within about 1 ms of it. No read after an acknowledgement was stale,
-  in about 4.7 million reads a run.
-- **The tuned stack is fresh where it deletes**: pages, listings and
-  related blocks about 6 ms after the engine, at its own
-  acknowledgement. Its acknowledgement costs more (7 ms against 4 ms
-  for the median policy): the reverse lookups and the deletes.
+  acknowledgement.** Write-to-visible is the acknowledgement plus one
+  look, about 1–2 ms after it. In about 2.5 million reads a run, no
+  read after an acknowledgement was stale.
+- **The tuned stack is as fresh where it deletes.** Its pages, listings
+  and related blocks show a change within a millisecond or two of the
+  engine. Its acknowledgement (3.3 ms) is as fast as the engine's
+  (3.5 ms), even with the reverse lookups and the deletes. On the Mac,
+  it was about 6 ms behind on these surfaces, and that gap was Docker
+  Desktop's VM.
 - **Search and facets are about 1 s behind in both policies, on every
-  write.** Not a tail: the median is 1 s, the maximum 2.3 s. The pipeline
-  log below says where it goes.
-- **The median stack serves listings and related blocks for the TTL**:
-  a change shows when the cached answer expires, at a uniform age
-  between 0 and 300 s, so the median is about 150 s and the p99 about
+  write.** This is not a tail: the median is 1 s and the maximum
+  2.3 s. The pipeline log below says where the time goes.
+- **The median stack serves listings and related blocks for the TTL.**
+  A change shows when the cached answer expires, at a uniform age
+  between 0 and 300 s. So the median is about 150 s and the p99 about
   the TTL. The page is fresh, because the write deletes it.
-- Stale reads count reads that began after an acknowledgement and showed
-  an older price, on any surface. The probe reads hot products often, so
-  the share is high; it is a measure of exposure, not of how many
+- Stale reads count reads that began after an acknowledgement and
+  showed an older price, on any surface. The probe reads hot products
+  often, so the share is high. It measures exposure, not how many
   shoppers would see a wrong price.
 
 **Shorter TTLs** (median policy, one run each):
 
 | TTL | listing p50 / p99 / max | related p50 / p99 / max | stale reads |
 |---|---|---|---|
-| 300 s | 156 / 316–318 / 329 s | 154 / 318 / 330 s | 2.2 million (53 %) |
-| 60 s | 31 / 63 / 66 s | 27 / 63 / 66 s | 1.9 million (65 %) |
-| 30 s | 16 / 31 / 33 s | 13 / 31 / 33 s | 1.8 million (67 %) |
+| 300 s | 156 / 316–318 / 328–330 s | 154 / 318 / 329 s | 2.7 million (46 %) |
+| 60 s | 32 / 63 / 66 s | 28 / 63 / 66 s | 2.3 million (57 %) |
+| 30 s | 16 / 32 / 33 s | 14 / 32 / 33 s | 2.2 million (59 %) |
 
 Staleness follows the TTL: half of it at the median, all of it at the
-p99. A shorter TTL also makes the pipeline's 1 s the larger share of
-the stale reads, so their share goes up while each lasts less. (The
+p99. A shorter TTL also makes the pipeline's 1 s a larger share of the
+stale reads. So their share goes up, while each one lasts less. (The
 writes still span 300 s, so with a 30 s TTL every cached answer is
-refilled about ten times during the run.)
+filled again about ten times during the run.)
 
-**The pipeline, step by step** (the sync worker's log, every 10 s;
-six main stack runs, 174 windows):
+**The pipeline, step by step.** These are from the sync worker's log,
+one line every 10 s, over the six main stack runs (174 windows). The
+first line of each run, the catalog's initial snapshot, is left out.
 
 | behind the Postgres commit | typical (median of p50s) | worst p99 in any window |
 |---|---|---|
-| in Kafka | 0.55 s | 1.00 s |
-| at the worker | 0.55 s | 1.00 s |
-| accepted by Elasticsearch | 0.56 s | 1.01 s |
-| the worker's own work per batch | 4.5 ms | 37 ms |
+| in Kafka | 0.50 s | 1.00 s |
+| at the worker | 0.51 s | 1.00 s |
+| accepted by Elasticsearch | 0.51 s | 1.02 s |
+| the worker's own work per batch | 8 ms | 45 ms |
 
 The pipeline never fell behind. Almost all of its time is spent before
 the change reaches Kafka, in Debezium; the worker adds milliseconds.
-After Elasticsearch accepts a document, it is searchable at the next
-refresh (1 s). Pipeline plus refresh is what search shows: about 1 s,
-2 s at worst.
+Once Elasticsearch accepts a document, it is searchable at the next
+refresh (1 s). Search shows the pipeline plus the refresh: about 1 s,
+and 2 s at worst. These are the Mac's numbers too (0.55 s and 1.0 s):
+the pipeline's time is its configuration, not the machine.
 
-**A sale-like peak**: 30,000 price changes at 500 a second (60 s), 8
-writers, each product always through the same one; the rest as above.
-Three runs each, one value per run:
+**A sale-like peak**: 30,000 price changes at 500 a second (60 s), from
+8 writers, each product always through the same writer. The rest is as
+above. Three runs each:
 
 ```sh
 ./target/release/compare probe --target engine --tenant t --rate 500 --writes 30000 --writers 8 --json
@@ -883,158 +974,183 @@ Three runs each, one value per run:
 
 | | | engine (gRPC) | stack, tuned |
 |---|---|---|---|
-| acknowledgement | p50 | 12 ms, 55 ms, 2.65 s | 22, 23, 23 ms |
-| | p90 | 0.73, 3.6, 17 s | 5.3, 5.6, 5.7 s |
-| | p99 | 2.3, 6.2, 21 s | 7.5, 7.9, 8.1 s |
-| page, listing, related | p50 | 13 ms – 2.65 s | 26–31 ms |
-| | p99 | 2.3, 6.2, 21 s | 7.5–8.1 s |
-| search, facets | p50 | 13 ms – 2.65 s | 1.22–1.40 s |
-| | p99 | 2.3, 6.2, 21 s | 8.7–9.3 s |
-| stale reads after an ack | | 0 | 36 % of reads |
+| acknowledgement | p50 | 14 s | 6.0–6.1 ms |
+| | p90 | 40–41 s | 11–12 ms |
+| | p99 | 46 s | 21–25 ms |
+| page, listing, related | p50 | 14 s | 7.8–9.2 ms |
+| | p99 | 46 s | 24–29 ms |
+| search, facets | p50 | 14 s | 1.08–1.18 s |
+| | p99 | 46 s | 2.14–2.75 s |
+| stale reads after an ack | | 0 | 32 % of reads |
 
-- **Both fall behind, and the engine loses the tail.** Latencies run
-  from when each write was due, so a queue of writes waiting to be sent
-  counts. The stack's tuned writes keep a p50 of about 23 ms and fall
-  seconds behind at the p90, the same in every run. The engine is
-  faster in its best run and far slower in its worst: 2.65 s at the
-  p50, 21 s at the p99.
-- **Why the engine.** Writes to one tenant take its lock one at a time
-  ([design §14](design.md#the-catalog-data-model), *one writer per tenant*), and §17 already noted that
-  this sustains "a few hundred writes a second". A profile of the server
-  late in a peak run put almost all waiting on that lock, and most of the
-  work under it in merging scans over the LSM; its CPU climbed from 180 %
-  to about 500 % during the run, so a write costs more as the run goes on.
-  500 a second on one tenant sits at that limit, which is why the runs
-  disagree so much.
-  Three more engine peak runs outside the batch, one of them under the
-  profiler, gave p50 2.3 s, 2.1 s and 15 ms: the same spread.
+- **The engine falls behind and the stack does not.** Latencies run
+  from when each write was due, so time spent queued before sending
+  counts. The tuned stack acknowledges every write in milliseconds,
+  because Postgres commits several of them in one flush.
+- The engine acknowledges at most about 350 writes a second on one
+  tenant (see #123 below), and fewer with readers. The peak sends 500
+  a second, so a queue grows for the whole minute, and the last writes
+  wait 46 s. All three runs gave the same numbers.
+- **Why the engine.** A tenant's writes take its lock one at a time
+  ([design §14](design.md#the-catalog-data-model), *one writer per
+  tenant*), and they hold it through the disk's sync, so no two writes
+  share a sync. §17 already noted that this sustains "a few hundred
+  writes a second". #136 is the work to lift it.
+- **On the Mac**, both fell behind, and the engine's three runs
+  disagreed (p50 12 ms, 55 ms and 2.65 s). The stack's p90 there was
+  5.3–5.7 s: Docker Desktop's VM. On Linux the stack keeps up, and the
+  engine falls behind by the same amount in every run.
 - **The engine still shows each write everywhere at its
-  acknowledgement** (no stale read in 1.3–1.4 million reads a run), and
-  the stack's search and facets stay about 1 s behind its own
-  acknowledgement. The pipeline kept up (in Kafka 0.50 s typical, 1.00 s
-  worst p99; accepted by Elasticsearch 0.52 s, 1.04 s).
+  acknowledgement**, with no stale read in about 0.96 million reads a
+  run. The stack's search and facets stay about 1 s behind its own
+  acknowledgement. Its pipeline kept up: in Kafka 0.51 s typical and
+  1.01 s worst p99; accepted by Elasticsearch 0.53 s and 1.04 s.
 
-**Two runs were repeated, and why.**
+**On the Mac**, 2026-12-08 at commit `5a5a273`, the raw reports are in
+[`results/m6/`](results/m6/). Two runs there were repeated:
 
-- A first batch at commit `2180e10` lost one stack run: Docker paused
+- A first batch at commit `2180e10` lost one stack run. Docker paused
   the stack for about 44 s (the worker took 44 s on one batch, against
-  10 ms otherwise) and Redis timed out. No other run saw a pause.
+  10 ms otherwise), and Redis timed out. No run on Linux saw a pause.
 - In the same batch, the peak showed a bug in our stack backend, not in
-  the stack: a write read a product's set of cached keys, then deleted
-  the keys *and the set*. A reader that refilled the key between the
-  two steps added it to the set being deleted, and the key was left in
-  no set, out of reach of later writes, stale for its whole TTL (page
-  p90 294 s at the peak). Fixed in `5a5a273`, with a test that forces
-  the interleaving. Every run above was then repeated on that commit;
-  the main runs had not met the bug (page max at most 115 ms), but the
-  published numbers come from one commit. The engine runs moved too:
-  in the first batch two of them, and the peak, ran beside the idle
-  stack's containers.
+  the stack. A write read a product's set of cached keys, then deleted
+  the keys *and the set*. A reader that refilled a key between those
+  two steps added it to the set being deleted. That key was then in no
+  set, out of reach of later writes, and stale for its whole TTL (page
+  p90 294 s at the peak). It was fixed in `5a5a273`, with a test that
+  forces the interleaving, and every run was repeated on that commit.
 
 ### When things break, 2026-12-09 (#122)
 
-What each system does when a part of it is killed: does a shopper meet an
-error (**down**) or an old price (**stale**)? The probe kills the part 30 s
-after the first write, with `SIGKILL` (`docker kill`, `kill -9`), and starts
-it again: at once for a restart, after 30 s for the sync worker. A call
-with no answer within 1 s counts as failed; a failed write is sent again
-until it is acknowledged ([design §17](design.md#when-things-break)). Raw
-reports, with a second-by-second timeline, the sync worker's log and Kafka
-Connect's restarts, are in [`results/m6/failures/`](results/m6/failures/).
+This measures what each system does when a part of it is killed. Does
+a shopper meet an error (**down**) or an old price (**stale**)?
 
-Same machine as above. Commit `5dcc588`. 10,000 products, 6,000 price
-changes at 50 a second (120 s) after 30 s of warmup, skew 1, 4 readers, 4
-lookers per surface; each run on a freshly loaded system.
+- The probe kills the part 30 s after the first write, with `SIGKILL`
+  (`docker kill`), and starts it again. A restarted part starts at
+  once; the sync worker starts after 30 s.
+- A call with no answer within 1 s counts as failed. A failed write is
+  sent again until it is acknowledged
+  ([design §17](design.md#when-things-break)).
+- The raw reports are in
+  [`results/m6/linux/failures/`](results/m6/linux/failures/), with a
+  second-by-second timeline, the sync worker's log and Kafka Connect's
+  restarts.
+
+It ran on [the Linux machine](#the-machine-2026-12-10-126). The
+workload is 10,000 products and 6,000 price changes at 50 a second
+(120 s) after 30 s of warmup, with skew 1, 4 readers and 4 lookers per
+surface. Each run starts on a freshly loaded system.
 
 ```sh
-# the engine, killed and started again
+# the engine's container, killed and started again
 ./target/release/compare probe --target engine --tenant t --writes 6000 \
-  --kill "pkill -9 -f 'release/commerce-db --dir'" --start "./target/release/commerce-db --dir data &"
+  --kill "docker kill commerce-engine-engine-1" --start "docker start commerce-engine-engine-1"
 # the stack: the sync worker for 30 s; or redis, or postgres, restarted
 ./target/release/compare probe --target stack --policy tuned --writes 6000 --fault-for 30 \
   --kill "docker kill commerce-stack-sync-1" --start "docker start commerce-stack-sync-1"
 ```
 
-The *failure window* runs from the kill until the part is started again
-or the last call fails, whichever is later. Three runs each, min–max:
+The *failure window* runs from the kill until the part is started
+again or the last call fails, whichever is later. Three runs each,
+min–max:
 
 | failure | down: failed calls, and for how long | stale: the window's writes on search and facets | pages, listings, related | every write of the window shown | lost writes |
 |---|---|---|---|---|---|
-| **engine**: process killed, restarted | 4 reads and 1 write, the last 41–60 ms after the kill | none: 0 stale reads | max 104–114 ms | after 143–166 ms | 0 |
-| **stack, tuned**: Postgres killed, restarted | 259–281 reads (nearly all facets, which look the category up in Postgres) and 4–5 writes, over 0.55–0.67 s | p50 **14 s**, max 15–16 s | max 0.53–0.55 s | after **16 s** | 0 |
-| **stack, tuned**: Redis killed, restarted | 0–4 reads; no write | p50 1.4–1.9 s, as without a failure | max 0.59–0.61 s (writes wait for the reconnection) | after 1.7–2.3 s | 0 |
-| **stack, median**: Redis killed, restarted | 5–26 reads and 0–2 writes, over 0.1–1.2 s | p50 1.2–2.2 s | page max 0.58–1.2 s; listings and related up to the TTL | after 3.0 s, 310 s, 326 s | 0 |
-| **stack, tuned**: sync worker killed for 30 s | **none** | p50 **32 s**, max 49–50 s | max 0.03–0.24 s | after **50 s** | 0 |
+| **engine**: container killed, started again | 12 reads and 3 writes, the last 233–234 ms after the kill | none: 0 stale reads | max 315–317 ms | after 372–383 ms | 0 |
+| **stack, tuned**: Postgres killed, restarted | 180–195 reads (nearly all facets, which look the category up in Postgres) and 3–5 writes, over 0.48–1.28 s | p50 **14–15 s**, max 15–16 s | max 0.51–1.26 s | after **15–17 s** | 0 |
+| **stack, tuned**: Redis killed, restarted | none | p50 1.0–1.9 s, as without a failure | max 0.53 s (writes wait for the reconnection) | after 1.2–2.1 s | 0 |
+| **stack, median**: Redis killed, restarted | 9–12 reads, within 30 ms of the kill; no write | p50 0.8–1.0 s | page max 0.53 s; a listing or related block up to the TTL | after **310 s** | 0 |
+| **stack, tuned**: sync worker killed for 30 s | **none** | p50 **31–32 s**, max 49–50 s | max 9–18 ms | after **50 s** | 0 |
 
-- **The engine is down, never wrong.** Killed with `kill -9`, it was back
-  within about 60 ms (its log replays at start; the catalog is small),
-  a handful of calls failed, and no read after an acknowledgement showed an
-  older price. Every acknowledged write was there after the restart.
+- **The engine is down, never wrong.** Killed with `SIGKILL`, it was
+  back within about 0.3 s. Most of that is Docker starting the
+  container: Redis takes as long. The engine's log replays at start,
+  and the catalog is small. A handful of calls failed, and no read
+  after an acknowledgement showed an older price. Every acknowledged
+  write was there after the restart.
 - **The stack's system of record restarts as fast, and its search pays
   for it.** Postgres was back in about half a second, but Debezium lost
-  its replication connection, waited its default 10 s before restarting
-  the task, and search and facets showed the window's writes after 14–16 s.
-  Pages were fine after half a second.
-- **The sync worker's failure is the one only the stack has.** Nothing
-  failed: every page answered, fresh. Search and facets went on answering
-  with old prices for 50 s, not 30: a worker killed holds its Kafka
+  its replication connection. It waited its default 10 s before
+  restarting the task, so search and facets showed the window's writes
+  after 14–17 s. Pages were fine within about a second.
+- **Only the stack has the sync worker's failure.** Nothing failed:
+  every page answered, fresh. But search and facets went on answering
+  with old prices for 50 s, not 30. A killed worker holds its Kafka
   partitions until its session times out (librdkafka's default, 45 s),
-  so the new one read nothing until 45 s after the kill. A clean stop
-  would leave the group at once; a crash does not.
-- **Redis restarting empties the cache** (no persistence), so it does not
-  make anything staler. The tuned backend treats Redis errors as misses,
-  like Rails, and only slowed down (writes about 0.5 s while the
-  connection manager reconnected). The median backend fails the request,
-  like Django: a few reads failed for up to about a second.
-- In two median runs out of three, a listing written just after Redis came
-  back waited for the whole TTL: readers had already filled it again, and
-  the median policy never deletes a listing. That is the median policy
-  (#121), not the failure.
-- **No system lost an acknowledged write** in any run: every one showed
-  on every surface within the cap.
+  so the new worker read nothing until 45 s after the kill. A clean
+  stop would leave the group at once; a crash does not.
+- **Redis restarting empties the cache** (no persistence), so it does
+  not make anything staler. The tuned backend treats Redis errors as
+  misses, like Rails. It only slowed down: writes took about 0.4 s
+  while the connection manager reconnected. The median backend fails
+  the request, like Django, so a few reads failed just after the kill.
+- In every median Redis run, a listing or related block written just
+  after Redis came back waited for the whole TTL. Readers had already
+  filled it again, and the median policy never deletes a listing. That
+  is the median policy (#121), not the failure.
+- **No system lost an acknowledged write** in any run. Every write
+  showed on every surface within the cap.
 
-One median Redis run was repeated: in the first, about 76 s after the
-kill, every call to every part (search included, which never touches
-Redis) timed out for about a second, the same kind of pause of Docker on
-the Mac that #121 met. It stretched the window to 77 s. It is kept as
+**On the Mac** (commit `5dcc588`, raw reports in
+[`results/m6/failures/`](results/m6/failures/)), the engine ran as a
+process, not a container. It was back within about 60 ms, with 4 reads
+and 1 write failed. Every other row told the same story. One median
+Redis run there was repeated: in the first try, about 76 s after the
+kill, every call to every part timed out for about a second. That
+includes search, which never touches Redis. It was the same kind of
+Docker Desktop pause that #121 met, and it is kept as
 `median-redis-2-stalled.json`.
 
 ### Read speed and write cost, 2026-12-09 (#123)
 
-The benchmark we expected to lose ([design §5.4](design.md#54-performance-consequence-never-a-promise)):
-how fast each system answers, and what a durable write costs. A closed
-loop: N clients each send a request, wait for its answer and send the
-next, at 1, 4, 16, 64 and 256 clients, 10 s each. The questions are the
-agreement check's, on the benchmark catalog (10,000 products, 20,884
-variants, 300 categories): a product page, a category's first listing
-page (24 cards), a related block (10 cards), a category's facet counts
-(every enum and bool attribute and price bands), a search for a title
-word or two (first page of 24), and a variant's price change.
+This is the benchmark we expected to lose
+([design §5.4](design.md#54-performance-consequence-never-a-promise)):
+how fast each system answers, and what a durable write costs.
 
-- **Warm**: every item read once first, then items picked with Zipf's law
-  (skew 1). The engine's tenant may keep 100,000 answers (512 MiB), as
-  the stack's Redis has 1 GB: a cache sized for the working set, on both
-  sides.
-- **Cold**: nothing kept (the engine restarted, Redis flushed) before
-  each level, then every item read once.
-- **Search and facet counts are never kept on either side**: the engine
-  computes them on every request by design
+It is a closed loop. N clients each send a request, wait for its
+answer, and send the next one. It runs at 1, 4, 16, 64 and 256
+clients, for 10 s each. The questions are the agreement check's, on
+the benchmark catalog (10,000 products, 20,884 variants, 300
+categories):
+
+- a product page;
+- a category's first listing page (24 cards);
+- a related block (10 cards);
+- a category's facet counts (every enum and bool attribute, and price
+  bands);
+- a search for a title word or two (the first page of 24);
+- a variant's price change.
+
+How it is set up:
+
+- **Warm**: every item is read once first, then items are picked with
+  Zipf's law (skew 1). The engine's tenant may keep 100,000 answers
+  (512 MiB), as the stack's Redis has 1 GB. Both sides have a cache
+  sized for the working set.
+- **Cold**: nothing is kept before each level (the engine restarted,
+  Redis flushed), then every item is read once.
+- **Search and facet counts are never kept on either side.** The
+  engine computes them on every request by design
   ([§14](design.md#14-structures-above-the-storage-layer)), and the
-  stack's backend asks Elasticsearch every time. For them warm is cold.
-- **The stack's backend runs in the clients' process**: the stack never
-  pays the hop from a storefront to its backend, which a shop pays. The
-  engine always pays one (gRPC). This favours the stack.
+  stack's backend asks Elasticsearch every time. For them, warm is
+  cold.
+- **The stack's backend runs in the clients' process**, so the stack
+  never pays the hop from a storefront to its backend, which a shop
+  pays. The engine always pays one (gRPC). This favours the stack.
 
-Same machine as above. Commit `2100497`. The clients' ceiling, against a
-target that answers at once: 2.8 million requests a second with one
-client, 13.7 million with 256; no run below used more than 4 of the 12
-cores on the clients' side. Three runs each, min–max.
+It ran on [the Linux machine](#the-machine-2026-12-10-126). Raw reports
+are in [`results/m6/linux/speed/`](results/m6/linux/speed/).
+
+The clients' ceiling, measured against a target that answers at once,
+is 0.76 million requests a second with one client and 14.2 million with
+256. No run below used more than 5.2 of the clients' 8 cores. Three runs
+each, min–max.
 
 ```sh
 ./target/release/compare load-engine --tenant b --max-answers 100000 --max-answer-mib 512 bench.jsonl
 ./target/release/compare speed --target engine --tenant b --mode warm bench.jsonl
 ./target/release/compare speed --target engine --tenant b --mode cold --ops page,listing,related \
-  --reset "<restart the server>" bench.jsonl
+  --reset "docker kill commerce-engine-engine-1; docker start commerce-engine-engine-1" bench.jsonl
 ./target/release/compare speed --target stack --policy tuned --mode cold --ops page,listing,related \
   --reset "docker exec commerce-stack-redis-1 redis-cli FLUSHALL" bench.jsonl
 ./target/release/compare speed --target engine --tenant b --ops write bench.jsonl
@@ -1044,22 +1160,22 @@ cores on the clients' side. Three runs each, min–max.
 
 | | engine, warm | stack, warm | engine, cold | stack, cold |
 |---|---|---|---|---|
-| page | **171–173 µs** | 258–315 µs | **224–227 µs** | 1.6–1.7 ms |
-| listing | **167–170 µs** | 313–346 µs | **1.6 ms** | 1.9–2.6 ms |
-| related | **126–127 µs** | 301–332 µs | **256–259 µs** | 2.6–2.9 ms |
-| facet counts | 2.8–2.9 ms | 3.0–3.8 ms | (as warm) | (as warm) |
-| search | 2.6 ms | **1.7–2.1 ms** | (as warm) | (as warm) |
+| page | 198–203 µs | **59–61 µs** | **289–295 µs** | 473–485 µs |
+| listing | 202–204 µs | **69–70 µs** | 2.3–2.4 ms | **1.1 ms** |
+| related | 162–166 µs | **58–59 µs** | **399–410 µs** | 893–913 µs |
+| facet counts | 5.7 ms | **2.5 ms** | (as warm) | (as warm) |
+| search | 4.5 ms | **2.3–2.4 ms** | (as warm) | (as warm) |
 
-**The most each served**, requests a second, at the best number of
+**The most each served**, in requests a second, at the best number of
 clients:
 
 | | engine, warm | stack, warm | engine, cold | stack, cold |
 |---|---|---|---|---|
-| page | 35.5k–36.6k (64) | **200k–243k** (256) | **27.8k–30.7k** (64) | 16.2k–18.9k (256) |
-| listing | 39.6k–40.3k (256) | **120k–134k** (256) | 3.5k–3.8k (256) | **6.3k–9.9k** (256) |
-| related | 44.6k–46.3k (256) | **224k–253k** (256) | **19.2k–20.4k** (64) | 6.3k–10.1k (256) |
-| facet counts | 2.4k–2.5k (256) | **6.2k–8.4k** (256) | | |
-| search | 2.0k–2.1k (16) | **5.0k–5.7k** (256) | | |
+| page | 39.6k–40.8k (256) | **383k–390k** (256) | 26.7k–26.8k (64) | **37.7k–44.9k** (256) |
+| listing | 44.8k–45.4k (256) | **280k–285k** (256) | 3.0k–3.1k (64) | **10.0k–11.6k** (64) |
+| related | 47.3k–48.2k (256) | **391k–397k** (256) | **20.9k–21.2k** (256) | 15.1k–16.8k (256) |
+| facet counts | 1.4k (16) | **8.8k–9.0k** (256) | | |
+| search | 1.6k (16) | **3.4k–3.5k** (64) | | |
 
 (Cold listings are 300 categories a level, so those runs are short.)
 
@@ -1067,46 +1183,55 @@ clients:
 
 | clients | engine | stack, tuned | stack, median |
 |---|---|---|---|
-| 1 | 224–259 (3.9–4.4 ms) | 252–298 (3.0–3.8 ms) | **724–768 (1.2 ms)** |
-| 16 | 313–412 (39–52 ms) | 1.6k–1.7k (8.9–9.0 ms) | **5.0k–5.8k (2.7–3.0 ms)** |
-| 256 | 329–400 (625–801 ms) | 3.9k–5.4k (45–58 ms) | **7.1k–9.3k (26–33 ms)** |
+| 1 | 289–291 (3.4–3.5 ms) | 435–440 (2.2 ms) | **695–718 (1.4 ms)** |
+| 16 | 348–351 (46 ms) | 3.2k (4.8 ms) | **4.0k (3.9 ms)** |
+| 256 | 348–350 (730–734 ms) | 3.9k (60–68 ms) | **4.3k–4.5k (62–63 ms)** |
 
 Where the engine loses, plainly:
 
-- **Warm reads under load: the stack serves 4–6 times more.** One client
-  at a time, the engine answers a kept page in 0.17 ms against the
-  stack's 0.26–0.32 ms, even with its gRPC hop. But it stops at about
-  35,000–46,000 kept answers a second, while Redis read from the same
-  process goes past 200,000. Part of that is the hop the stack does not
-  pay here.
-- **Search and facet counts: about as fast alone, 2–3 times less under
-  load.** At one client both take 2–4 ms. Elasticsearch then grows to
-  5,000–8,000 a second; the engine stops at 2,000–2,500, with its p99
-  past 100 ms. A profile of the server under 64 clients of facet counts
-  put most of its waiting on the storage's block cache, in `get`. The
-  cache has 16 shards, each with its own lock, but every hit takes its
-  shard's lock to move the block in the LRU order, and the hot blocks
-  (the same postings for many searches) sit on a few shards. The server
-  used 4–5 of 12 cores.
-- **Writes: the engine does not get faster with more clients.** One at a
-  time, both take one sync (about 4 ms). With more clients, Postgres
-  commits several in one flush and the tuned stack reaches 4,000–5,000 a
-  second; the engine stays near 330–400, because a tenant's writes take
-  its lock one at a time and hold it through the sync, so no two of them
-  share one ([§17](design.md#write-to-visible-against-the-stack), the
-  peak, and #136). The median stack, deleting one key, is fastest of all
-  and is also the one that leaves listings stale for minutes (#121).
-- **The syncs differ.** Postgres syncs inside Docker's Linux VM; the
-  engine syncs on macOS with `F_FULLFSYNC`, which empties the drive's
-  whole cache. They are not the same durability cost, and the median
-  stack's 1.2 ms write is cheaper than the engine's 4 ms partly because
-  of it. #126 runs both on Linux, on one disk.
+- **Warm reads: the stack wins at every load.** On the Mac, the engine
+  answered one kept page faster (0.17 ms against 0.26–0.32 ms). That
+  lead was Docker Desktop's VM, sitting between the stack's backend and
+  Redis. On Linux, Redis answers the backend's process in 0.06 ms,
+  while the engine's answer through gRPC takes 0.20 ms. Under load the
+  stack serves 7–9 times more: Redis passes 380,000 a second, and the
+  engine stops at 40,000–48,000. Part of that is the hop the stack
+  does not pay here.
+- **Search and facet counts: about twice as slow alone, and 2–6 times
+  fewer under load.** With one client, the engine takes 4.5–5.7 ms
+  against Elasticsearch's 2.3–2.5 ms; on the Mac's faster cores the
+  engine took 2.6–2.9 ms. From 16 clients on, the engine stops at
+  1,400–1,600 a second, while Elasticsearch reaches 3,400–9,000.
+  - A profile on the Mac, under 64 clients of facet counts, put most
+    of the server's waiting on the storage's block cache, in `get`.
+  - The cache has 16 shards, each with its own lock, but every hit
+    takes its shard's lock to move the block in the LRU order.
+  - The hot blocks (the same postings for many searches) sit on a few
+    shards (#139).
+- **Writes: the engine does not get faster with more clients.** It
+  stays near 350 a second. With more clients, Postgres commits several
+  writes in one flush, and the stack reaches 3,900–4,500 a second. A
+  tenant's writes take its lock one at a time and hold it through the
+  sync, so no two of them share one (the peak in #121, and #136).
+- **One write at a time, the engine is slower too: 3.4 ms against 2.2
+  and 1.4 ms.** The disk is the same now. On the Mac, the engine's sync
+  was macOS's `F_FULLFSYNC`, which empties the drive's whole cache. So
+  on Linux this gap is the engine's own, not the operating system's.
+  The median stack, deleting one key, is the fastest of all. It is
+  also the policy that leaves listings stale for minutes (#121).
 
-Where it wins: **a read nothing is kept for.** A cold page is 0.22 ms
-against 1.6 ms, a cold related block 0.26 ms against 2.6–2.9 ms: the
-engine computes an answer from its own storage in a fraction of a
-Postgres query plus a Redis store. That is what a shopper meets right
-after a price change, and in a shop with more products than its cache.
+Where it wins: **a page or related block nothing is kept for.** A cold
+page takes 0.29 ms against 0.47–0.49 ms, and a cold related block 0.40
+ms against 0.89–0.91 ms. Under load, the engine serves more cold
+related blocks (21,000 a second against 15,000–17,000). That is what a
+shopper meets right after a price change, and in a shop with more
+products than its cache. The lead is narrower than on the Mac (a page
+0.22 ms against 1.6 ms), where every Postgres query crossed the VM. A
+cold listing is now the stack's: 1.1 ms against 2.3 ms, and 10,000 a
+second against 3,000.
+
+The Mac's runs (commit `2100497`) are in
+[`results/m6/speed/`](results/m6/speed/).
 
 ### Search quality, 2026-12-09 (#124)
 
@@ -1141,7 +1266,9 @@ or **I**rrelevant.
   matched in (title 4, attributes 2, description 1), plurals stemmed
   ([§14](design.md#search)).
 
-Same machine as above, Elasticsearch 9.6 in Docker. Commit `2ca9050`.
+On the MacBook of the first runs (MacBook Pro, M3 Pro), Elasticsearch
+9.6 in Docker, commit `2ca9050`. It was not run again on Linux: the
+scores do not depend on the machine.
 Both systems are deterministic here: a second run gave the same scores
 to the last digit, so one run each. Raw reports, the sample's checksums
 and the commands in [`results/m6/quality`](results/m6/quality/).
@@ -1216,30 +1343,34 @@ fallback was left out on purpose ([§14](design.md#search), decision 1),
 
 ### What there is to run, 2026-12-09 (#125)
 
-The operational cost of [design §5.3](design.md#53-productivity--time-to-a-correct-integration-secondary)
-as numbers: the parts each system runs, what they take from the machine
+This puts the operational cost of
+[design §5.3](design.md#53-productivity--time-to-a-correct-integration-secondary)
+in numbers: the parts each system runs, what they take from the machine
 at rest and under load, and the code written to make them agree.
 
-- **Parts.** The stack: Postgres, Redis, Elasticsearch, Kafka, Kafka
-  Connect with Debezium, and the sync worker: six containers, three of
-  them JVMs. The engine: one container. Both also need the shop's own
-  backend; it is not counted on either side.
-- **Measured the same way.** The engine runs in a container for this
+- **Parts.** The stack runs six containers: Postgres, Redis,
+  Elasticsearch, Kafka, Kafka Connect with Debezium, and the sync
+  worker. Three of them are JVMs. The engine runs one container. Both
+  also need the shop's own backend, which is not counted on either
+  side.
+- **Measured the same way.** The engine runs in a container too
   (`Dockerfile` and `compose.yaml` at the root), so every part is
-  measured by the same counters (`compare resources`): memory from
-  `docker stats` once a second (the container's memory less the page
-  cache it could give back; a heap reserved up front counts), CPU from
-  each container's `cpu.stat` before and after, disk with `du` over
-  each part's data directory at the end.
-- **Three moments**, each run on a fresh system: **empty** (started, 30 s
-  after), **loaded** (the probe's catalog, 10,000 products, 30 s after
-  the load), and **under load**: the #121 write-to-visible run, 50 price
-  changes a second for 5 minutes with four readers, on the tuned stack.
+  measured by the same counters (`compare resources`):
+  - memory from `docker stats`, once a second: the container's memory
+    less the page cache it could give back (a heap reserved up front
+    counts);
+  - CPU from each container's `cpu.stat`, before and after;
+  - disk with `du` over each part's data directory, at the end.
+- **Three moments**, each run on a fresh system:
+  - **empty**: started, measured 30 s after;
+  - **loaded**: the probe's catalog (10,000 products), measured 30 s
+    after the load;
+  - **under load**: the #121 write-to-visible run, on the tuned stack:
+    50 price changes a second for 5 minutes, with four readers.
 
-Same machine as above; Docker Desktop's VM has 12 cores and 7.75 GiB.
-The engine's runs at commit `096a1ee`, the stack's at `5b5884c` (Kafka's
-log in its volume, below). Three runs each, min–max. Raw reports in
-[`results/m6/resources`](results/m6/resources/).
+It ran on [the Linux machine](#the-machine-2026-12-10-126), with the
+systems' containers on 8 cores. Three runs each, min–max. Raw reports
+are in [`results/m6/linux/resources/`](results/m6/linux/resources/).
 
 ```sh
 docker compose up -d                                  # the engine, in a container
@@ -1252,34 +1383,34 @@ docker compose up -d                                  # the engine, in a contain
 
 | part | empty | loaded | under load, mean (peak) | CPU under load | disk, loaded → after |
 |---|---|---|---|---|---|
-| **engine** | 2 | 29–30 | 75–78 (97–103) | 239–245 | 9 → 47 |
-| postgres | 61–62 | 92–93 | 111–112 (114–116) | 147–175 | 70 → 70 |
-| redis | 12 | 12 | 15–16 (17–20) | 27–32 | (none kept) |
-| elasticsearch | 2,021–2,051 | 2,129–2,164 | 2,310–2,446 (2,345–2,516) | 529–713 | 17 → 5 |
-| kafka | 416–452 | 527–563 | 633–647 (732–816) | 187–195 | 24 → 36 |
-| connect (Debezium) | 573–603 | 694–749 | 814–880 (913–1,054) | 15–17 | (in Kafka) |
-| sync worker | (starts with the load) | 24 | 24–25 | 2 | — |
-| **stack, all parts** | 3.1 GiB | 3.4–3.5 GiB | 3.9–4.0 GiB (4.2–4.4) | 913–1,131 | 111 |
+| **engine** | 4 | 31–32 | 85–86 (104–107) | 1,006–1,011 | 9 → 47 |
+| postgres | 62 | 93 | 113 (116–117) | 277–278 | 70 → 70 |
+| redis | 7–8 | 8 | 14–15 (16–17) | 61–62 | (none kept) |
+| elasticsearch | 2,074–2,090 | 2,208–2,234 | 2,361–2,489 (2,388–2,550) | 1,242–1,257 | 17 → 5 |
+| kafka | 395–396 | 508–510 | 621–622 (799–806) | 193–194 | 24 → 36 |
+| connect (Debezium) | 629–1,116 | 815–1,259 | 955–1,294 (1,047–1,309) | 12 | (in Kafka) |
+| sync worker | (starts with the load) | 24 | 23–24 | 2 | — |
+| **stack, all parts** | 3.1–3.6 GiB | 3.6–4.0 GiB | 4.0–4.4 GiB (4.3–4.7) | 1,787–1,803 | 111 |
 
 **Under load**, over the 5-minute run:
 
 | | engine | stack |
 |---|---|---|
-| reads served | 0.78–0.81 million | 1.0–1.7 million |
-| CPU of the parts | 239–245 s (0.7 of a core) | 913–1,131 s (2.7–3.4 cores) |
-| CPU per 1,000 reads, the parts | 301–312 ms | 665–908 ms |
-| the same, with the client's process (the probe, and the stack's backend) | 498–538 ms | 873–1,131 ms |
-| CPU at rest, loaded | 0 | about 0.5 of a core, 0.4 of it Kafka |
+| reads served | 2.54–2.55 million | 2.86–2.89 million |
+| CPU of the parts | 1,006–1,011 s (3.0 cores) | 1,787–1,803 s (5.4 cores) |
+| CPU per 1,000 reads, the parts | 395–398 ms | 619–628 ms |
+| the same, with the client's process (the probe, and the stack's backend) | 547–550 ms | 826–833 ms |
+| CPU at rest, loaded | 0 | 0.6–0.7 of a core, nearly all of it Kafka |
 
-The readers send each read when the last is answered, so each system
-served as many as it could, and the stack served more (#123); CPU per
-1,000 reads is the fair line. The stack's backend runs in the client's
-process, so its work is in the last line only.
+The readers send each read when the last one is answered, so each
+system served as many as it could. CPU per 1,000 reads is the fair
+line. The stack's backend runs in the client's process, so its work is
+in the last line only.
 
-**Code written for the shop**, by `crates/compare/glue/count.py`: lines
-not blank and not only a comment, tests and the benchmark's own tools
-(the catalog loaders, the probe and its two targets) left out on both
-sides.
+**Code written for the shop**, counted by
+`crates/compare/glue/count.py`. It counts lines that are not blank and
+not only a comment. Tests and the benchmark's own tools (the catalog
+loaders, the probe and its two targets) are left out on both sides.
 
 | | stack | engine |
 |---|---|---|
@@ -1289,33 +1420,45 @@ sides.
 
 What it shows:
 
-- **Memory: about 50 times less.** 75–78 MiB for the engine under load
-  against 3.9–4.0 GiB for the stack. Most of the stack's is three JVMs
-  that reserve their heap at start: Elasticsearch alone holds 2 GiB
-  empty, Kafka and Connect half a gigabyte each. Postgres and Redis,
-  the parts that hold the data, take 130 MiB together.
-- **CPU: less than half per read, and nothing at rest.** The stack does
-  work after every write's "ok" that #123 did not count: Debezium reads
-  Postgres's log, Kafka stores the change, the worker re-reads the
-  product and Elasticsearch indexes it. Elasticsearch is the largest
-  part of the stack's CPU (it also serves the searches and counts), and
-  Kafka uses 0.4 of a core even with nothing to do. The sync worker
-  itself is cheap: 2 s in 5 minutes.
+- **Memory: about 50 times less.** Under load, the engine takes 85–86
+  MiB, against 4.0–4.4 GiB for the stack. Most of the stack's memory is
+  three JVMs that reserve their heap at start: Elasticsearch alone holds
+  2 GiB empty, and Kafka and Connect about half a gigabyte to a
+  gigabyte each. Connect's memory varies the most from run to run.
+  Postgres and Redis, the parts that hold the data, take about 130 MiB
+  together.
+- **CPU: about two thirds as much per read, and nothing at rest.**
+  After every write's "ok", the stack does work that #123 did not
+  count:
+  - Debezium reads Postgres's log;
+  - Kafka stores the change;
+  - the worker reads the product again;
+  - Elasticsearch indexes it.
+
+  Elasticsearch is the largest part of the stack's CPU (it also serves
+  the searches and counts). Kafka uses more than half a core even with
+  nothing to do. The sync worker itself is cheap: 2 s in 5 minutes.
 - **Disk: small on both sides.** The engine's directory grows from 9 to
-  47 MiB over 15,000 price changes; the stack's Postgres holds 70 MiB,
+  47 MiB over 15,000 price changes. The stack's Postgres holds 70 MiB,
   and Kafka keeps every change for its retention (7 days by default):
   24 to 36 MiB here.
-- **Code: 549 lines exist only so the copies agree**, as many as all
-  the reading and writing, and none on the engine's side, where the
+- **Code: 549 lines exist only so the copies agree.** That is as many
+  as all the reading and writing, and the engine has none: there, the
   shop's code is the client and its credential.
-- **Images**: the engine's is 152 MB; the stack's six take about 6 GB
-  (Connect 2.4 GB, Elasticsearch 1.7 GB, Kafka and Postgres 0.7 GB
-  each, Redis 0.26 GB, the worker 0.15 GB).
+- **Images**: the engine's is 152 MB. The stack's six take about 6 GB:
+  Connect 2.4 GB, Elasticsearch 1.7 GB, Kafka and Postgres 0.7 GB each,
+  Redis 0.26 GB, and the worker 0.15 GB.
 
-Found along the way: the Kafka image keeps its log in
-`/tmp/kraft-combined-logs` unless told otherwise, so the volume our
-compose file mounted for it held nothing, and the topics were lost
-whenever the container was recreated. `KAFKA_LOG_DIRS` now points at the
-volume ([`stack/SETTINGS.md`](../stack/SETTINGS.md)); the runs of #121–#124
-had the log in the container's own filesystem, which no failure they ran
-touched.
+**On the Mac** (engine at commit `096a1ee`, stack at `5b5884c`, raw
+reports in [`results/m6/resources/`](results/m6/resources/)), the
+memory was the same: 75–78 MiB against 3.9–4.0 GiB. Each system served
+fewer reads there (0.8 against 1.0–1.7 million), and per 1,000 reads
+the engine's parts used 301–312 ms of CPU, the stack's 665–908 ms.
+
+Found along the way: unless told otherwise, the Kafka image keeps its
+log in `/tmp/kraft-combined-logs`. So the volume our compose file
+mounted for it held nothing, and the topics were lost whenever the
+container was recreated. `KAFKA_LOG_DIRS` now points at the volume
+([`stack/SETTINGS.md`](../stack/SETTINGS.md)). The runs of #121–#124
+on the Mac had the log in the container's own filesystem, and no
+failure they ran touched it.

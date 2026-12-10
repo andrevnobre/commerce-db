@@ -1,7 +1,11 @@
-# #122 runs
+# #122 runs, on the Mac
 
-The raw reports behind [When things break, 2026-12-09](../../../benchmarks.md#when-things-break-2026-12-09-122),
+The first raw reports behind [When things break, 2026-12-09](../../../benchmarks.md#when-things-break-2026-12-09-122),
 all at the commit in `COMMIT`.
+
+They were made on a MacBook Pro (M3 Pro, macOS, internal SSD), with the
+stack in Docker Desktop. The published tables now come from one Linux
+machine, and their reports are in [`../linux/failures/`](../linux/failures/) (#126).
 
 - `engine-restart-N.json`: this engine killed with `kill -9` and started
   again; `.server.txt` is its log.

@@ -1,0 +1,16 @@
+2026-12-09T23:04:36.386717075Z 	config.action.reload = restart
+2026-12-09T23:04:36.387491510Z 	config.action.reload = restart
+2026-12-09T23:04:36.400450804Z 	config.action.reload = restart
+2026-12-09T23:04:36.401040667Z 	config.action.reload = restart
+2026-12-09T23:04:36.453326834Z 	config.action.reload = restart
+2026-12-09T23:04:36.453779927Z 	config.action.reload = restart
+2026-12-09T23:04:36.468044780Z 	config.action.reload = restart
+2026-12-09T23:04:36.468488193Z 	config.action.reload = restart
+2026-12-09T23:04:38.055041573Z 2026-12-09T23:04:38,054 INFO   Postgres||streaming  Looking for WAL restart position for last commit LSN 'null' and last change LSN 'LSN{0/2522680}', events processed at LSN '0'   [io.debezium.connector.postgresql.connection.WalPositionLocator]
+2026-12-09T23:05:48.380647497Z 2026-12-09T23:05:48,380 WARN   Postgres||lifecycle  Going to restart connector after 10 sec. after a retriable exception   [io.debezium.connector.common.BaseSourceTask]
+2026-12-09T23:05:48.383487510Z org.apache.kafka.connect.errors.RetriableException: An exception occurred in the change event producer. This connector will be restarted.
+2026-12-09T23:05:48.384379657Z 2026-12-09T23:05:48,384 INFO   Postgres||lifecycle  Awaiting end of restart backoff period after a retriable error   [io.debezium.connector.common.BaseSourceTask]
+2026-12-09T23:05:58.384930320Z 2026-12-09T23:05:58,384 INFO   Postgres||lifecycle  Attempting to restart task.   [io.debezium.connector.common.BaseSourceTask]
+2026-12-09T23:05:58.440291274Z 2026-12-09T23:05:58,440 INFO   Postgres||lifecycle  Slot 'stack_sync' has restart LSN 'LSN{0/2576188}'   [io.debezium.connector.postgresql.connection.PostgresConnection]
+2026-12-09T23:05:58.446814562Z 2026-12-09T23:05:58,446 INFO   Postgres||lifecycle  Successfully restarted task   [io.debezium.connector.common.BaseSourceTask]
+2026-12-09T23:05:58.478008965Z 2026-12-09T23:05:58,477 INFO   Postgres||streaming  Looking for WAL restart position for last commit LSN 'LSN{0/25DB5F0}' and last change LSN 'LSN{0/25DB5F0}', events processed at LSN '1'   [io.debezium.connector.postgresql.connection.WalPositionLocator]

@@ -69,6 +69,25 @@ SDKs without notice: nothing here is for production yet.
   copies in agreement (#125).
 - The stack's Kafka keeps its log in its volume (`KAFKA_LOG_DIRS`); the
   image's default put it in `/tmp` inside the container (#125).
+- The comparison published from Linux. `crates/compare/linux/aws.sh`
+  creates an AWS `c7g.4xlarge` with an EBS gp3 disk and runs #121,
+  #122, #123 and #125 there (`setup.sh`, then `runs.sh`), each run on a
+  fresh system, with the systems and the clients on separate cores. It
+  then copies the results back and deletes what it created. A failed
+  run can be run again on its own. The tables in `docs/benchmarks.md`
+  now come from this machine (raw reports in
+  `docs/results/m6/linux/`); the Mac's stay. On Linux the stack is as
+  fresh as the engine on pages and as fast to acknowledge, and the
+  engine falls behind at the 500-writes-a-second peak (#126).
+- The server sets `TCP_NODELAY` on every connection. Without it, Linux
+  delayed every answer on a quiet connection by up to 40 ms; macOS
+  hid this (#126).
+- `stack/run.sh load` no longer fails when Kafka Connect answers the
+  connector's first status with a 404, which it does until the
+  connector exists. About one load in five failed. Postgres's
+  healthcheck goes over TCP, so it no longer passes during the image's
+  initialisation. Debezium's image is pinned to its current digest,
+  after quay.io pushed the tag again (#126).
 
 ## v0.5.0 — 2026-12-07
 

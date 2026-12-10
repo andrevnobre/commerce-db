@@ -1,7 +1,11 @@
-# #121 runs
+# #121 runs, on the Mac
 
-The raw reports behind [Write-to-visible, 2026-12-08](../../benchmarks.md#write-to-visible-2026-12-08-121),
+The first raw reports behind [Write-to-visible, 2026-12-08](../../benchmarks.md#write-to-visible-2026-12-08-121),
 all at the commit in `COMMIT`.
+
+They were made on a MacBook Pro (M3 Pro, macOS, internal SSD), with the
+stack in Docker Desktop. The published tables now come from one Linux
+machine, and their reports are in [`linux/`](linux/) (#126).
 
 - `engine-N.json`, `tuned-N.json`, `median-N.json`: the main load, three
   runs each (`compare probe --json`).

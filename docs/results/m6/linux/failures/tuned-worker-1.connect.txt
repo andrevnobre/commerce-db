@@ -1,0 +1,9 @@
+2026-12-09T20:37:04.871623858Z 	config.action.reload = restart
+2026-12-09T20:37:04.872179595Z 	config.action.reload = restart
+2026-12-09T20:37:04.884340348Z 	config.action.reload = restart
+2026-12-09T20:37:04.884757845Z 	config.action.reload = restart
+2026-12-09T20:37:04.934157883Z 	config.action.reload = restart
+2026-12-09T20:37:04.934538155Z 	config.action.reload = restart
+2026-12-09T20:37:04.947686154Z 	config.action.reload = restart
+2026-12-09T20:37:04.948043073Z 	config.action.reload = restart
+2026-12-09T20:37:06.462931673Z 2026-12-09T20:37:06,462 INFO   Postgres||streaming  Looking for WAL restart position for last commit LSN 'null' and last change LSN 'LSN{0/2522680}', events processed at LSN '0'   [io.debezium.connector.postgresql.connection.WalPositionLocator]
