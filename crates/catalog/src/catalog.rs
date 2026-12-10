@@ -11,6 +11,7 @@ use keys::{Space, TenantId};
 use prost::Message;
 use storage::{Bytes, Direction, KeyRange, Priority, Snapshot, Storage, WriteBatch};
 
+use crate::in_flight::{Changes, Overlay, Pipeline};
 use crate::model::{MAX_NAME_LEN, Tag, Version};
 use crate::record::RecordType;
 use crate::shares::Shares;
@@ -19,9 +20,13 @@ use crate::{Error, Result, index, layout, stored, tags};
 /// The commerce data model over a [`Storage`].
 ///
 /// Reads take a fresh snapshot each and need no lock. Writes take their
-/// tenant's write lock, read what they need from a snapshot taken under it,
-/// and apply one atomic batch, so a write never acts on a state that another
-/// write to the same tenant has changed. Tenants never wait for each other.
+/// tenant's write lock, read what they need from a snapshot taken under it
+/// — with the tenant's earlier batches not yet durable on top — and put one
+/// atomic batch in line for the log, so a write never acts on a state that
+/// another write to the same tenant has changed. The lock is released
+/// before the sync, which the write waits for without it: writes to one
+/// tenant that follow each other closely share a sync (#136, see
+/// `in_flight.rs`). Tenants never wait for each other.
 ///
 /// The storage must be used only through one `Catalog`: the locks and the
 /// cached id counters live here.
@@ -53,6 +58,8 @@ struct TenantLock {
     counters: Mutex<Counters>,
     normal_waiting: AtomicU64,
     bulk_gate: Mutex<()>,
+    /// The tenant's writes between the log and their answer (#136).
+    pipeline: Pipeline,
 }
 
 impl TenantLock {
@@ -79,8 +86,9 @@ impl TenantLock {
 /// — materialized answers — in step.
 ///
 /// It is called after the write's batch is durable and before the write
-/// returns, under the tenant's write lock: in write order, one at a time
-/// per tenant, and never for a write that failed. It hears of every write,
+/// returns: in write order, one at a time per tenant, and never for a write
+/// that failed. The tenant's write lock is no longer held by then (#136):
+/// the next write may be under way, but not yet durable. It hears of every write,
 /// including those that changed nothing an answer shows, so the versions it
 /// sees are every version the tenant's data went through.
 pub trait Observer: Send + Sync {
@@ -172,7 +180,7 @@ impl<S: Storage> Catalog<S> {
     pub(crate) fn write<T>(
         &self,
         space: impl Into<Space>,
-        op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
+        op: impl FnOnce(&mut Tx<'_, Overlay<S::Snapshot>>) -> Result<T>,
     ) -> Result<T> {
         self.write_versioned(space, op)
             .map(|written| written.result)
@@ -185,7 +193,7 @@ impl<S: Storage> Catalog<S> {
     pub(crate) fn write_versioned<T>(
         &self,
         space: impl Into<Space>,
-        op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
+        op: impl FnOnce(&mut Tx<'_, Overlay<S::Snapshot>>) -> Result<T>,
     ) -> Result<Written<T>> {
         self.write_versioned_with(space, Priority::Normal, op)
     }
@@ -202,7 +210,7 @@ impl<S: Storage> Catalog<S> {
         &self,
         space: impl Into<Space>,
         priority: Priority,
-        op: impl FnOnce(&mut Tx<'_, S::Snapshot>) -> Result<T>,
+        op: impl FnOnce(&mut Tx<'_, Overlay<S::Snapshot>>) -> Result<T>,
     ) -> Result<Written<T>> {
         let space = space.into();
         // Held back here, before the tenant's lock, when the storage is
@@ -224,10 +232,24 @@ impl<S: Storage> Catalog<S> {
             Some(lock) => lock.lock(priority),
             None => self::lock(&self.system),
         };
+        let pipeline = lock.as_ref().map(|lock| &lock.pipeline);
+        // What is in flight is read first, then the snapshot: a batch that
+        // leaves the list in between is in the snapshot already.
+        let (snapshot, after, ahead_turn) = match pipeline {
+            Some(pipeline) => {
+                if priority == Priority::Bulk {
+                    // Logged at once, not through the queue: after every
+                    // write in flight, and reading none.
+                    pipeline.drain();
+                }
+                pipeline.ahead().over(self.storage.snapshot()?)
+            }
+            None => (Overlay::plain(self.storage.snapshot()?), None, None),
+        };
         let mut tx = Tx {
             view: View {
                 space,
-                snapshot: self.storage.snapshot()?,
+                snapshot,
                 pending: BTreeMap::new(),
             },
             counters: &mut counters,
@@ -242,14 +264,17 @@ impl<S: Storage> Catalog<S> {
             Space::System => BTreeSet::new(),
         };
         let mut batch = WriteBatch::new();
+        let mut changes = Changes::new();
         for (key, value) in std::mem::take(&mut tx.view.pending) {
             if tx.view.snapshot.get(&key)? == value {
                 continue;
             }
-            match value {
-                Some(value) => batch.put(key, value)?,
-                None => batch.delete(key)?,
+            let key = Bytes::from(key);
+            match &value {
+                Some(value) => batch.put(key.clone(), value.clone())?,
+                None => batch.delete(key.clone())?,
             };
+            changes.insert(key, value);
         }
         // A tenant's write that changes something takes the tenant's next
         // version, in its batch; one that changes nothing is answered with
@@ -263,22 +288,49 @@ impl<S: Storage> Catalog<S> {
         };
         let Tx { allocated, .. } = tx;
         for (&record, &next) in &allocated {
-            batch.put(
-                layout::id_counter(space, record),
-                stored::Counter { next }.encode_to_vec(),
-            )?;
+            let key = Bytes::from(layout::id_counter(space, record));
+            let value = Bytes::from(stored::Counter { next }.encode_to_vec());
+            batch.put(key.clone(), value.clone())?;
+            changes.insert(key, Some(value));
         }
         let bytes = batch.encoded_len();
-        self.storage.write_admitted(batch, priority)?;
+        let Some(pipeline) = pipeline else {
+            // The system space: its lock is held through the sync.
+            self.storage.write_admitted(batch, priority)?;
+            counters.0.extend(allocated);
+            return Ok(Written {
+                result,
+                version,
+                changed,
+            });
+        };
+        // In line under the tenant's lock, so the log keeps the tenant's
+        // order; then the lock goes, and the sync is waited for without it.
+        let mut turn = pipeline.take_turn(ahead_turn);
+        let pending =
+            (!batch.is_empty()).then(|| self.storage.submit(batch, priority, after.as_ref()));
+        if let Some(link) = pending.as_ref().and_then(|pending| pending.link()) {
+            turn.in_flight(changes, link);
+        }
+        // The counters now, for the next write: if this one fails, the ids
+        // it took are skipped, never reused.
+        counters.0.extend(allocated);
+        drop(counters);
+        let logged = pending.map(storage::Pending::wait).transpose();
+        let stands = turn.settle(logged.is_ok());
+        logged?;
+        if !stands {
+            return Err(Error::Storage(storage::Error::Io(std::io::Error::other(
+                "an earlier write this one read from failed",
+            ))));
+        }
         if let Space::Tenant(tenant) = space {
             self.shares.wrote(tenant, bytes);
+            if let Some(observer) = &self.observer {
+                observer.written(tenant, &changed, version);
+            }
         }
-        // The counters first: an observer that panics must not leave them
-        // behind the ids the batch used.
-        counters.0.extend(allocated);
-        if let (Space::Tenant(tenant), Some(observer)) = (space, &self.observer) {
-            observer.written(tenant, &changed, version);
-        }
+        drop(turn);
         Ok(Written {
             result,
             version,

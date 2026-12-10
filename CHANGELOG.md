@@ -6,6 +6,23 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+### One tenant's write ceiling (#136)
+- A write to a tenant releases the tenant's lock once its batch is in
+  line for the log, and waits for the sync without it. Writes to one
+  tenant that follow each other closely now share a sync, as writes to
+  different tenants already did (#88). On a laptop, one tenant's price
+  changes went from about 350 a second to about 7,000 at 64 clients,
+  and the #121 peak (500 a second) is acknowledged at p99 10–13 ms
+  instead of falling 2–12 s behind. The published Linux tables predate
+  this (`docs/benchmarks.md`, *One tenant's write ceiling*).
+- `storage`: `Storage::submit` puts a batch in line and returns a
+  `Pending`, durable once `Pending::wait` returns. A batch can be
+  chained to an earlier one (`Link`): it is written only if that one
+  was. `Wal::append_chained` does the same within a group.
+- `catalog`: a write reads the tenant's batches still in flight on top
+  of its snapshot. The observer hears every write in the tenant's order,
+  one at a time, no longer under the tenant's lock.
+
 ## v0.6.0 — 2026-12-10
 
 M6: the comparison against the typical stack. The same catalog, probes

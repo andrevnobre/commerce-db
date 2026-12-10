@@ -36,6 +36,7 @@ mod fault;
 mod log_storage;
 mod lsm;
 mod memory;
+mod pending;
 mod range;
 mod seq;
 pub mod table;
@@ -48,6 +49,7 @@ pub use error::{Error, Result};
 pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
 pub use lsm::{LsmOptions, LsmSnapshot, LsmStats, LsmStorage, StallStats, Thresholds};
 pub use memory::{MemorySnapshot, MemoryStorage};
+pub use pending::{Link, Pending};
 pub use range::{Direction, KeyRange};
 pub use seq::SeqNo;
 pub use vfs::{Dir, FileSystem, RealFs, SimFs};
@@ -116,6 +118,27 @@ pub trait Storage: Send + Sync {
     /// it. The default is `write_with`.
     fn write_admitted(&self, batch: WriteBatch, priority: Priority) -> Result<SeqNo> {
         self.write_with(batch, priority)
+    }
+
+    /// [`write_admitted`](Storage::write_admitted), split in two: puts
+    /// `batch` in line for the log and returns, and [`Pending::wait`]
+    /// returns once it is durable. Writes are logged in the order they were
+    /// submitted, so a caller that submits under a lock of its own can
+    /// release the lock before the sync and keep its order.
+    ///
+    /// With `after`, the write of an earlier [`Pending::link`], the batch is
+    /// logged only if that write is: if it fails, this one fails the same
+    /// way without being written. A caller whose batch was built from an
+    /// earlier batch not yet durable names that batch here, so that no
+    /// write is durable on top of one that was lost.
+    ///
+    /// A storage may commit at once, and return a write already over (not
+    /// [`in_line`](Pending::in_line)). The default does: it writes and
+    /// returns its result, and never makes a link, so `after` is always
+    /// `None` for it.
+    fn submit(&self, batch: WriteBatch, priority: Priority, after: Option<&Link>) -> Pending {
+        let _ = after;
+        Pending::done(self.write_admitted(batch, priority))
     }
 
     /// Takes a snapshot of everything written so far.

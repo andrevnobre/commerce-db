@@ -306,11 +306,33 @@ impl Wal {
         &mut self,
         batches: &[&WriteBatch],
     ) -> Result<Vec<Result<(SeqNo, Position)>>> {
+        let chained: Vec<_> = batches.iter().map(|&batch| (batch, None)).collect();
+        self.append_chained(&chained)
+    }
+
+    /// [`append_group`](Wal::append_group), where a batch may name an
+    /// earlier one of the group, by index: it is written only if that one
+    /// was, and otherwise gets that one's error.
+    pub fn append_chained(
+        &mut self,
+        batches: &[(&WriteBatch, Option<usize>)],
+    ) -> Result<Vec<Result<(SeqNo, Position)>>> {
         self.check()?;
-        let mut results = Vec::with_capacity(batches.len());
+        let mut results: Vec<Result<(SeqNo, Position)>> = Vec::with_capacity(batches.len());
         // Bytes written and not yet synced.
         let mut unsynced = false;
-        for batch in batches {
+        for &(batch, after) in batches {
+            if let Some(after) = after {
+                assert!(
+                    after < results.len(),
+                    "a batch is chained to an earlier one"
+                );
+                if let Err(error) = &results[after] {
+                    let error = error.again();
+                    results.push(Err(error));
+                    continue;
+                }
+            }
             if batch.is_empty() {
                 results.push(Err(Error::InvalidInput("cannot log an empty batch".into())));
                 continue;

@@ -664,6 +664,48 @@ cargo run --release -p probe -- neighbours --split
   the median, the import 1,890 products/s.
 - The Linux numbers above were not re-measured.
 
+### One tenant's write ceiling, 2026-12-10 (#136)
+
+The comparison found one tenant stuck at about 350 writes a second
+(#121, #123, #126). A timer around each part of a write (not
+committed) showed why: 0.2–0.5 ms of work under the tenant's lock, and
+1.6–3.1 ms of sync, also under it. #136 releases the lock once the
+batch is in line for the log, so a tenant's writes that follow each
+other share a sync ([design §14](design.md#the-tenants-lock-is-released-before-the-sync-136)).
+
+MacBook Pro (M3 Pro, macOS, internal SSD), the engine run natively,
+the probe's catalog, price changes on one tenant through gRPC. Before is
+`main` at `29f6a01`, after is the #136 branch, with the same commands
+(`docs/results/136/ceiling.sh`), three runs each, min–max:
+
+| clients | before, writes/s | before p50 / p99 | after, writes/s | after p50 / p99 |
+|---|---|---|---|---|
+| 1 | 229–266 | 3.8–4.2 / 6.3–8.7 ms | 249–252 | 3.9–4.0 / 6.2–8.7 ms |
+| 4 | 370–379 | 10–11 / 16–18 ms | 717–804 | 4.9–5.2 / 8.7–12.8 ms |
+| 16 | 372–385 | 42–43 / 58–68 ms | 2,672–2,758 | 5.9–6.0 / 10.9–11.1 ms |
+| 64 | 336–363 | 179–198 / 218–231 ms | **7,040–7,285** | 8.3–8.7 / 19.0–19.7 ms |
+| 256 | 308–346 | 713–810 / 851–1,158 ms | 6,314–6,453 | 39–40 / 77–78 ms |
+
+The #121 peak, 500 price changes a second for a minute, 8 writers,
+counted from when each write was due:
+
+| | acknowledgement p50 | p99 | max |
+|---|---|---|---|
+| before | 10–44 ms | 2.0–12.4 s | 2.3–13.2 s |
+| after | 3.7–4.5 ms | 9.9–13.0 ms | 22–86 ms |
+
+- **Every run shows every write on every surface at its
+  acknowledgement**, before and after: no stale read, no write unseen.
+  The sanity number did not move; only the waiting did.
+- **One client gains nothing**, as expected: a lone write still pays
+  its own sync. The gain is in writes that overlap.
+- **The ceiling is now the work, and 64 clients find it.** At 256 the
+  rate drops a little and the latency grows with the queue.
+- **The Linux tables of the comparison predate this.** There, the
+  engine took about 350 writes a second on one tenant against the
+  stack's 3,900–4,500, and fell 14 s behind at the peak. Those tables
+  are rerun with the next published batch, not edited by hand.
+
 ## Registered shapes
 
 ### Cost, estimated and measured, 2026-12-07 (#106)
@@ -995,7 +1037,8 @@ above. Three runs each:
   ([design §14](design.md#the-catalog-data-model), *one writer per
   tenant*), and they hold it through the disk's sync, so no two writes
   share a sync. §17 already noted that this sustains "a few hundred
-  writes a second". #136 is the work to lift it.
+  writes a second". #136 is the work to lift it. (It did, after these
+  runs: see [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136).)
 - **On the Mac**, both fell behind, and the engine's three runs
   disagreed (p50 12 ms, 55 ms and 2.65 s). The stack's p90 there was
   5.3–5.7 s: Docker Desktop's VM. On Linux the stack keeps up, and the
@@ -1212,7 +1255,8 @@ Where the engine loses, plainly:
   stays near 350 a second. With more clients, Postgres commits several
   writes in one flush, and the stack reaches 3,900–4,500 a second. A
   tenant's writes take its lock one at a time and hold it through the
-  sync, so no two of them share one (the peak in #121, and #136).
+  sync, so no two of them share one (the peak in #121, and #136; since
+  fixed on `main`, see [One tenant's write ceiling](#one-tenants-write-ceiling-2026-12-10-136)).
 - **One write at a time, the engine is slower too: 3.4 ms against 2.2
   and 1.4 ms.** The disk is the same now. On the Mac, the engine's sync
   was macOS's `F_FULLFSYNC`, which empties the drive's whole cache. So

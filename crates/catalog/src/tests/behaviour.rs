@@ -710,3 +710,67 @@ fn concurrent_writers_to_one_tenant_get_distinct_ids() {
     assert_eq!(page.members.len(), 200);
     check(&catalog, t);
 }
+
+/// Hears every write's version, to check they come in order.
+#[derive(Default)]
+struct Versions(std::sync::Mutex<Vec<crate::Version>>);
+
+impl crate::Observer for Versions {
+    fn written(&self, _: TenantId, _: &BTreeSet<crate::Tag>, version: crate::Version) {
+        self.0.lock().unwrap().push(version);
+    }
+}
+
+/// #136: a tenant's lock is released before the sync, and the next write
+/// reads the earlier ones from the batches in flight. Writes that read
+/// before they write — a stock change adds to the stock it reads — must
+/// still all count, the observer must hear every version once and in
+/// order, and all of it must be durable.
+#[test]
+fn concurrent_writers_to_one_tenant_read_the_writes_in_flight() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let versions = Arc::new(Versions::default());
+    let t = {
+        let mut catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());
+        catalog.set_observer(Arc::clone(&versions) as Arc<dyn crate::Observer>);
+        let t = catalog.create_tenant("acme").unwrap();
+        super::schema(&catalog, t);
+        super::category(&catalog, t, "camisetas", None, 10);
+        catalog.put_product(t, &tshirt("p1", &["P", "M"])).unwrap();
+        let catalog = Arc::new(catalog);
+        let threads: Vec<_> = (0..8)
+            .map(|thread| {
+                let catalog = Arc::clone(&catalog);
+                thread::spawn(move || {
+                    for i in 0..60 {
+                        catalog.adjust_stock(t, "p1-P", 1, true).unwrap();
+                        if i % 10 == 0 {
+                            // Index entries too, so scans read in flight.
+                            let id = format!("t{thread}-{i}");
+                            catalog.put_product(t, &tshirt(&id, &["P"])).unwrap();
+                            catalog.link_category(t, &id, "camisetas", i).unwrap();
+                        }
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(catalog.adjust_stock(t, "p1-P", 0, true).unwrap(), 480);
+        let members = catalog
+            .category_members(t, "camisetas", None, 1000)
+            .unwrap();
+        assert_eq!(members.members.len(), 48);
+        check(&catalog, t);
+        t
+    };
+    let heard = versions.0.lock().unwrap().clone();
+    assert!(
+        heard.windows(2).all(|pair| pair[0] <= pair[1]),
+        "the observer heard the writes out of order"
+    );
+    let catalog = Catalog::new(LsmStorage::open(dir.path()).unwrap());
+    assert_eq!(catalog.adjust_stock(t, "p1-P", 0, true).unwrap(), 480);
+    check(&catalog, t);
+}

@@ -70,7 +70,9 @@ In short:
   disk sync. So at a sale-like peak the engine falls behind and the
   stack does not. These two are open issues, not tuned away:
   [#136](https://github.com/andrevnobre/commerce-db/issues/136) (one
-  tenant's write ceiling) and
+  tenant's write ceiling; fixed after these runs, about 7,000 writes a
+  second on a laptop, and the Linux tables will be rerun:
+  [benchmarks](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136)) and
   [#139](https://github.com/andrevnobre/commerce-db/issues/139) (the
   block cache under concurrent search).
 - **Its search ranks worse.** Half the gap is queries that find nothing,
