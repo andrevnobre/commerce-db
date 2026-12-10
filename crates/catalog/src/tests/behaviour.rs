@@ -173,25 +173,39 @@ fn a_tenant_with_the_old_range_bands_is_refused_on_open() {
     let catalog = Catalog::new(MemoryStorage::new());
     catalog.create_tenant("new").unwrap();
     catalog.check_index_format().unwrap();
-    let old = catalog.create_tenant("old").unwrap();
-    // As every version before #139 wrote it: no index format.
-    let mut record: stored::TenantRecord = catalog
-        .view(keys::Space::System)
-        .unwrap()
-        .get(&layout::tenant(old))
-        .unwrap()
-        .unwrap();
-    record.index_format = 0;
-    let mut batch = storage::WriteBatch::new();
-    batch
-        .put(layout::tenant(old), prost::Message::encode_to_vec(&record))
-        .unwrap();
-    catalog.storage().write(batch).unwrap();
-    match catalog.check_index_format() {
-        Err(Error::Invalid(message)) => {
-            assert!(message.contains("\"old\"") && message.contains("load the data again"));
+    // As every version before #139 wrote it (no index format), and as
+    // #139 did before its wide bands (1).
+    for (name, format) in [("old", 0), ("unwide", 1)] {
+        let old = catalog.create_tenant(name).unwrap();
+        let mut record: stored::TenantRecord = catalog
+            .view(keys::Space::System)
+            .unwrap()
+            .get(&layout::tenant(old))
+            .unwrap()
+            .unwrap();
+        let write = |record: &stored::TenantRecord| {
+            let mut batch = storage::WriteBatch::new();
+            batch
+                .put(layout::tenant(old), prost::Message::encode_to_vec(record))
+                .unwrap();
+            catalog.storage().write(batch).unwrap();
+        };
+        let current = record.index_format;
+        record.index_format = format;
+        write(&record);
+        match catalog.check_index_format() {
+            Err(Error::Invalid(message)) => {
+                assert!(
+                    message.contains(&format!("\"{name}\""))
+                        && message.contains("load the data again"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a refusal, got {other:?}"),
         }
-        other => panic!("expected a refusal, got {other:?}"),
+        record.index_format = current;
+        write(&record);
+        catalog.check_index_format().unwrap();
     }
 }
 

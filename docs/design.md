@@ -2785,7 +2785,8 @@ So #139 became "less CPU per request". Six decisions:
    series too; at a band 1/90th of a decade wide, they are not needed
    yet.
 3. **The layout change is refused, not migrated.** A tenant record
-   carries `index_format` (0 before #139, 1 since); the server refuses
+   carries `index_format` (0 before #139; 1 for the fine bands alone, on
+   `main` between PR #147 and the wide bands; 2 since); the server refuses
    to open a directory with an older tenant and says to load the data
    again. Old band lists would answer for the wrong bounds without an
    error, so silence was not an option. A rebuild on open would be code

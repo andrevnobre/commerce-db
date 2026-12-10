@@ -46,9 +46,9 @@ SDKs without notice: nothing here is for production yet.
   blocks build their cards from it. Search is about 10 % faster alone,
   cold listings and related blocks 20–35 %. Price changes are 3–7 %
   slower under load.
-- **Breaking:** a data directory with a tenant written before #139 is
-  refused on open (`index_format` on the tenant's record); load the data
-  again.
+- **Breaking:** a data directory with a tenant written before #139, or
+  by `main` between PR #147 and the wide bands, is refused on open
+  (`index_format` on the tenant's record, now 2); load the data again.
 
 ## v0.6.0 — 2026-12-10
 
