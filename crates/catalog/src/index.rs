@@ -67,6 +67,15 @@ pub(crate) enum PostingKey {
         /// The band.
         band: i64,
     },
+    /// Documents whose `field` is in a wide band, of the 1-2-5 series, see
+    /// [`ranges::wide_band`]: the union of the bands it spans, so that a
+    /// wide range reads one list where it would read dozens.
+    Wide {
+        /// The price or integer attribute.
+        field: Field,
+        /// The wide band.
+        band: i64,
+    },
 }
 
 /// One thing the index holds for a document.
@@ -311,7 +320,9 @@ pub(crate) fn entries(
 /// its band.
 fn ranged(entries: &mut BTreeSet<Entry>, field: Field, value: i128) {
     entries.insert(Entry::Value(field, value));
-    entries.insert(Entry::List(ranges::band_list(field, value)));
+    for list in ranges::band_lists(field, value) {
+        entries.insert(Entry::List(list));
+    }
 }
 
 /// The `Documents` chunk a document is mapped in, and its offset there.

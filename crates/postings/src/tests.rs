@@ -79,6 +79,34 @@ proptest! {
     }
 
     #[test]
+    fn a_union_of_many_is_the_pairwise_union(
+        sets in proptest::collection::vec(
+            prop_oneof![
+                proptest::collection::btree_set(any::<u16>(), 0..64),
+                proptest::collection::btree_set(any::<u16>(), 0..3000),
+                proptest::collection::btree_set(any::<u16>(), 4000..6000),
+            ],
+            0..12,
+        ),
+    ) {
+        let containers: Vec<Container> = sets
+            .iter()
+            .map(|set| {
+                let mut container = Container::new();
+                for &id in set {
+                    container.insert(id);
+                }
+                container
+            })
+            .collect();
+        let pairwise = containers.iter().fold(Container::new(), |all, c| all.union(c));
+        let together = Container::union_all(&containers);
+        prop_assert_eq!(together.encode(), pairwise.encode());
+        let model: BTreeSet<u16> = sets.iter().flatten().copied().collect();
+        prop_assert_eq!(together.iter().collect::<BTreeSet<u16>>(), model);
+    }
+
+    #[test]
     fn equal_sets_encode_alike(a in ids()) {
         // Built by inserts, and by a union of halves: same bytes either way.
         let halves = {

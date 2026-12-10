@@ -381,6 +381,10 @@ fn derive_index(
                     field,
                     band: band(value),
                 });
+                add(PostingKey::Wide {
+                    field,
+                    band: wide_band(value),
+                });
                 ranged.push((field, value, d));
             }
         }
@@ -422,6 +426,25 @@ pub(super) fn band(value: i128) -> i64 {
             edge = 10 * step;
         } else {
             edge += step;
+        }
+    }
+    if value < 0 { -count } else { count }
+}
+
+/// The wide band of a value, counted the slow way: how many of 1, 2, 5,
+/// 10, 20, 50, … are at or below its magnitude, negated for a negative
+/// value.
+pub(super) fn wide_band(value: i128) -> i64 {
+    let magnitude = value.unsigned_abs();
+    let mut count = 0;
+    for decade in 0..=38u32 {
+        for lead in [1u128, 2, 5] {
+            if lead
+                .checked_mul(10u128.pow(decade))
+                .is_some_and(|edge| edge <= magnitude)
+            {
+                count += 1;
+            }
         }
     }
     if value < 0 { -count } else { count }
