@@ -834,7 +834,53 @@ the #139 branch at `158edd5`, alternating, three runs each, min–max
 - **A data directory written before #139 is refused**: the band lists
   changed, so load the data again.
 
-The comparison's tables are v0.6.0's, from Linux.
+**On Linux**, the engine's units of the comparison were rerun on the
+same kind of machine ([the Linux machine](#the-machine-2026-12-10-126):
+a `c7g.4xlarge`, another instance), twice. The stack was not rerun.
+
+- At `7b9da71`, the fine bands alone (raw reports in
+  [`results/139/linux-7b9da71/`](results/139/linux-7b9da71/)): facet
+  counts and search were faster, but the freshness probe's reads cost a
+  third more CPU, 519–528 ms per 1,000 reads against 381–398, and it
+  made a fifth fewer reads. Its catalog's prices span four decades, so
+  a facet band over the whole shop united about 280 fine band lists.
+  This is why the wide bands exist.
+- At `b9b6615`, with the wide bands (raw reports in
+  [`results/139/linux/`](results/139/linux/)). Before is v0.6.0's, in
+  [`results/m6/linux/`](results/m6/linux/), and #136's, in
+  [`results/136/linux/`](results/136/linux/). Three runs each, min–max:
+
+| | v0.6.0 | after #136 | after #139 | stack, tuned (v0.6.0) |
+|---|---|---|---|---|
+| facets, 1 client (p50) | 176–177 (5.67 ms) | 181 (5.51–5.54 ms) | **1,011–1,031** (0.95–0.97 ms) | |
+| facets, most | 1,393–1,394 | 1,421–1,426 | **8,660–8,764** | 8.8k–9.0k |
+| facets p99, 64 clients | 178–198 ms | 184–196 ms | **23–25 ms** | |
+| search, 1 client (p50) | 225–227 (4.46–4.49 ms) | 235 (4.29 ms) | 270–272 (3.72–3.74 ms) | |
+| search, most | 1,568–1,572 | 1,614–1,633 | 1,791–1,799 | 3.4k–3.5k |
+| cold listing, most | 3,000–3,139 | 3,075–3,141 | 4,043–4,292 | |
+| cold related, most | 20,856–21,182 | 21,567–21,705 | 25,965–26,269 | |
+| price changes, 64 clients | 349–352 | 3,746–3,910 | 3,337–3,566 | 3.9k |
+| peak, acknowledgement p50 / p99 | 14 s / 46 s | 6.0 / 22–23 ms | 6.2–6.3 / 26–28 ms | 6.0–6.1 / 21–25 ms |
+| probe CPU per 1,000 reads | 395–398 ms | 381–383 ms | 395–398 ms | 619–628 ms |
+| stale reads after an ack | 0 | 0 | 0 | 35 % |
+
+- **Facet counts are 6.2 times v0.6.0's on Linux**, and reach the
+  tuned stack's Elasticsearch (8.8k–9.0k). Their p99 at 64 clients fell
+  from about 190 ms to 24 ms. The gain is larger than on the Mac's
+  3.2–4.2 times: a Graviton3 core pays more for the scans that are gone.
+- **Search is 14 % faster**, half of Elasticsearch's rate still; its
+  cost is in positioning cursors (#148).
+- **The freshness probe's CPU per 1,000 reads is back at v0.6.0's**,
+  and write-to-visible, the restart and memory did not move.
+- **Price changes lost 5–11 % against #136**, and the peak's p99
+  acknowledgement grew from 22 to 26–28 ms. The peak's grew already in
+  the `7b9da71` run, from the fine bands (a price crosses a band edge
+  more often, and each crossing rewrites band blocks); the rate under
+  load did not (3,594–3,902 there), so its loss is the wide lists'
+  writes, as on the Mac (3–7 %). The engine still keeps up with the
+  peak.
+- The comparison's tables are v0.6.0's. [The comparison](comparison.md)
+  marks the rows this changes.
 
 ## Registered shapes
 

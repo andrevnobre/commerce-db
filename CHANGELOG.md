@@ -27,9 +27,10 @@ SDKs without notice: nothing here is for production yet.
   one at a time, no longer under the tenant's lock.
 
 ### Search and facet counts (#139)
-- Facet counts are 3.2–4.2 times faster on a laptop (about 380 → 1,200–
-  1,300 a second alone, about 2,600 → 11,100–11,300 at 64 clients, p99
-  there from over 120 ms to 11 ms). The block cache's locks, blamed by
+- Facet counts are 6.2 times faster on the Linux machine (1,400 →
+  8,700 a second, level with the tuned stack's Elasticsearch; p99 at 64
+  clients from about 190 ms to 24 ms) and 3.2–4.2 times on a laptop.
+  Search is 14 % faster on Linux. The block cache's locks, blamed by
   #123's profile, were measured not to be the limit: the CPU per
   request was (`docs/benchmarks.md`, *Search and facet counts*).
 - `catalog`: range bands are cut at every number of two significant

@@ -4564,7 +4564,8 @@ What it found:
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
   8 cores, against Elasticsearch's 3,400–9,000 (#139). (#139: the CPU
   per request, not the block cache's locks; facet counts 3.2–4.2 times
-  cheaper on the laptop, search about 10 %. Not rerun on Linux.)
+  cheaper on the laptop, search about 10 %. Rerun on Linux: facet
+  counts 8.7k a second, level with Elasticsearch; search 1.8k.)
 
 ### The side-by-side demo
 

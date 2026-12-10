@@ -30,3 +30,8 @@ four decades, and its facet bands read about 280 fine band lists each.
 That run is kept as the evidence for the wide bands
 ([design §14](../../design.md#where-search-and-facet-counts-spend-their-time-139),
 decision 6).
+
+`linux/` is the same rerun at `b9b6615`, with the wide bands: facet
+counts 8,660–8,764 a second (v0.6.0: 1,393–1,394), search 1,791–1,799
+(1,568–1,572), and the freshness probe's CPU back at 395–398 ms per
+1,000 reads.
