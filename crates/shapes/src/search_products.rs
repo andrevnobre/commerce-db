@@ -51,7 +51,7 @@ impl Shape for SearchProducts {
         let mut products = Vec::with_capacity(found.products.len());
         for id in &found.products {
             // Read from the same snapshot as the search, so it exists.
-            if let Some(product) = reader.product(id)? {
+            if let Some(product) = reader.summary(id)? {
                 products.push(view::card(&product));
             }
         }

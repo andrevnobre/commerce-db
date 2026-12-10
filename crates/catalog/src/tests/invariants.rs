@@ -407,20 +407,22 @@ fn derive_index(
     derived
 }
 
-/// The 1-2-5 band of a value, counted the slow way: how many of 1, 2, 5,
-/// 10, 20, … are at or below its magnitude, negated for a negative value.
+/// The band of a value, counted the slow way: how many numbers of at most
+/// two significant digits (1, …, 9, 10, 11, …, 99, 100, 110, …) are at or
+/// below its magnitude, negated for a negative value.
 pub(super) fn band(value: i128) -> i64 {
     let magnitude = value.unsigned_abs();
     let mut count = 0;
-    let mut decade: u128 = 1;
-    'series: loop {
-        for step in [1, 2, 5] {
-            if step * decade > magnitude {
-                break 'series;
-            }
-            count += 1;
+    let mut step: u128 = 1;
+    let mut edge: u128 = 1;
+    while edge <= magnitude {
+        count += 1;
+        if edge == 100 * step - step {
+            step *= 10;
+            edge = 10 * step;
+        } else {
+            edge += step;
         }
-        decade *= 10;
     }
     if value < 0 { -count } else { count }
 }

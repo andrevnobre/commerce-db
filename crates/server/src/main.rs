@@ -104,7 +104,11 @@ fn start<S: Storage + 'static>(
     budget: Budget,
     token: Option<&str>,
 ) -> Result<Service<S>, String> {
-    let service = Service::new(Engine::with_budget(Catalog::new(storage), budget));
+    let catalog = Catalog::new(storage);
+    catalog
+        .check_index_format()
+        .map_err(|error| format!("the data directory: {error}"))?;
+    let service = Service::new(Engine::with_budget(catalog, budget));
     match service
         .bootstrap(token)
         .map_err(|error| format!("the first credential: {error}"))?

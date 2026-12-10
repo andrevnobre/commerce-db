@@ -1,7 +1,10 @@
 //! The projections the shapes answer with, and the storefront rules that
 //! build them.
 
-use catalog::{Attributes, Category, Price, Product, Reader, Status, Tag, Variant};
+use catalog::{
+    Attributes, Category, Price, Product, ProductSummary, Reader, Status, Tag, Variant,
+    VariantSummary,
+};
 use storage::Snapshot;
 
 use crate::{Deps, Result};
@@ -87,15 +90,28 @@ pub(crate) fn visible(product: &Product) -> bool {
     product.status == Status::Active
 }
 
-pub(crate) fn purchasable(variant: &Variant) -> bool {
-    variant.available && variant.stock > 0 && variant.price.is_some()
+/// Whether a storefront shows the product a card summarizes.
+pub(crate) fn summary_visible(product: &ProductSummary) -> bool {
+    product.status == Status::Active
 }
 
-fn price_from(variants: &[Variant]) -> Option<Price> {
+pub(crate) fn purchasable(variant: &Variant) -> bool {
+    buyable(variant.available, variant.stock, variant.price.as_ref())
+}
+
+fn buyable(available: bool, stock: i64, price: Option<&Price>) -> bool {
+    available && stock > 0 && price.is_some()
+}
+
+fn summary_purchasable(variant: &VariantSummary) -> bool {
+    buyable(variant.available, variant.stock, variant.price.as_ref())
+}
+
+fn price_from(variants: &[VariantSummary]) -> Option<Price> {
     let lowest = |only_purchasable: bool| {
         let mut prices = variants
             .iter()
-            .filter(|variant| !only_purchasable || purchasable(variant))
+            .filter(|variant| !only_purchasable || summary_purchasable(variant))
             .filter_map(|variant| variant.price.as_ref());
         let first = prices.next()?;
         let lowest = prices
@@ -112,12 +128,12 @@ fn price_from(variants: &[Variant]) -> Option<Price> {
     lowest(true).or_else(|| lowest(false))
 }
 
-pub(crate) fn card(product: &Product) -> ProductCard {
+pub(crate) fn card(product: &ProductSummary) -> ProductCard {
     ProductCard {
         id: product.external_id.clone(),
         title: product.title.clone(),
         price_from: price_from(&product.variants),
-        purchasable: product.variants.iter().any(purchasable),
+        purchasable: product.variants.iter().any(summary_purchasable),
     }
 }
 
@@ -157,7 +173,7 @@ pub(crate) fn product_view<Sn: Snapshot>(
         price_from,
         purchasable: any_purchasable,
         ..
-    } = card(&product);
+    } = card(&product.summary());
     let variants = product
         .variants
         .iter()

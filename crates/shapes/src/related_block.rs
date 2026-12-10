@@ -55,8 +55,8 @@ impl Shape for RelatedBlock {
                 break;
             }
             deps.add(Tag::ProductCard(shown.clone()));
-            if let Some(shown) = reader.product(shown)?
-                && view::visible(&shown)
+            if let Some(shown) = reader.summary(shown)?
+                && view::summary_visible(&shown)
             {
                 cards.push(view::card(&shown));
             }

@@ -83,10 +83,10 @@ impl Shape for ListCategoryPage {
             let batch = reader.category_members(&params.category, after, BATCH)?;
             for member in batch.members {
                 deps.add(Tag::ProductCard(member.product.clone()));
-                let Some(product) = reader.product(&member.product)? else {
+                let Some(product) = reader.summary(&member.product)? else {
                     continue;
                 };
-                if !view::visible(&product) {
+                if !view::summary_visible(&product) {
                     continue;
                 }
                 if seen >= skip + size {

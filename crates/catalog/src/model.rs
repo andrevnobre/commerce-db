@@ -154,6 +154,52 @@ pub struct Product {
     pub related: Vec<String>,
 }
 
+/// What a product card needs: a product read without its description,
+/// attributes, categories or related products, which makes it a fraction
+/// of the cost of [`Product`] (#139).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductSummary {
+    /// The provider's id for the product.
+    pub external_id: String,
+    /// Its status.
+    pub status: Status,
+    /// Its title.
+    pub title: String,
+    /// Its variants, in the order they were first written.
+    pub variants: Vec<VariantSummary>,
+}
+
+/// A variant as a card sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantSummary {
+    /// Its price, if one was set.
+    pub price: Option<Price>,
+    /// Units in stock.
+    pub stock: i64,
+    /// Whether the merchant offers it for sale, whatever its stock.
+    pub available: bool,
+}
+
+impl Product {
+    /// The part of the product a card shows.
+    pub fn summary(&self) -> ProductSummary {
+        ProductSummary {
+            external_id: self.external_id.clone(),
+            status: self.status,
+            title: self.title.clone(),
+            variants: self
+                .variants
+                .iter()
+                .map(|variant| VariantSummary {
+                    price: variant.price.clone(),
+                    stock: variant.stock,
+                    available: variant.available,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// A variant as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
