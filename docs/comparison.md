@@ -47,11 +47,16 @@ made, the range shows the lowest and highest result.
 | searches under load, a second | 1.6k | **3.4k–3.5k** | the stack |
 | facet counts under load, a second | 1.4k | **8.8k–9.0k** | the stack |
 | price changes, one client | 3.4–3.5 ms | **2.2 ms** | the stack |
-| price changes under load, a second | about 350 | **3.9k** | the stack |
-| a sale-like peak (500 changes a second), acknowledgement p50 | 14 s behind | **6.0–6.1 ms** | the stack |
+| price changes under load, a second | about 350; **3.7k–3.9k** after #136¹ | 3.9k | the stack; about even after #136¹ |
+| a sale-like peak (500 changes a second), acknowledgement p50 | 14 s behind; **6.0 ms** after #136¹ | 6.0–6.1 ms | the stack; even after #136¹ |
 | **Search quality** ([full table](benchmarks.md#search-quality-2026-12-09-124)) | | | |
 | NDCG@10 on 2,000 judged queries (Amazon ESCI) | 0.477 | **0.620** | the stack |
 | recall@100 | 0.46 | **0.84** | the stack |
+
+¹ After these runs, #136 let one tenant's writes share a sync. The
+engine's units were rerun on the same kind of machine at commit
+`090605b`; the stack was not. Its other numbers did not move. See
+[One tenant's write ceiling](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136).
 
 In short:
 
@@ -65,14 +70,15 @@ In short:
 - **It is cheaper to run.** One process and about 50 times less memory.
   No code keeps copies in agreement, because there are no copies.
 - **It is slower.** Redis serves a cached page faster, and
-  Elasticsearch searches faster. One tenant's writes stop at about
-  350 a second, because they take one lock and hold it through the
-  disk sync. So at a sale-like peak the engine falls behind and the
-  stack does not. These two are open issues, not tuned away:
-  [#136](https://github.com/andrevnobre/commerce-db/issues/136) (one
-  tenant's write ceiling) and
+  Elasticsearch searches faster. In these runs one tenant's writes
+  stopped at about 350 a second, because they took one lock and held
+  it through the disk sync, so at a sale-like peak the engine fell
+  behind and the stack did not. Both were opened as issues, not tuned
+  away. [#136](https://github.com/andrevnobre/commerce-db/issues/136)
+  (one tenant's write ceiling) is fixed since: rerun, the engine takes
+  3,700–3,900 writes a second and keeps up with the peak (¹).
   [#139](https://github.com/andrevnobre/commerce-db/issues/139) (the
-  block cache under concurrent search).
+  block cache under concurrent search) is open.
 - **Its search ranks worse.** Half the gap is queries that find nothing,
   because every word must match. The other half is ranking. The first
   thing to add is a fallback for queries that find nothing, not BM25

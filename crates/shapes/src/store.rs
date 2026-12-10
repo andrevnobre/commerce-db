@@ -24,7 +24,7 @@
 //!   up: past that, clearing is the cheaper way to be right.
 //!
 //! The writes are invalidated in order, one at a time per tenant (the
-//! catalog's observer runs under the tenant's write lock), so the version
+//! catalog's observer runs in the tenant's write order), so the version
 //! of the last one is a high-water mark: a kept answer is correct at least
 //! up to it, whatever version it was computed at. And if invalidating a
 //! write fails halfway, every answer of the tenant goes: one that should

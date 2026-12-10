@@ -64,7 +64,7 @@ pub struct Stats {
     pub closures: u64,
     /// The most answers one write dropped.
     pub largest_closure: u64,
-    /// Time spent running closures, under the tenants' write locks.
+    /// Time spent running closures, in each tenant's write order.
     pub closure_time: Duration,
     /// Times a closure failed halfway and its tenant's answers were all
     /// dropped.
@@ -85,7 +85,7 @@ pub struct Stats {
 ///
 /// The engine is the catalog's [`Observer`]: every write to a tenant, by
 /// any of the catalog's methods, drops the answers it changes — its
-/// closure — under the tenant's write lock, before the write returns. A
+/// closure — in the tenant's write order, before the write returns. A
 /// read that starts after a write is acknowledged never gets an answer the
 /// write changed.
 ///
@@ -141,7 +141,7 @@ pub struct Closure {
     pub changed: Vec<Tag>,
     /// How many kept answers it dropped.
     pub dropped: u64,
-    /// How long dropping them took, under the tenant's write lock.
+    /// How long dropping them took, in the tenant's write order.
     pub took: Duration,
     /// When it ran.
     pub at: SystemTime,

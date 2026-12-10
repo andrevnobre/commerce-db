@@ -2049,6 +2049,8 @@ decisions shape it:
    Optimistic transactions in storage would serve several writer processes,
    which nothing needs yet; the storage file lock already rules out a second
    process.
+   Since #136 the lock covers building the batch and putting it in line,
+   not the sync; see *The tenant's lock is released before the sync*.
 9. **Ids come from persisted counters and are never reused.** A counter per
    space and record type is written in the same batch as the record it
    allocated, and cached in memory under the lock. "Largest id plus one"
@@ -2136,8 +2138,60 @@ shape it:
    operation that failed.
 
 The request stops at the durable batch. The closure runs right after it,
-under the same lock, like every write's; see
+in the tenant's write order, like every write's; see
 [The invalidation closure](#the-invalidation-closure).
+
+#### The tenant's lock is released before the sync (#136)
+
+The comparison (#121, #123, #126) found one tenant stuck at about 350
+writes a second, against Postgres's 3,900–4,500. A timer around the
+three parts of a write (laptop, 2026-12-10) showed why: 0.2–0.5 ms of
+work under the tenant's lock, and 1.6–3.1 ms of sync, also under it.
+Group commit (#88) let writes to *different* tenants share a sync, but
+two writes to one tenant never waited at the same time. Five decisions:
+
+1. **The lock goes once the batch is in line, not once it is durable.**
+   A write reads, decides and builds its batch under the lock, hands it
+   to the storage's queue (`Storage::submit`), and releases the lock.
+   It waits for the sync (`Pending::wait`) outside. Writes that follow
+   each other closely land in one group and share a sync. A leader
+   running everyone's closures in one batch was the other way; it needs
+   closures that move between threads, a change to every write's
+   signature. Moving the reads out of the lock (optimistic, then
+   validate) attacks only the 10–15 % that is work, and stays the next
+   step if work becomes the ceiling.
+2. **The batches in flight live in the catalog, per tenant.** A batch in
+   line is not in the storage's snapshots yet. The tenant keeps its
+   batches between "in line" and "durable", and a write reads through an
+   overlay: its snapshot with those batches on top, newest last. The
+   list is copied *before* the snapshot is taken, so a batch that leaves
+   it in between is already in the snapshot. Readers never see the list:
+   they see only durable writes, as before. A storage-level "pending"
+   layer would have served every caller; only one needs it.
+3. **A write returns in its turn, and the observer hears it then.** Each
+   write takes a turn under the lock. It returns, and the observer
+   (the kept answers' invalidation) hears it, only after every earlier
+   write of the tenant has. So the observer still hears every version
+   in order, one at a time. It no longer runs under the tenant's lock,
+   which it never needed: the next write is not durable yet.
+4. **A batch is chained to the one it may have read.** Sync order
+   follows log order, so a write durable means every earlier one is. But
+   a write can fail on its own: a full disk fails one batch of a group
+   and lets the others go. So `submit` takes a link to the latest batch
+   in flight, and the log writes a batch only if the one it links to was
+   written; otherwise it fails the same way, unwritten. A write that
+   changed nothing writes no batch, and fails if the one it read did. A
+   failed batch leaves the list at once. Ids it took are skipped, never
+   reused. Bulk writes (import chunks) are logged at once, not through
+   the queue, so they first wait for the tenant's list to empty.
+5. **Measured on the laptop first.** Price changes through gRPC, one
+   tenant, three runs each: 336–363 a second at 64 clients before,
+   7,040–7,285 after, p99 218–231 ms to 19–20 ms. The #121 peak (500 a
+   second) acknowledges at p50 3.7–4.5 ms and p99 10–13 ms, where it
+   fell 2–12 s behind; no stale read either way. See
+   [benchmarks](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136).
+   The published Linux tables predate this, and are rerun with the next
+   published batch.
 
 ### The built-in shapes
 
@@ -2279,8 +2333,10 @@ so that no read after the acknowledgement sees an old value
    tenant write now pays the tag translation, a few snapshot reads per
    changed key, and a write whose keys are not catalog records fails
    before its batch.
-2. **It runs under the tenant's write lock, after the batch is durable and
-   before the write returns.** So closures run in write order, one at a
+2. **It runs after the batch is durable and before the write returns, in
+   the tenant's write order.** Until #136 the tenant's write lock gave the
+   order; now each write's turn does (see *The tenant's lock is released
+   before the sync*). So closures run in write order, one at a
    time per tenant, and a read that starts after the acknowledgement never
    gets an answer the write changed. Invalidating is in-memory work —
    index lookups and removals — small next to the durable write it
@@ -4179,7 +4235,10 @@ profile late in a run put almost all waiting there, and the work under
 it in merging scans over the LSM, growing as the run goes on. The engine
 still shows every write on every surface at its acknowledgement; the
 stack's search stays about 1 s behind its own. Raising one tenant's write
-ceiling is open work, not something this benchmark tunes away.
+ceiling is open work, not something this benchmark tunes away. (#136, later
+the same week: the lock is no longer held through the sync, and on the
+laptop the same peak acknowledges at p99 10–13 ms; see
+[The tenant's lock is released before the sync](#the-tenants-lock-is-released-before-the-sync-136).)
 
 ### When things break
 
@@ -4413,7 +4472,9 @@ What it found:
 - **The engine's write path is now the clearest loss.** One write at a
   time takes 3.4 ms against Postgres's 1.4–2.2 ms, on the same disk.
   Under load the engine stays at about 350 a second, against
-  3,900–4,500, and that is the peak's whole story (#136).
+  3,900–4,500, and that is the peak's whole story (#136). (Fixed by
+  #136: rerun, 3,700–3,900 a second, and the engine keeps up with the
+  peak. One write alone still takes 3.4 ms.)
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
   8 cores, against Elasticsearch's 3,400–9,000 (#139).
 

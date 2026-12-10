@@ -73,6 +73,7 @@ mod manifest;
 mod memtable;
 mod merge;
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 #[cfg(test)]
@@ -92,10 +93,14 @@ use self::manifest::{Manifest, TableMeta};
 use self::memtable::Memtable;
 pub use self::merge::Scan;
 use crate::fault::{self, Point};
+use crate::pending::Queued;
 use crate::table::{BlockCache, CacheStats, Kind, Table, TableInfo, TableOptions, TableWriter};
 use crate::vfs::{Dir, File, Lock};
 use crate::wal::{self, Wal};
-use crate::{Direction, Error, KeyRange, Priority, Result, SeqNo, Snapshot, Storage, WriteBatch};
+use crate::{
+    Direction, Error, KeyRange, Link, Pending, Priority, Result, SeqNo, Snapshot, Storage,
+    WriteBatch,
+};
 
 /// How an [`LsmStorage`] sizes its memtables, levels, cache and files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,14 +346,64 @@ type Registry = Arc<Mutex<BTreeMap<SeqNo, usize>>>;
 struct Slot {
     batch: Mutex<Option<WriteBatch>>,
     result: Mutex<Option<Result<SeqNo>>>,
+    /// The earlier write this one is logged only after: see
+    /// [`Storage::submit`]. Let go once the leader has looked at it, or
+    /// every write would hold the whole chain before it.
+    after: Mutex<Option<Arc<Slot>>>,
+    /// Once the leader has logged it: `None` if it is durable, its error
+    /// if it failed. Kept after the result is taken, for a write chained
+    /// to it in a later group.
+    failed: Mutex<Option<Option<Error>>>,
 }
 
 impl Slot {
+    fn new(batch: WriteBatch, after: Option<Arc<Slot>>) -> Slot {
+        Slot {
+            batch: Mutex::new(Some(batch)),
+            result: Mutex::new(None),
+            after: Mutex::new(after),
+            failed: Mutex::new(None),
+        }
+    }
+
     fn take_result(&self) -> Option<Result<SeqNo>> {
         self.result
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
+    }
+
+    fn settle(&self, result: Result<SeqNo>) {
+        *self.failed.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(result.as_ref().err().map(Error::again));
+        *self.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+    }
+
+    /// The error of a write already logged and failed; `None` if it is
+    /// durable or not yet logged.
+    fn failure(&self) -> Option<Error> {
+        self.failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|failed| failed.as_ref().map(Error::again))
+    }
+}
+
+/// A write in the group commit queue, as [`Pending`] holds it.
+struct InLine {
+    shared: Arc<Shared>,
+    slot: Arc<Slot>,
+    priority: Priority,
+}
+
+impl Queued for InLine {
+    fn wait(self: Box<Self>) -> Result<SeqNo> {
+        self.shared.wait_in_line(&self.slot, self.priority)
+    }
+
+    fn link(&self) -> Link {
+        Link(Arc::clone(&self.slot) as Arc<dyn Any + Send + Sync>)
     }
 }
 
@@ -832,7 +887,15 @@ impl Shared {
     /// Logs `batches` with one sync and publishes them, under the writer
     /// lock: a result per batch, its sequence number or why it was not
     /// written. An empty batch reports the latest sequence number.
-    fn commit(&self, writer: &mut Writer, batches: Vec<WriteBatch>) -> Result<Vec<Result<SeqNo>>> {
+    /// Logs `batches` with one sync and publishes them. `chain[i]`, if set,
+    /// is an earlier batch of the group that batch `i` is logged only
+    /// after (see [`Wal::append_chained`]).
+    fn commit(
+        &self,
+        writer: &mut Writer,
+        batches: Vec<WriteBatch>,
+        chain: &[Option<usize>],
+    ) -> Result<Vec<Result<SeqNo>>> {
         // Even an empty batch reports a failed storage: its caller may be
         // asking whether writes are still accepted.
         self.check()?;
@@ -848,9 +911,12 @@ impl Shared {
                 while self.compact_once_or_fail()? {}
             }
         }
-        let logged = writer
-            .wal
-            .append_group(&batches.iter().collect::<Vec<_>>())?;
+        let logged = writer.wal.append_chained(
+            &batches
+                .iter()
+                .zip(chain.iter().copied())
+                .collect::<Vec<_>>(),
+        )?;
         self.written.0[0].store(writer.wal.bytes_written(), Ordering::Relaxed);
         // Durable: from here nothing can fail. Under the state lock, no
         // snapshot can be taken between reading the horizon and publishing
@@ -879,6 +945,93 @@ impl Shared {
             }));
         }
         Ok(results)
+    }
+
+    /// Waits for a write in the queue: as a follower until a leader logs
+    /// it, or as the leader of the next group once it is at the front (see
+    /// [`LsmStorage::write_with`]).
+    fn wait_in_line(&self, slot: &Arc<Slot>, priority: Priority) -> Result<SeqNo> {
+        let mut queue = self.queue.lock().map_err(poisoned)?;
+        // Wait for a leader to log it, or to be the front and lead.
+        loop {
+            if let Some(result) = slot.take_result() {
+                return result;
+            }
+            if queue.front().is_some_and(|front| Arc::ptr_eq(front, slot)) {
+                break;
+            }
+            queue = self
+                .queued
+                .wait(queue)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        // The leader: this write and every one queued behind it. Those that
+        // come while it logs wait for the next group.
+        let group: Vec<Arc<Slot>> = queue.iter().cloned().collect();
+        drop(queue);
+        let mut batches = Vec::with_capacity(group.len());
+        let mut chain = Vec::with_capacity(group.len());
+        // Writes chained to one that failed in an earlier group: they fail
+        // the same way, unwritten (their batch goes in empty, ignored).
+        let mut failed: Vec<Option<Error>> = Vec::with_capacity(group.len());
+        for member in &group {
+            let batch = member
+                .batch
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .expect("a queued batch is taken once");
+            let after = member
+                .after
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            let earlier = after
+                .as_ref()
+                .and_then(|after| group.iter().position(|other| Arc::ptr_eq(other, after)));
+            let failure = match (&after, earlier) {
+                (Some(after), None) => after.failure(),
+                _ => None,
+            };
+            batches.push(if failure.is_some() {
+                WriteBatch::new()
+            } else {
+                batch
+            });
+            chain.push(earlier);
+            failed.push(failure);
+        }
+        let results = match self.lock_writer(priority) {
+            Ok(mut writer) => self.commit(&mut writer, batches, &chain),
+            Err(error) => Err(error),
+        };
+        let mut results: Vec<Result<SeqNo>> = match results {
+            Ok(results) => results,
+            // The same failure for every write of the group.
+            Err(error) => group.iter().map(|_| Err(error.again())).collect(),
+        };
+        for (i, failure) in failed.into_iter().enumerate() {
+            if let Some(error) = failure {
+                results[i] = Err(error);
+            }
+        }
+        // A write chained, in the group, to one failed above.
+        for i in 0..results.len() {
+            if let Some(j) = chain[i]
+                && let Err(error) = &results[j]
+            {
+                results[i] = Err(error.again());
+            }
+        }
+        let mut queue = self.queue.lock().map_err(poisoned)?;
+        for (member, result) in group.iter().zip(results) {
+            member.settle(result);
+        }
+        queue.drain(..group.len());
+        drop(queue);
+        // The waiters find their results, and the new front leads.
+        self.queued.notify_all();
+        slot.take_result().expect("the leader is in its own group")
     }
 
     /// The writer lock, typed writes first: bulk writes line up behind a
@@ -1270,6 +1423,10 @@ impl Storage for LsmStorage {
         self.write_scaled(batch, priority, 0.0)
     }
 
+    fn submit(&self, batch: WriteBatch, priority: Priority, after: Option<&Link>) -> Pending {
+        self.submit_scaled(batch, priority, 0.0, after)
+    }
+
     /// Typed writes are committed in groups: each joins a queue, then
     /// waits for the writer lock; whoever gets it logs every batch queued
     /// with one sync, and the others find their result waiting. A typed
@@ -1289,72 +1446,57 @@ impl LsmStorage {
     /// A write, slowed down by `scale` of the delay when the storage is
     /// behind (see [`Shared::admit_scaled`]).
     fn write_scaled(&self, batch: WriteBatch, priority: Priority, scale: f64) -> Result<SeqNo> {
+        self.submit_scaled(batch, priority, scale, None).wait()
+    }
+
+    /// Puts a write in line, or commits it at once when it does not go
+    /// through the queue: an empty or bulk batch, or a storage without
+    /// background threads.
+    fn submit_scaled(
+        &self,
+        batch: WriteBatch,
+        priority: Priority,
+        scale: f64,
+        after: Option<&Link>,
+    ) -> Pending {
         let shared = &self.shared;
         // Without background threads, nothing else would catch up while a
         // write waited: the write itself runs every compaction due.
-        if shared.options.background && !batch.is_empty() {
-            shared.admit_scaled(priority, scale)?;
+        if shared.options.background
+            && !batch.is_empty()
+            && let Err(error) = shared.admit_scaled(priority, scale)
+        {
+            return Pending::done(Err(error));
         }
-        if batch.is_empty() || priority == Priority::Bulk || !shared.options.background {
-            let mut writer = shared.lock_writer(priority)?;
-            return shared
-                .commit(&mut writer, vec![batch])?
-                .pop()
-                .expect("one result per batch");
-        }
-        let slot = Arc::new(Slot {
-            batch: Mutex::new(Some(batch)),
-            result: Mutex::new(None),
+        let after = after.map(|link| {
+            Arc::clone(&link.0)
+                .downcast::<Slot>()
+                .expect("a link made by this storage")
         });
-        let mut queue = shared.queue.lock().map_err(poisoned)?;
-        queue.push_back(Arc::clone(&slot));
-        // Wait for a leader to log it, or to be the front and lead.
-        loop {
-            if let Some(result) = slot.take_result() {
-                return result;
+        if batch.is_empty() || priority == Priority::Bulk || !shared.options.background {
+            // Logged at once: whatever it is chained to was logged before.
+            if let Some(error) = after.as_ref().and_then(|after| after.failure()) {
+                return Pending::done(Err(error));
             }
-            if queue.front().is_some_and(|front| Arc::ptr_eq(front, &slot)) {
-                break;
-            }
-            queue = shared
-                .queued
-                .wait(queue)
-                .unwrap_or_else(PoisonError::into_inner);
+            let result = shared.lock_writer(priority).and_then(|mut writer| {
+                shared
+                    .commit(&mut writer, vec![batch], &[None])?
+                    .pop()
+                    .expect("one result per batch")
+            });
+            return Pending::done(result);
         }
-        // The leader: this write and every one queued behind it. Those that
-        // come while it logs wait for the next group.
-        let group: Vec<Arc<Slot>> = queue.iter().cloned().collect();
-        drop(queue);
-        let batches: Vec<WriteBatch> = group
-            .iter()
-            .map(|slot| {
-                slot.batch
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .expect("a queued batch is taken once")
-            })
-            .collect();
-        let results = match shared.lock_writer(priority) {
-            Ok(mut writer) => shared.commit(&mut writer, batches),
-            Err(error) => Err(error),
-        };
-        let results: Vec<Result<SeqNo>> = match results {
-            Ok(results) => results,
-            // The same failure for every write of the group.
-            Err(error) => group.iter().map(|_| Err(error.again())).collect(),
-        };
-        let mut queue = shared.queue.lock().map_err(poisoned)?;
-        for (slot, result) in group.iter().zip(results) {
-            *slot.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        let slot = Arc::new(Slot::new(batch, after));
+        match shared.queue.lock() {
+            Ok(mut queue) => queue.push_back(Arc::clone(&slot)),
+            Err(error) => return Pending::done(Err(poisoned(error))),
         }
-        queue.drain(..group.len());
-        drop(queue);
-        // The waiters find their results, and the new front leads.
-        shared.queued.notify_all();
-        slot.take_result().expect("the leader is in its own group")
+        Pending::queued(Box::new(InLine {
+            shared: Arc::clone(shared),
+            slot,
+            priority,
+        }))
     }
-
     fn snapshot_now(&self) -> Result<LsmSnapshot> {
         // Registered under the state lock, so that no write prunes what it
         // will need between reading its sequence number and registering.

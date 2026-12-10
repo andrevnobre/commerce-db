@@ -819,3 +819,77 @@ fn a_slowdown_delays_a_writer_by_its_share_and_a_stop_holds_everyone() {
     ));
     resume_compaction(&storage);
 }
+
+fn batch(key: &str, value: &str) -> WriteBatch {
+    let mut batch = WriteBatch::new();
+    batch.put(key.to_owned(), value.to_owned()).unwrap();
+    batch
+}
+
+#[test]
+fn submitted_writes_share_a_sync_and_wait_for_it() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(&dir, tiny(true));
+    let a = storage.submit(batch("a", "1"), Priority::Normal, None);
+    assert!(a.in_line());
+    // Not durable, so not in a snapshot yet.
+    assert_eq!(storage.get(b"a").unwrap(), None);
+    let link = a.link().unwrap();
+    let b = storage.submit(batch("b", "2"), Priority::Normal, Some(&link));
+    let sa = a.wait().unwrap();
+    let sb = b.wait().unwrap();
+    assert!(sb > sa, "logged in the order submitted");
+    assert_eq!(storage.get(b"a").unwrap(), Some(Bytes::from("1")));
+    assert_eq!(storage.get(b"b").unwrap(), Some(Bytes::from("2")));
+}
+
+#[test]
+fn a_write_chained_to_a_failed_one_fails_unwritten() {
+    let dir = TempDir::new().unwrap();
+    {
+        let storage = open_with(&dir, tiny(true));
+        // In the same group: a fails to be written (a full disk, say),
+        // b read from it and fails too, c is independent and goes.
+        let a = storage.submit(batch("a", "1"), Priority::Normal, None);
+        let link = a.link().unwrap();
+        let b = storage.submit(batch("b", "2"), Priority::Normal, Some(&link));
+        let c = storage.submit(batch("c", "3"), Priority::Normal, None);
+        fault::arm(Point::WalWrite);
+        assert!(matches!(a.wait(), Err(Error::Io(_))));
+        assert!(!fault::disarm());
+        assert!(matches!(b.wait(), Err(Error::Io(_))));
+        c.wait().unwrap();
+        // In a later group: chained to a write already failed.
+        let d = storage.submit(batch("d", "4"), Priority::Normal, Some(&link));
+        assert!(matches!(d.wait(), Err(Error::Io(_))));
+        // A write failure is not fatal: the storage goes on.
+        storage.put("e", "5").unwrap();
+        for (key, value) in [("a", None), ("b", None), ("c", Some("3")), ("d", None)] {
+            assert_eq!(
+                storage.get(key.as_bytes()).unwrap(),
+                value.map(Bytes::from),
+                "{key}"
+            );
+        }
+    }
+    // And the log agrees after a restart.
+    let storage = open_with(&dir, tiny(true));
+    assert_eq!(
+        all(&storage)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>(),
+        vec![Bytes::from("c"), Bytes::from("e")]
+    );
+}
+
+#[test]
+fn a_pending_write_dropped_unwaited_is_still_logged() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(&dir, tiny(true));
+    let a = storage.submit(batch("a", "1"), Priority::Normal, None);
+    let b = storage.submit(batch("b", "2"), Priority::Normal, None);
+    drop(a);
+    b.wait().unwrap();
+    assert_eq!(storage.get(b"a").unwrap(), Some(Bytes::from("1")));
+}

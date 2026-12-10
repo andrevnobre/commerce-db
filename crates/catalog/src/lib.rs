@@ -31,6 +31,7 @@ mod census;
 mod credentials;
 mod facets;
 mod import;
+mod in_flight;
 mod index;
 mod inspect;
 mod layout;
