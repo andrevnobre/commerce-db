@@ -23,6 +23,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         what each write dropped.
       </p>
       <Flash error={down ?? error} />
+      <p>
+        <a href="/side-by-side">Side by side →</a>{" "}
+        <span className="muted">the same price change sent to commerce-db and to the typical stack, watched on both.</span>
+      </p>
 
       <h2>Stores</h2>
       {tenants.length === 0 ? (

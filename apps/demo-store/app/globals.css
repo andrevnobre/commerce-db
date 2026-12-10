@@ -119,3 +119,27 @@ header.top form.search input { width: 100%; padding: 6px 10px; border: 1px solid
 .facets a { color: var(--text); text-decoration: none; }
 .facets a.on { font-weight: 600; }
 @media (max-width: 640px) { .with-facets { grid-template-columns: 1fr; } }
+
+/* Side by side (#127) */
+main.wide { max-width: 1240px; }
+.small { font-size: 13px; }
+.bad-text { color: var(--bad); }
+.sbs-controls label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.sbs-status { margin: 4px 0 12px; }
+.sbs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .sbs { grid-template-columns: 1fr; } }
+.sbs-side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+.sbs-side h2 { margin: 0 0 4px; }
+.sbs-what { font-size: 13px; margin: 0 0 8px; min-height: 4.6em; }
+.sbs-ack { margin: 0 0 8px; }
+.sbs-cells { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sbs-cell {
+  display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  transition: background-color 150ms;
+}
+.sbs-name { grid-column: 1; font-size: 14px; }
+.sbs-value { grid-column: 2; grid-row: 1; text-align: right; font-size: 15px; font-weight: 600; }
+.sbs-time { grid-column: 1 / span 2; font-size: 12px; min-height: 1.4em; }
+.sbs-cell.seen { background: var(--accent-soft); border-color: var(--accent); }
+.sbs-cell.stale { background: var(--warn-soft); border-color: var(--warn); }

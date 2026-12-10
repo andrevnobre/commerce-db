@@ -13,7 +13,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "seed": "node scripts/seed.ts"
+    "seed": "node scripts/seed.ts",
+    "catalog-file": "node scripts/catalog-file.ts",
+    "record": "node scripts/record.ts"
   },
   "dependencies": {
     "@commerce-db/sdk": "file:../../sdk/ts",
