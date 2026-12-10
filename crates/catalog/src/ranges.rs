@@ -1,20 +1,24 @@
 //! Range filters over numbers: a variant's price in one currency, and its
 //! integer attributes.
 //!
-//! Two structures, both kept by the attribute index (`src/index.rs`):
+//! Three structures, all kept by the attribute index (`src/index.rs`):
 //!
 //! - one key per document and field with the value in it,
 //!   `(t, Ranges, field, value, document)`, so that every document with a
 //!   value between two bounds is one range scan;
-//! - one posting list per **band** of values, `(t, Postings, field, band,
-//!   block)`, the bands cut at every number of two significant digits: 1,
-//!   2, …, 9, 10, 11, …, 99, 100, 110, …, 990, 1000, 1100, ….
+//! - one posting list per **band** of values, `(t, Postings, field, 0,
+//!   band, block)`, the bands cut at every number of two significant
+//!   digits: 1, 2, …, 9, 10, 11, …, 99, 100, 110, …, 990, 1000, 1100, …;
+//! - one posting list per **wide band** of the 1-2-5 series (1, 2, 5, 10,
+//!   20, 50, …), `(t, Postings, field, 1, band, block)`: each the union of
+//!   the bands it spans, so a range over the whole shop reads a dozen
+//!   lists, not hundreds.
 //!
-//! A query takes the bands that lie wholly inside its bounds as sets and
-//! scans the ordered keys only in the bands at its two ends, so it is exact
-//! and never scans more than two bands, however wide it is. A write moves
-//! a document's value key whenever the value changes, and its band only
-//! when the value crosses a band's edge.
+//! A query takes the bands that lie wholly inside its bounds as sets, wide
+//! ones where they fit, and scans the ordered keys only in the bands at
+//! its two ends, so it is exact and never scans more than two bands,
+//! however wide it is. A write moves a document's value key whenever the
+//! value changes, and its band lists only when the value crosses an edge.
 //!
 //! Shops cut their price filters at round numbers (R$ 50, 150, 200, 400),
 //! and every such number is a band edge, so their filters and facet bands

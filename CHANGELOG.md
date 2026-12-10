@@ -27,20 +27,25 @@ SDKs without notice: nothing here is for production yet.
   one at a time, no longer under the tenant's lock.
 
 ### Search and facet counts (#139)
-- Facet counts are 2.4–3 times faster on a laptop (370 → about 900 a
-  second alone, about 2,600 → 7,300–8,000 under load, p99 at 64 clients
-  from over 100 ms to about 20 ms). The block cache's locks, blamed by
+- Facet counts are 3.2–4.2 times faster on a laptop (about 380 → 1,200–
+  1,300 a second alone, about 2,600 → 11,100–11,300 at 64 clients, p99
+  there from over 120 ms to 11 ms). The block cache's locks, blamed by
   #123's profile, were measured not to be the limit: the CPU per
   request was (`docs/benchmarks.md`, *Search and facet counts*).
 - `catalog`: range bands are cut at every number of two significant
   digits (1, …, 9, 10, 11, …, 99, 100, 110, …), not at 1, 2, 5, 10, …,
   so round price edges (R$ 150, 250, 400) are whole bands and a facet
-  count no longer scans the whole shop's prices.
+  count no longer scans the whole shop's prices. Each value is also in a
+  wide band of the 1-2-5 series, so a range over the whole shop reads a
+  dozen lists, not hundreds; without them the freshness probe's reads
+  cost a third more CPU on Linux.
+- `postings`: `Container::union_all` unites many containers in one pass.
 - `catalog`: `Reader::summary` reads what a card shows (title, status,
   each variant's price, stock and availability) without attribute
   names, categories or related products; search, listings and related
-  blocks build their cards from it. Search is 5–15 % faster, cold
-  listings and related blocks 20–40 %.
+  blocks build their cards from it. Search is about 10 % faster alone,
+  cold listings and related blocks 20–35 %. Price changes are 3–7 %
+  slower under load.
 - **Breaking:** a data directory with a tenant written before #139 is
   refused on open (`index_format` on the tenant's record); load the data
   again.

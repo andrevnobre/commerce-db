@@ -79,8 +79,8 @@ In short:
   3,700–3,900 writes a second and keeps up with the peak (¹).
   [#139](https://github.com/andrevnobre/commerce-db/issues/139) found
   the limit on search and facet counts is the CPU per request, not the
-  block cache's locks, and made facet counts 2.4–3 times cheaper on a
-  laptop, search 5–15 % (not rerun on Linux:
+  block cache's locks, and made facet counts 3.2–4.2 times cheaper on a
+  laptop, search about 10 % (not rerun on Linux:
   [Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139)).
 - **Its search ranks worse.** Half the gap is queries that find nothing,
   because every word must match. The other half is ranking. The first
