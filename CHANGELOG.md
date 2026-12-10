@@ -6,7 +6,25 @@ SDKs without notice: nothing here is for production yet.
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-10
+
+M6: the comparison against the typical stack. The same catalog, probes
+and rules run against this engine and against Postgres, Redis, Debezium,
+Kafka, a sync worker and Elasticsearch, on one Linux machine, by one
+script anyone can run. Every write showed on every surface at its
+acknowledgement, with no stale read; the stack's search and facets
+stayed about a second behind, and longer after a crash. The engine runs
+in about 50 times less memory, with no code to keep copies in
+agreement. It loses on raw speed (cached reads, searches, writes to one
+tenant, a sale-like peak) and on search quality, and those losses are
+in the same table as the wins: `docs/comparison.md`. Full tables in
+`docs/benchmarks.md`.
+
 ### Comparison benchmark (M6)
+- `docs/comparison.md`: the claim, the method, every result with the
+  losses beside the wins, how to run it again, and where to say the
+  setup is unfair (issues labelled `fairness`). The README's headline
+  gives the freshness number with its cost (#128).
 - `stack/`: the typical stack of design §3, started with one command.
   It runs Postgres 18, Redis 8, Elasticsearch 9, Kafka 4 and Debezium 3,
   pinned by digest. Every setting that is not a default is listed in
