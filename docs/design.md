@@ -1,6 +1,11 @@
 # Design
 
-> **Status:** early design. Nothing is implemented yet.
+> **Status:** milestones M0 to M6 are built and released (v0.7.0);
+> nothing here is for production yet. Most sections describe what is
+> built, and the decisions record why. Parts still to come are named as
+> such: the cart, replication, CDC ingest and phase 2
+> ([roadmap](roadmap.md#later)), and the
+> [open questions](#open-questions) at the end.
 >
 > **Intent:** two aims, held together. It is a learning project about database
 > internals, and it is an open-source project meant to be used: built in
@@ -4640,8 +4645,8 @@ Four decisions (agreed with André, 2026-12-10):
    same sentence.** Every surface under 7 ms at p99 and no stale read;
    the stack's search and facets 1.9 s and 35 % stale reads; the stack
    writes about 10 times faster and ranks search better. (v0.7.0: after
-   #136 the writes are about even, so the headline names cached reads
-   and searches instead.)
+   #136 the writes are close, so the headline names cached reads,
+   searches and a single write instead.)
 3. **An invitation before the announcement.** An issue labelled
    `fairness`, opened with v0.6.0 and pinned, asks people who run
    Postgres, Redis, Debezium, Kafka or Elasticsearch where the stack's
@@ -4663,8 +4668,9 @@ What M6 says, in one line each:
   writes to one tenant, which is the whole story of the sale-like peak
   ([#136](https://github.com/andrevnobre/commerce-db/issues/136),
   [#139](https://github.com/andrevnobre/commerce-db/issues/139)).
-  (v0.7.0 closed both: writes to one tenant and the peak are about even
-  with the tuned stack, and facet counts level with Elasticsearch.
+  (v0.7.0 closed both: writes to one tenant are within 9–17 % of the
+  tuned stack, the peak is about even, and facet counts level with
+  Elasticsearch.
   Cached reads, searches and a single write are still the stack's;
   [#148](https://github.com/andrevnobre/commerce-db/issues/148) is the
   next step on searches.)

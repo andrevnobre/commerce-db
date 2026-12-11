@@ -20,21 +20,22 @@ numbers below are the measurements.*
 
 ## The short answer
 
-Measured on one Linux machine, an AWS `c7g.4xlarge`, on 2026-12-10.
-The rows marked ¹ and ² were rerun for v0.7.0, on the same kind of
-machine.
-Search quality does not depend on the machine. Where three runs were
-made, the range shows the lowest and highest result.
+Measured on one Linux machine, an AWS `c7g.4xlarge`. The engine's
+numbers are v0.7.0's (commit `b9b6615`, 2026-12-11). The stack's were
+measured for v0.6.0 (2026-12-09 and 2026-12-10), on another instance
+of the same type, and were not measured again: nothing on its side
+changed. Search quality does not depend on the machine. Where three
+runs were made, the range shows the lowest and highest result.
 
 | | commerce-db | the typical stack (tuned) | better |
 |---|---|---|---|
 | **Freshness** ([full table](benchmarks.md#write-to-visible-2026-12-08-121)) | | | |
-| a price change on the page, listing and related block, p99 | 5.7–6.9 ms | 7.1–8.4 ms | about even |
-| a price change in search and facet counts, p99 | 6.0–6.9 ms | **1.88–1.90 s** | commerce-db |
+| a price change on the page, listing and related block, p99 | 5.5–6.6 ms | 7.1–8.4 ms | about even |
+| a price change in search and facet counts, p99 | 5.7–6.8 ms | **1.88–1.90 s** | commerce-db |
 | reads that showed an old price after the acknowledgement | **0** | 35 % (median policy: 46 %) | commerce-db |
 | listings with the median policy, p50 | — | **156 s** (TTL 300 s) | commerce-db |
 | **When a part crashes** ([full table](benchmarks.md#when-things-break-2026-12-09-122)) | | | |
-| until every write of the failure window shows everywhere | 0.37–0.38 s (process killed) | 15–17 s (Postgres killed), 50 s (sync worker killed for 30 s) | commerce-db |
+| until every write of the failure window shows everywhere | 0.38–0.41 s (process killed) | 15–17 s (Postgres killed), 50 s (sync worker killed for 30 s) | commerce-db |
 | acknowledged writes lost | 0 | 0 | even |
 | **Running it** ([full table](benchmarks.md#what-there-is-to-run-2026-12-09-125)) | | | |
 | parts to run | 1 | 6 | commerce-db |
@@ -42,30 +43,18 @@ made, the range shows the lowest and highest result.
 | CPU per 1,000 reads | 395–398 ms | 619–628 ms | commerce-db |
 | CPU at rest | 0 | 0.6–0.7 of a core | commerce-db |
 | lines of code written only so copies agree | 0 | 549 | commerce-db |
-| **Speed** ([full table](benchmarks.md#read-speed-and-write-cost-2026-12-09-123)) | | | |
-| a cached page, one client | 0.20 ms | **0.06 ms** | the stack |
-| cached reads under load, a second | 40k–48k | **280k–397k** | the stack |
-| a page nothing is cached for, one client | **0.29 ms** | 0.47–0.49 ms | commerce-db |
-| searches under load, a second | 1.6k; 1.8k after #139² | **3.4k–3.5k** | the stack |
-| facet counts under load, a second | 1.4k; **8.7k** after #139² | **8.8k–9.0k** | the stack; about even after #139² |
-| price changes, one client | 3.4–3.5 ms | **2.2 ms** | the stack |
-| price changes under load, a second | about 350; **3.7k–3.9k** after #136¹, 3.3k–3.6k after #139² | 3.9k | the stack; about even after #136¹ |
-| a sale-like peak (500 changes a second), acknowledgement p50 | 14 s behind; **6.0 ms** after #136¹ | 6.0–6.1 ms | the stack; even after #136¹ |
+| **Speed** ([full table](benchmarks.md#read-speed-and-write-cost-2026-12-09-123), [v0.7.0's](benchmarks.md#search-and-facet-counts-2026-12-10-139)) | | | |
+| a cached page, one client | 0.19 ms | **0.06 ms** | the stack |
+| cached reads under load, a second | 40k–50k | **280k–397k** | the stack |
+| a page nothing is cached for, one client | **0.27–0.29 ms** | 0.47–0.49 ms | commerce-db |
+| searches under load, a second | 1.8k | **3.4k–3.5k** | the stack |
+| facet counts under load, a second | 8.7k | 8.8k–9.0k | about even |
+| price changes, one client | 3.4 ms | **2.2 ms** | the stack |
+| price changes under load, a second | 3.3k–3.6k | 3.9k | the stack, by 9–17 % |
+| a sale-like peak (500 changes a second), acknowledgement p50 | 6.2–6.3 ms | 6.0–6.1 ms | about even |
 | **Search quality** ([full table](benchmarks.md#search-quality-2026-12-09-124)) | | | |
 | NDCG@10 on 2,000 judged queries (Amazon ESCI) | 0.477 | **0.620** | the stack |
 | recall@100 | 0.46 | **0.84** | the stack |
-
-¹ After these runs, #136 let one tenant's writes share a sync. The
-engine's units were rerun on the same kind of machine at commit
-`090605b`; the stack was not. Its other numbers did not move. See
-[One tenant's write ceiling](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136).
-
-² After #136, #139 cut the CPU of search and facet counts, with finer
-price bands and cards read from a summary. The engine's units were
-rerun the same way at commit `b9b6615`. Facet counts reached 8.7k a
-second, search 1.8k, and price changes lost 5–11 % against #136; the
-other rows did not move. See
-[Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139).
 
 In short:
 
@@ -78,18 +67,10 @@ In short:
   50 s after the sync worker does.
 - **It is cheaper to run.** One process and about 50 times less memory.
   No code keeps copies in agreement, because there are no copies.
-- **It is slower.** Redis serves a cached page faster, and
-  Elasticsearch searches faster. In these runs one tenant's writes
-  stopped at about 350 a second, because they took one lock and held
-  it through the disk sync, so at a sale-like peak the engine fell
-  behind and the stack did not. Both were opened as issues, not tuned
-  away. [#136](https://github.com/andrevnobre/commerce-db/issues/136)
-  (one tenant's write ceiling) is fixed since: rerun, the engine takes
-  3,700–3,900 writes a second and keeps up with the peak (¹).
-  [#139](https://github.com/andrevnobre/commerce-db/issues/139) found
-  the limit on search and facet counts is the CPU per request, not the
-  block cache's locks. It made facet counts 6 times faster on the Linux
-  machine, level with Elasticsearch, and search 14 % (²).
+- **It is slower at raw speed.** Redis serves a cached page faster,
+  Elasticsearch searches twice as fast, and Postgres takes a single
+  write faster and a little more of them under load. Facet counts and
+  a sale-like peak are about even.
 - **Its search ranks worse.** Half the gap is queries that find nothing,
   because every word must match. The other half is ranking. The first
   thing to add is a fallback for queries that find nothing, not BM25
@@ -167,3 +148,25 @@ something up differently, please say so in an issue labelled
 The most useful form is "I'd set X to Y, because Z". Every suggestion
 will be measured again and published, even when it makes this engine
 look worse.
+
+## Since first published
+
+This page was first published with
+[v0.6.0](https://github.com/andrevnobre/commerce-db/blob/v0.6.0/docs/comparison.md)
+on 2026-12-10. Two of the losses it showed were opened as issues and
+fixed in v0.7.0, then measured again on the same kind of machine:
+
+- **Writes to one tenant** ([#136](https://github.com/andrevnobre/commerce-db/issues/136)).
+  They stopped at about 350 a second, because each held the tenant's
+  lock through the disk sync, and at a sale-like peak the engine fell
+  14 s behind. Now writes that follow each other share a sync: 3.3k–3.6k
+  a second, and the peak is acknowledged in about 6 ms
+  ([One tenant's write ceiling](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136)).
+- **Search and facet counts** ([#139](https://github.com/andrevnobre/commerce-db/issues/139)).
+  They were limited by the CPU per request, not by the block cache's
+  locks. Finer price bands and lighter cards took facet counts from
+  1.4k to 8.7k a second, and search from 1.6k to 1.8k
+  ([Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139)).
+
+The other rows did not move. Search under load is the next one
+([#148](https://github.com/andrevnobre/commerce-db/issues/148)).

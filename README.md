@@ -12,7 +12,8 @@ On one Linux machine, a price change shows on every surface in under
 7 ms at p99, and no read after the acknowledgement is stale. On the
 typical stack (Postgres, Redis, Debezium, Kafka, Elasticsearch), search
 and facets take 1.9 s, and 35 % of reads are stale. The stack serves
-cached reads and searches faster, and its search ranks better:
+cached reads and searches faster, takes a single write faster, and its
+search ranks better:
 [the full comparison](docs/comparison.md), losses included.
 
 ![Changing a price in the demo store: the listing shows it on the next read, and Inspect shows the write dropping the one answer that showed the old price](docs/images/demo-store.gif)

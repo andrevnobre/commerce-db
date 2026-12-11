@@ -752,8 +752,8 @@ from when each write was due:
   points at the client's reconnection, not the engine's recovery: a
   connection attempt lost while the container was down is retried by
   TCP after 1 s. It was not traced further.
-- The comparison's tables are v0.6.0's. [The comparison](comparison.md)
-  marks the rows this changes.
+- [The comparison](comparison.md) shows v0.7.0's numbers, from the
+  #139 run below, which includes this change.
 
 ### Search and facet counts, 2026-12-10 (#139)
 
@@ -859,7 +859,7 @@ a `c7g.4xlarge`, another instance), twice. The stack was not rerun.
 | search, most | 1,568–1,572 | 1,614–1,633 | 1,791–1,799 | 3.4k–3.5k |
 | cold listing, most | 3,000–3,139 | 3,075–3,141 | 4,043–4,292 | |
 | cold related, most | 20,856–21,182 | 21,567–21,705 | 25,965–26,269 | |
-| price changes, 64 clients | 349–352 | 3,746–3,910 | 3,337–3,566 | 3.9k |
+| price changes, most | 349–352 | 3,746–3,910 | 3,337–3,566 | 3.9k |
 | peak, acknowledgement p50 / p99 | 14 s / 46 s | 6.0 / 22–23 ms | 6.2–6.3 / 26–28 ms | 6.0–6.1 / 21–25 ms |
 | probe CPU per 1,000 reads | 395–398 ms | 381–383 ms | 395–398 ms | 619–628 ms |
 | stale reads after an ack | 0 | 0 | 0 | 35 % |
@@ -879,8 +879,8 @@ a `c7g.4xlarge`, another instance), twice. The stack was not rerun.
   load did not (3,594–3,902 there), so its loss is the wide lists'
   writes, as on the Mac (3–7 %). The engine still keeps up with the
   peak.
-- The comparison's tables are v0.6.0's. [The comparison](comparison.md)
-  marks the rows this changes.
+- [The comparison](comparison.md) shows the engine's numbers from this
+  run since v0.7.0.
 
 ## Registered shapes
 
