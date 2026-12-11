@@ -178,6 +178,12 @@ and on search quality. Those losses are in the same table as the wins,
 and two are open issues (#136, #139). An issue labelled `fairness`
 invites people who run the stack to say where its setup is unfair.
 
+Both issues were closed in [v0.7.0](../CHANGELOG.md) on 2026-12-11:
+one tenant's writes and the sale-like peak now keep up with the tuned
+stack, and facet counts are level with its Elasticsearch. Cached
+reads, searches under load, a price change with one client and search
+quality are still losses.
+
 The first public number ([§17](design.md#17-benchmark-honesty)).
 
 - The typical stack from [§3](design.md#3-the-problem), assembled with
