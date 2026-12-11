@@ -54,21 +54,40 @@ WORK=$(mktemp -d)
 KEY=$WORK/key
 INSTANCE= GROUP= KEYPAIR=
 
+# Says what it removed, and loudly what it could not (an expired AWS
+# session, say), with the commands that finish the job by hand.
 cleanup() {
   set +e
   echo "cleaning up"
+  local left=()
   if [ -n "$INSTANCE" ]; then
-    aws ec2 terminate-instances --instance-ids "$INSTANCE" > /dev/null
-    aws ec2 wait instance-terminated --instance-ids "$INSTANCE"
-    echo "  instance $INSTANCE terminated"
+    if aws ec2 terminate-instances --instance-ids "$INSTANCE" > /dev/null &&
+      aws ec2 wait instance-terminated --instance-ids "$INSTANCE"; then
+      echo "  instance $INSTANCE terminated"
+    else
+      left+=("aws ec2 terminate-instances --region $REGION --instance-ids $INSTANCE")
+    fi
   fi
+  # The group cannot go while the instance holds it.
   if [ -n "$GROUP" ]; then
-    aws ec2 delete-security-group --group-id "$GROUP" > /dev/null && echo "  security group $GROUP deleted"
+    if aws ec2 delete-security-group --group-id "$GROUP" > /dev/null; then
+      echo "  security group $GROUP deleted"
+    else
+      left+=("aws ec2 delete-security-group --region $REGION --group-id $GROUP")
+    fi
   fi
   if [ -n "$KEYPAIR" ]; then
-    aws ec2 delete-key-pair --key-name "$KEYPAIR" > /dev/null && echo "  key pair $KEYPAIR deleted"
+    if aws ec2 delete-key-pair --key-name "$KEYPAIR" > /dev/null; then
+      echo "  key pair $KEYPAIR deleted"
+    else
+      left+=("aws ec2 delete-key-pair --region $REGION --key-name $KEYPAIR")
+    fi
   fi
   rm -rf "$WORK"
+  if [ ${#left[@]} -gt 0 ]; then
+    echo "NOT CLEANED UP; the machine still stops itself after $MAX_HOURS h. Run, in order:" >&2
+    printf '  %s\n' "${left[@]}" >&2
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
