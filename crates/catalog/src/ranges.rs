@@ -1,20 +1,24 @@
 //! Range filters over numbers: a variant's price in one currency, and its
 //! integer attributes.
 //!
-//! Two structures, both kept by the attribute index (`src/index.rs`):
+//! Three structures, all kept by the attribute index (`src/index.rs`):
 //!
 //! - one key per document and field with the value in it,
 //!   `(t, Ranges, field, value, document)`, so that every document with a
 //!   value between two bounds is one range scan;
-//! - one posting list per **band** of values, `(t, Postings, field, band,
-//!   block)`, the bands cut at every number of two significant digits: 1,
-//!   2, …, 9, 10, 11, …, 99, 100, 110, …, 990, 1000, 1100, ….
+//! - one posting list per **band** of values, `(t, Postings, field, 0,
+//!   band, block)`, the bands cut at every number of two significant
+//!   digits: 1, 2, …, 9, 10, 11, …, 99, 100, 110, …, 990, 1000, 1100, …;
+//! - one posting list per **wide band** of the 1-2-5 series (1, 2, 5, 10,
+//!   20, 50, …), `(t, Postings, field, 1, band, block)`: each the union of
+//!   the bands it spans, so a range over the whole shop reads a dozen
+//!   lists, not hundreds.
 //!
-//! A query takes the bands that lie wholly inside its bounds as sets and
-//! scans the ordered keys only in the bands at its two ends, so it is exact
-//! and never scans more than two bands, however wide it is. A write moves
-//! a document's value key whenever the value changes, and its band only
-//! when the value crosses a band's edge.
+//! A query takes the bands that lie wholly inside its bounds as sets, wide
+//! ones where they fit, and scans the ordered keys only in the bands at
+//! its two ends, so it is exact and never scans more than two bands,
+//! however wide it is. A write moves a document's value key whenever the
+//! value changes, and its band lists only when the value crosses an edge.
 //!
 //! Shops cut their price filters at round numbers (R$ 50, 150, 200, 400),
 //! and every such number is a band edge, so their filters and facet bands
@@ -137,6 +141,43 @@ fn boundary(k: u64) -> u128 {
     u128::from(lead) * 10u128.pow(decade as u32)
 }
 
+/// The wide band a value is in, of the 1-2-5 series (1, 2, 5, 10, 20, 50,
+/// …): numbered like [`band`], and each one a run of whole bands, since
+/// every number of that series has two significant digits at most.
+pub(crate) fn wide_band(value: i128) -> i64 {
+    let magnitude = match value.unsigned_abs().checked_ilog10() {
+        None => 0,
+        Some(decade) => {
+            let lead = value.unsigned_abs() / 10u128.pow(decade);
+            let step = match lead {
+                1 => 1,
+                2..=4 => 2,
+                _ => 3,
+            };
+            i64::from(3 * decade) + step
+        }
+    };
+    if value < 0 { -magnitude } else { magnitude }
+}
+
+/// The lowest and highest value in wide band `band`, inclusive.
+pub(crate) fn wide_bounds(band: i64) -> (i128, i128) {
+    let boundary = |k: u64| {
+        let (decade, step) = ((k - 1) / 3, (k - 1) % 3);
+        [1u128, 2, 5][step as usize] * 10u128.pow(decade as u32)
+    };
+    let k = band.unsigned_abs();
+    if k == 0 {
+        return (0, 0);
+    }
+    let (low, high) = (boundary(k), boundary(k + 1) - 1);
+    if band < 0 {
+        (-(high as i128), -(low as i128))
+    } else {
+        (low as i128, high as i128)
+    }
+}
+
 impl<Sn: Snapshot> View<Sn> {
     /// The documents whose `field` is between `min` and `max`, both
     /// inclusive; a missing bound is open. Empty when `min` is above `max`.
@@ -196,7 +237,13 @@ impl<Sn: Snapshot> View<Sn> {
     ) -> Result<()> {
         let tenant = self.tenant();
         let mut bands: BTreeMap<i64, Postings> = BTreeMap::new();
-        for (key, value) in self.scan(&layout::posting_bands(tenant, field, i64::MIN, i64::MAX))? {
+        for (key, value) in self.scan(&layout::posting_bands(
+            tenant,
+            field,
+            false,
+            i64::MIN,
+            i64::MAX,
+        ))? {
             let (list, block) = layout::decode_posting(tenant, &key)?;
             let PostingKey::Band { band, .. } = list else {
                 return Err(Error::Corruption(format!("key {key:02X?}: not a band")));
@@ -239,23 +286,52 @@ impl<Sn: Snapshot> View<Sn> {
     }
 
     /// The union of the band lists from `first` to `last`, inclusive; empty
-    /// if `first` is above `last`.
+    /// if `first` is above `last`. The wide bands that lie wholly inside
+    /// are read in their place, so a range over the whole shop reads a few
+    /// dozen lists, not hundreds.
     fn bands(&self, field: Field, first: i64, last: i64) -> Result<Postings> {
         if first > last {
             return Ok(Postings::new());
         }
-        let tenant = self.tenant();
-        let mut blocks: BTreeMap<u64, Container> = BTreeMap::new();
-        for (key, value) in self.scan(&layout::posting_bands(tenant, field, first, last))? {
-            let (_, block) = layout::decode_posting(tenant, &key)?;
-            let container = Container::decode(&value)
-                .map_err(|error| Error::Corruption(format!("posting block {key:02X?}: {error}")))?;
-            blocks
-                .entry(block)
-                .and_modify(|union| *union = union.union(&container))
-                .or_insert(container);
+        let (low, high) = (band_bounds(first).0, band_bounds(last).1);
+        let mut wide_first = wide_band(low);
+        if wide_bounds(wide_first).0 != low {
+            wide_first += 1;
         }
-        Ok(Postings::from_blocks(blocks))
+        let mut wide_last = wide_band(high);
+        if wide_bounds(wide_last).1 != high {
+            wide_last -= 1;
+        }
+        let mut lists = Vec::new();
+        if wide_first > wide_last {
+            lists.push((false, first, last));
+        } else {
+            let (inner_low, inner_high) = (wide_bounds(wide_first).0, wide_bounds(wide_last).1);
+            lists.push((false, first, band(inner_low) - 1));
+            lists.push((true, wide_first, wide_last));
+            lists.push((false, band(inner_high) + 1, last));
+        }
+        // A wide range spans many lists: unite each block's containers in
+        // one pass, not two at a time.
+        let tenant = self.tenant();
+        let mut blocks: BTreeMap<u64, Vec<Container>> = BTreeMap::new();
+        for (wide, first, last) in lists {
+            if first > last {
+                continue;
+            }
+            for (key, value) in
+                self.scan(&layout::posting_bands(tenant, field, wide, first, last))?
+            {
+                let (_, block) = layout::decode_posting(tenant, &key)?;
+                let container = Container::decode(&value).map_err(|error| {
+                    Error::Corruption(format!("posting block {key:02X?}: {error}"))
+                })?;
+                blocks.entry(block).or_default().push(container);
+            }
+        }
+        Ok(Postings::from_blocks(blocks.into_iter().map(
+            |(block, containers)| (block, Container::union_all(&containers)),
+        )))
     }
 
     /// The documents with a value from `low` to `high`, inclusive, from the
@@ -270,10 +346,17 @@ impl<Sn: Snapshot> View<Sn> {
     }
 }
 
-/// The band list a document with `value` in `field` is in.
-pub(crate) fn band_list(field: Field, value: i128) -> PostingKey {
-    PostingKey::Band {
-        field,
-        band: band(value),
-    }
+/// The two band lists a document with `value` in `field` is in: its band
+/// and its wide band.
+pub(crate) fn band_lists(field: Field, value: i128) -> [PostingKey; 2] {
+    [
+        PostingKey::Band {
+            field,
+            band: band(value),
+        },
+        PostingKey::Wide {
+            field,
+            band: wide_band(value),
+        },
+    ]
 }

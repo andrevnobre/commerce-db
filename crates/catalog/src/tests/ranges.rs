@@ -10,7 +10,7 @@ use storage::MemoryStorage;
 use super::*;
 use crate::index::PostingKey;
 use crate::layout::{self, ProductKey};
-use crate::ranges::{Currency, Field, band, band_bounds};
+use crate::ranges::{Currency, Field, band, band_bounds, wide_band, wide_bounds};
 use crate::stored;
 
 fn brl_field() -> Field {
@@ -107,6 +107,27 @@ fn bands_cut_at_two_significant_digits() {
 }
 
 #[test]
+fn wide_bands_are_runs_of_whole_bands() {
+    assert_eq!(wide_bounds(wide_band(0)), (0, 0));
+    assert_eq!(wide_bounds(wide_band(4999)), (2000, 4999));
+    assert_eq!(wide_bounds(wide_band(5000)), (5000, 9999));
+    assert_eq!(wide_bounds(wide_band(-3)), (-4, -2));
+    let (first, last) = (wide_band(i64::MIN.into()), wide_band(u64::MAX.into()));
+    for w in first..=last {
+        let (low, high) = wide_bounds(w);
+        // Each wide band starts a band and ends one, so a range reads it
+        // in place of the bands between.
+        assert_eq!(band_bounds(band(low)).0, low, "wide band {w}");
+        assert_eq!(band_bounds(band(high)).1, high, "wide band {w}");
+        assert_eq!(wide_band(low), w);
+        assert_eq!(wide_band(high), w);
+        if w < last {
+            assert_eq!(high + 1, wide_bounds(w + 1).0, "wide band {w}");
+        }
+    }
+}
+
+#[test]
 fn prices_are_compared_per_currency_and_unpriced_variants_have_none() {
     let (catalog, t) = fixture();
     let mut p1 = tshirt("p1", &["P", "M", "G"]);
@@ -193,32 +214,41 @@ fn integers_can_be_negative() {
 fn a_price_change_moves_its_band_only_when_it_crosses_an_edge() {
     let (catalog, t) = fixture();
     catalog.put_product(t, &tshirt("p1", &["P"])).unwrap();
-    // How many band blocks and ordered keys a price change writes.
+    // How many band blocks, wide band blocks and ordered keys a price
+    // change writes.
     let written = |amount: u64| {
         catalog
             .write(t, |tx| {
                 crate::products::set_price(tx, "p1-P", &brl(amount))?;
                 crate::index::update(tx)?;
-                let (mut bands, mut values) = (0, 0);
+                let (mut bands, mut wide, mut values) = (0, 0, 0);
                 for (key, _) in tx.view.pending() {
                     if layout::decode_range_value(t, key).is_ok() {
                         values += 1;
-                    } else if let Ok((PostingKey::Band { .. }, _)) = layout::decode_posting(t, key)
-                    {
-                        bands += 1;
+                    } else {
+                        match layout::decode_posting(t, key) {
+                            Ok((PostingKey::Band { .. }, _)) => bands += 1,
+                            Ok((PostingKey::Wide { .. }, _)) => wide += 1,
+                            _ => {}
+                        }
                     }
                 }
-                Ok((bands, values))
+                Ok((bands, wide, values))
             })
             .unwrap()
     };
-    assert_eq!(written(4950), (0, 2), "49.90 to 49.50 stays in 49–49.99");
+    assert_eq!(written(4950), (0, 0, 2), "49.90 to 49.50 stays in 49–49.99");
     assert_eq!(
         written(5500),
-        (2, 2),
-        "49.50 to 55.00 crosses into 55–55.99"
+        (2, 2, 2),
+        "49.50 to 55.00 crosses into 55–55.99, and from 20–49.99 into 50–99.99"
     );
-    assert_eq!(written(5500), (0, 0), "the same price writes nothing");
+    assert_eq!(
+        written(6000),
+        (2, 0, 2),
+        "55.00 to 60.00 crosses a band, not a wide band"
+    );
+    assert_eq!(written(6000), (0, 0, 0), "the same price writes nothing");
     check(&catalog, t);
 }
 

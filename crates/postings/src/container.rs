@@ -174,6 +174,43 @@ impl Container {
         }
     }
 
+    /// The ids in any of `containers`, in one pass. Uniting many small
+    /// containers two at a time copies the growing result each time; this
+    /// copies each id once.
+    pub fn union_all<'a>(containers: impl IntoIterator<Item = &'a Container>) -> Container {
+        let containers: Vec<&Container> = containers.into_iter().collect();
+        let total: usize = containers.iter().map(|container| container.len()).sum();
+        if total <= ARRAY_MAX {
+            // Every input is an array: a bitmap holds more than ARRAY_MAX.
+            let mut ids = Vec::with_capacity(total);
+            for container in &containers {
+                if let Form::Array(more) = &container.0 {
+                    ids.extend_from_slice(more);
+                }
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            return Container(Form::Array(ids));
+        }
+        let mut words = Box::new([0; WORDS]);
+        for container in &containers {
+            match &container.0 {
+                Form::Array(ids) => {
+                    for &id in ids {
+                        let (word, mask) = place(id);
+                        words[word] |= mask;
+                    }
+                }
+                Form::Bitmap(more) => {
+                    for (word, &bits) in words.iter_mut().zip(more.iter()) {
+                        *word |= bits;
+                    }
+                }
+            }
+        }
+        Container::from_words(words)
+    }
+
     /// The ids in `self` and not in `other`.
     pub fn difference(&self, other: &Container) -> Container {
         match (&self.0, &other.0) {

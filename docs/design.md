@@ -2720,7 +2720,13 @@ enums, would make a range the union of hundreds of lists. Four decisions:
    (#139). Where an edge is not on the series, the scan is of a band
    1/90th of a decade wide, so the worst case shrank too. The cost: a
    price change crosses an edge more often (each crossing rewrites two
-   band blocks), and a wide query unions more lists, read in one scan.
+   band blocks), and a wide query spans more bands. So each value is
+   also in a **wide band** of the 1-2-5 series, `(t, Postings, field,
+   1, band, block)` beside the fine `(…, field, 0, band, block)`: every
+   1-2-5 edge is a fine edge, so a query reads the wide bands wholly
+   inside its bounds and the fine bands only between them and its ends.
+   "Under R$ 50" reads about 11 lists, not 229. A price change writes
+   the wide list only when it crosses a 1-2-5 edge.
 3. **A price is a variant's, in its currency.** The currency is in the
    key and a query names one, so R$ 50 is never compared with US$ 50;
    unpriced variants are in no range. A price is matched on the variant,
@@ -2762,7 +2768,7 @@ first (laptop, 2026-12-10, the engine alone):
 - Throughput was cores ÷ CPU per request: on Linux, 8 cores ÷ 5.7 ms
   per facet count = 1,400 a second, the measured ceiling.
 
-So #139 became "less CPU per request". Five decisions:
+So #139 became "less CPU per request". Six decisions:
 
 1. **The block cache stays as it is.** The measurement above is the
    reason; a CLOCK cache with read-locked hits is more code for at most
@@ -2779,7 +2785,8 @@ So #139 became "less CPU per request". Five decisions:
    series too; at a band 1/90th of a decade wide, they are not needed
    yet.
 3. **The layout change is refused, not migrated.** A tenant record
-   carries `index_format` (0 before #139, 1 since); the server refuses
+   carries `index_format` (0 before #139; 1 for the fine bands alone, on
+   `main` between PR #147 and the wide bands; 2 since); the server refuses
    to open a directory with an older tenant and says to load the data
    again. Old band lists would answer for the wrong bounds without an
    error, so silence was not an option. A rebuild on open would be code
@@ -2791,14 +2798,28 @@ So #139 became "less CPU per request". Five decisions:
    a header per related product — to show a title, a lowest price and
    whether it can be bought. `Reader::summary` reads the family once and
    decodes only the header and the variants. Free cards would have made
-   search 3 times faster; the summary gave 5–15 %, and cold listings
-   and related blocks 20–40 %, because what is left is the scan itself.
+   search 3 times faster; the summary gave about 10 %, and cold
+   listings and related blocks 20–35 %, because what is left is the scan itself.
 5. **What is left is the storage's cursor.** Positioning a cursor in a
    table decodes the whole block into a vector of entries, in every
    table of the scan, to read one or two keys; a search pays it for the
    postings of each word and for each of its 24 cards. Decoding lazily
    from the nearest restart point, as LevelDB's block iterator does, is
    the next step, measured but not built here.
+6. **Wide bands beside the fine ones, after the Linux rerun.** The
+   rerun of the engine's units showed the freshness probe's reads
+   costing a third more CPU. The probe's catalog has prices from 1 to
+   10,000, and its facet bands cover the whole shop: about 280 fine
+   band lists, united two at a time, copying the growing result each
+   time. Uniting each block's containers in one pass halved that; wide
+   bands of the 1-2-5 series (*Range filters*, decision 2) removed the
+   rest: on the laptop, the probe catalog's facet counts went from
+   897 µs back to 249 µs (270 µs before #139), and the benchmark
+   catalog's from 1.15 ms to 0.84 ms. Under 64 clients, the probe
+   catalog's facet counts stay at half of v0.6.0's on the laptop: each
+   seek decodes a whole block of the small fine band keys, and every
+   core updates the shared block's reference count for each entry. That
+   is decision 5's cost again, and #148's to remove.
 
 ### Facet counts
 
@@ -4542,8 +4563,9 @@ What it found:
   peak. One write alone still takes 3.4 ms.)
 - **Search and facet counts under load** stop at 1,400–1,600 a second on
   8 cores, against Elasticsearch's 3,400–9,000 (#139). (#139: the CPU
-  per request, not the block cache's locks; facet counts 2.4–3 times
-  cheaper on the laptop, search 5–15 %. Not rerun on Linux.)
+  per request, not the block cache's locks; facet counts 3.2–4.2 times
+  cheaper on the laptop, search about 10 %. Rerun on Linux: facet
+  counts 8.7k a second, level with Elasticsearch; search 1.8k.)
 
 ### The side-by-side demo
 

@@ -44,10 +44,10 @@ made, the range shows the lowest and highest result.
 | a cached page, one client | 0.20 ms | **0.06 ms** | the stack |
 | cached reads under load, a second | 40k–48k | **280k–397k** | the stack |
 | a page nothing is cached for, one client | **0.29 ms** | 0.47–0.49 ms | commerce-db |
-| searches under load, a second | 1.6k | **3.4k–3.5k** | the stack |
-| facet counts under load, a second | 1.4k | **8.8k–9.0k** | the stack |
+| searches under load, a second | 1.6k; 1.8k after #139² | **3.4k–3.5k** | the stack |
+| facet counts under load, a second | 1.4k; **8.7k** after #139² | **8.8k–9.0k** | the stack; about even after #139² |
 | price changes, one client | 3.4–3.5 ms | **2.2 ms** | the stack |
-| price changes under load, a second | about 350; **3.7k–3.9k** after #136¹ | 3.9k | the stack; about even after #136¹ |
+| price changes under load, a second | about 350; **3.7k–3.9k** after #136¹, 3.3k–3.6k after #139² | 3.9k | the stack; about even after #136¹ |
 | a sale-like peak (500 changes a second), acknowledgement p50 | 14 s behind; **6.0 ms** after #136¹ | 6.0–6.1 ms | the stack; even after #136¹ |
 | **Search quality** ([full table](benchmarks.md#search-quality-2026-12-09-124)) | | | |
 | NDCG@10 on 2,000 judged queries (Amazon ESCI) | 0.477 | **0.620** | the stack |
@@ -57,6 +57,13 @@ made, the range shows the lowest and highest result.
 engine's units were rerun on the same kind of machine at commit
 `090605b`; the stack was not. Its other numbers did not move. See
 [One tenant's write ceiling](benchmarks.md#one-tenants-write-ceiling-2026-12-10-136).
+
+² After #136, #139 cut the CPU of search and facet counts, with finer
+price bands and cards read from a summary. The engine's units were
+rerun the same way at commit `b9b6615`. Facet counts reached 8.7k a
+second, search 1.8k, and price changes lost 5–11 % against #136; the
+other rows did not move. See
+[Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139).
 
 In short:
 
@@ -79,9 +86,8 @@ In short:
   3,700–3,900 writes a second and keeps up with the peak (¹).
   [#139](https://github.com/andrevnobre/commerce-db/issues/139) found
   the limit on search and facet counts is the CPU per request, not the
-  block cache's locks, and made facet counts 2.4–3 times cheaper on a
-  laptop, search 5–15 % (not rerun on Linux:
-  [Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139)).
+  block cache's locks. It made facet counts 6 times faster on the Linux
+  machine, level with Elasticsearch, and search 14 % (²).
 - **Its search ranks worse.** Half the gap is queries that find nothing,
   because every word must match. The other half is ranking. The first
   thing to add is a fallback for queries that find nothing, not BM25

@@ -784,45 +784,103 @@ a second, the measured ceiling. So #139 cut the CPU per request
   whole product (names of every attribute value, every category, the
   related products' headers) to show a title, a price and whether it
   can be bought.
+- **Wide bands beside the fine ones.** A range over many prices reads
+  the bands of the 1-2-5 series that fit wholly inside it, and the fine
+  bands only at its ends. Without them, a first rerun on Linux showed
+  the freshness probe's reads costing a third more CPU: its catalog's
+  facet bands span four decades, about 280 fine band lists each
+  (`results/139/linux-7b9da71/`).
 
 MacBook Pro (M3 Pro, macOS, internal SSD), the engine run natively and
 alone, the benchmark catalog. Before is `main` at `893e162`, after is
-the #139 branch, alternating, three runs each, min–max
+the #139 branch at `158edd5`, alternating, three runs each, min–max
 (`docs/results/139/speed.sh`):
 
 | warm | before, a second | before p99 | after, a second | after p99 |
 |---|---|---|---|---|
-| facets, 1 client | 370–378 | 2.9–3.6 ms | **867–919** | 1.3 ms |
-| facets, 64 clients | 2,364–2,634 | 108–133 ms | **7,291–7,894** | 17–23 ms |
-| facets, most (256) | 2,377–2,775 | 240–258 ms | **7,919–7,991** | 58–59 ms |
-| search, 1 client | 417–419 | 2.7–2.9 ms | 471–485 | 2.5 ms |
-| search, most (64) | 2,004–2,050 | 114–122 ms | 2,094–2,121 | 138–151 ms |
+| facets, 1 client | 377–380 | 2.9 ms | **1,195–1,293** | 0.9 ms |
+| facets, 64 clients | 2,607–2,676 | 126–140 ms | **11,077–11,262** | 11 ms |
+| facets, most (256) | 2,674–2,707 | 237–246 ms | **11,489–11,596** | 39–40 ms |
+| search, 1 client | 418–425 | 2.7–2.8 ms | 466–468 | 2.5 ms |
+| search, most | 1,999–2,069 (64) | 122–131 ms | 2,051–2,094 (64) | 149–155 ms |
 
 | cold | before, a second | after, a second |
 |---|---|---|
-| listing, 1 client (p50) | 670–756 (1.4–1.5 ms) | 825–925 (1.1–1.2 ms) |
-| listing, most | 2,732–3,011 (256) | 3,247–3,848 (256) |
-| related, most | 19,225–20,440 (64) | 25,221–28,261 (256) |
+| listing, 1 client (p50) | 689–713 (1.45 ms) | 813–880 (1.17–1.19 ms) |
+| listing, most | 2,494–3,106 (64) | 3,132–4,227 (64) |
+| related, most | 20,180–20,740 (64) | 24,675–27,685 (64) |
 
-- **Facet counts are 2.4–3 times faster**, alone and under load, and
-  their p99 at 64 clients fell from over 100 ms to about 20 ms.
-- **Search gained only 5–15 %.** Free cards would have made it 3 times
-  faster (measured with cards left empty); the summary removed the
-  names and the extra records, but each card still costs a scan, and
-  each scan positions a cursor in every table, which decodes a whole
-  block to read one key. That decode is the next cost, for search and
-  for cold reads alike.
-- **Cold listings and related blocks gained 20–40 %**, from the summary.
+| price changes | before, a second | after, a second |
+|---|---|---|
+| 1 client | 229–237 | 227–236 |
+| 64 clients | 6,367–6,984 | 6,237–6,514 |
+| 256 clients | 6,283–6,495 | 5,985–6,123 |
+
+- **Facet counts are 3.2–4.2 times faster**, alone and under load, and
+  their p99 at 64 clients fell from over 120 ms to 11 ms.
+- **Search gained about 10 % alone, and little under load.** Free cards
+  would have made it 3 times faster (measured with cards left empty);
+  the summary removed the names and the extra records, but each card
+  still costs a scan, and each scan positions a cursor in every table,
+  which decodes a whole block to read one key. That decode is the next
+  cost, for search and for cold reads alike (#148).
+- **Cold listings and related blocks gained 20–35 %**, from the summary.
 - **Warm pages, listings and related blocks did not move** (kept
-  answers read no products), **nor did price changes**, although a
-  price now crosses a band edge more often. One `main` run had a slow
-  minute on warm pages and listings, which widens the before ranges in
-  the raw reports; the other two match after.
+  answers read no products).
+- **Price changes are 3–7 % slower under load:** a price now crosses a
+  band edge more often, and a crossing of a 1-2-5 edge also moves the
+  wide list. (An earlier pair of runs, before the wide bands, had after
+  faster than before; the spread between runs is of the same size.)
 - **A data directory written before #139 is refused**: the band lists
   changed, so load the data again.
 
-The comparison's tables are v0.6.0's, from Linux; this was not rerun
-there.
+**On Linux**, the engine's units of the comparison were rerun on the
+same kind of machine ([the Linux machine](#the-machine-2026-12-10-126):
+a `c7g.4xlarge`, another instance), twice. The stack was not rerun.
+
+- At `7b9da71`, the fine bands alone (raw reports in
+  [`results/139/linux-7b9da71/`](results/139/linux-7b9da71/)): facet
+  counts and search were faster, but the freshness probe's reads cost a
+  third more CPU, 519–528 ms per 1,000 reads against 381–398, and it
+  made a fifth fewer reads. Its catalog's prices span four decades, so
+  a facet band over the whole shop united about 280 fine band lists.
+  This is why the wide bands exist.
+- At `b9b6615`, with the wide bands (raw reports in
+  [`results/139/linux/`](results/139/linux/)). Before is v0.6.0's, in
+  [`results/m6/linux/`](results/m6/linux/), and #136's, in
+  [`results/136/linux/`](results/136/linux/). Three runs each, min–max:
+
+| | v0.6.0 | after #136 | after #139 | stack, tuned (v0.6.0) |
+|---|---|---|---|---|
+| facets, 1 client (p50) | 176–177 (5.67 ms) | 181 (5.51–5.54 ms) | **1,011–1,031** (0.95–0.97 ms) | |
+| facets, most | 1,393–1,394 | 1,421–1,426 | **8,660–8,764** | 8.8k–9.0k |
+| facets p99, 64 clients | 178–198 ms | 184–196 ms | **23–25 ms** | |
+| search, 1 client (p50) | 225–227 (4.46–4.49 ms) | 235 (4.29 ms) | 270–272 (3.72–3.74 ms) | |
+| search, most | 1,568–1,572 | 1,614–1,633 | 1,791–1,799 | 3.4k–3.5k |
+| cold listing, most | 3,000–3,139 | 3,075–3,141 | 4,043–4,292 | |
+| cold related, most | 20,856–21,182 | 21,567–21,705 | 25,965–26,269 | |
+| price changes, 64 clients | 349–352 | 3,746–3,910 | 3,337–3,566 | 3.9k |
+| peak, acknowledgement p50 / p99 | 14 s / 46 s | 6.0 / 22–23 ms | 6.2–6.3 / 26–28 ms | 6.0–6.1 / 21–25 ms |
+| probe CPU per 1,000 reads | 395–398 ms | 381–383 ms | 395–398 ms | 619–628 ms |
+| stale reads after an ack | 0 | 0 | 0 | 35 % |
+
+- **Facet counts are 6.2 times v0.6.0's on Linux**, and reach the
+  tuned stack's Elasticsearch (8.8k–9.0k). Their p99 at 64 clients fell
+  from about 190 ms to 24 ms. The gain is larger than on the Mac's
+  3.2–4.2 times: a Graviton3 core pays more for the scans that are gone.
+- **Search is 14 % faster**, half of Elasticsearch's rate still; its
+  cost is in positioning cursors (#148).
+- **The freshness probe's CPU per 1,000 reads is back at v0.6.0's**,
+  and write-to-visible, the restart and memory did not move.
+- **Price changes lost 5–11 % against #136**, and the peak's p99
+  acknowledgement grew from 22 to 26–28 ms. The peak's grew already in
+  the `7b9da71` run, from the fine bands (a price crosses a band edge
+  more often, and each crossing rewrites band blocks); the rate under
+  load did not (3,594–3,902 there), so its loss is the wide lists'
+  writes, as on the Mac (3–7 %). The engine still keeps up with the
+  peak.
+- The comparison's tables are v0.6.0's. [The comparison](comparison.md)
+  marks the rows this changes.
 
 ## Registered shapes
 
@@ -1374,7 +1432,7 @@ Where the engine loses, plainly:
     with the stack's Docker VM. Alone, it used 11 of 12 cores, and the
     best a cache fix could do gained 0–6 %. The ceiling is the CPU per
     request: 8 cores ÷ 5.7 ms is the 1,400 a second here. #139 made facet
-    counts 2.4–3 times cheaper on the Mac; see
+    counts 3.2–4.2 times cheaper on the Mac; see
     [Search and facet counts](#search-and-facet-counts-2026-12-10-139).
 - **Writes: the engine does not get faster with more clients.** It
   stays near 350 a second. With more clients, Postgres commits several

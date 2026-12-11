@@ -72,15 +72,17 @@ pub(crate) struct TenantRecord {
     #[prost(uint64, optional, tag = "7")]
     pub max_answer_bytes: Option<u64>,
     /// How the tenant's index is laid out: 0 before #139 (range bands at
-    /// the 1-2-5 series), [`INDEX_FORMAT`] since.
+    /// the 1-2-5 series), 1 for bands at two significant digits alone,
+    /// [`INDEX_FORMAT`] since the wide bands beside them.
     #[prost(uint32, tag = "8")]
     pub index_format: u32,
 }
 
 /// The index layout tenants are created with: range bands at two
-/// significant digits (#139). A tenant with an older one is refused on
-/// open, as its band lists would answer for the wrong bounds.
-pub(crate) const INDEX_FORMAT: u32 = 1;
+/// significant digits, and wide bands of the 1-2-5 series beside them
+/// (#139). A tenant with an older one is refused on open, as its band
+/// lists would answer for the wrong bounds.
+pub(crate) const INDEX_FORMAT: u32 = 2;
 
 /// A tenant's status. Active is 0, so that a record without one is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]

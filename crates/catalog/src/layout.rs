@@ -350,7 +350,8 @@ fn posting_list(tenant: TenantId, list: &PostingKey) -> Key {
         PostingKey::Value { attribute, value } => {
             key.u64(Family::Value.number()).u64(attribute).u64(value)
         }
-        PostingKey::Band { field, band } => field_key(key, field).i64(band),
+        PostingKey::Band { field, band } => field_key(key, field).u64(FINE).i64(band),
+        PostingKey::Wide { field, band } => field_key(key, field).u64(WIDE).i64(band),
         PostingKey::Category { category } => key.u64(Family::Category.number()).u64(category),
     }
 }
@@ -420,10 +421,20 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
         Ok(Family::Category) => PostingKey::Category {
             category: reader.u64()?,
         },
-        Ok(family @ (Family::Price | Family::Integer)) => PostingKey::Band {
-            field: read_field(family, &mut reader, key)?,
-            band: reader.i64()?,
-        },
+        Ok(family @ (Family::Price | Family::Integer)) => {
+            let field = read_field(family, &mut reader, key)?;
+            match reader.u64()? {
+                FINE => PostingKey::Band {
+                    field,
+                    band: reader.i64()?,
+                },
+                WIDE => PostingKey::Wide {
+                    field,
+                    band: reader.i64()?,
+                },
+                _ => return Err(corrupt_key("unknown band level", key)),
+            }
+        }
         Ok(Family::Term) => return Err(corrupt_key("a term posting", key)),
         Err(_) => return Err(corrupt_key("unknown posting family", key)),
     };
@@ -432,10 +443,21 @@ pub(crate) fn decode_posting(tenant: TenantId, key: &[u8]) -> Result<(PostingKey
     Ok((list, block))
 }
 
+/// A range field's band lists, then its wide band lists.
+const FINE: u64 = 0;
+const WIDE: u64 = 1;
+
 /// The band lists of `field` from band `first` to `last`, inclusive, in
-/// band order and then block order.
-pub(crate) fn posting_bands(tenant: TenantId, field: Field, first: i64, last: i64) -> KeyRange {
-    let prefix = || field_key(key(tenant, RecordType::Postings), field);
+/// band order and then block order; the wide band lists if `wide`.
+pub(crate) fn posting_bands(
+    tenant: TenantId,
+    field: Field,
+    wide: bool,
+    first: i64,
+    last: i64,
+) -> KeyRange {
+    let level = if wide { WIDE } else { FINE };
+    let prefix = || field_key(key(tenant, RecordType::Postings), field).u64(level);
     let end = KeyRange::prefix(prefix().i64(last).finish()).end().clone();
     KeyRange::new(Bound::Included(prefix().i64(first).finish().into()), end)
 }
