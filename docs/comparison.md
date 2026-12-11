@@ -21,6 +21,8 @@ numbers below are the measurements.*
 ## The short answer
 
 Measured on one Linux machine, an AWS `c7g.4xlarge`, on 2026-12-10.
+The rows marked ¹ and ² were rerun for v0.7.0, on the same kind of
+machine.
 Search quality does not depend on the machine. Where three runs were
 made, the range shows the lowest and highest result.
 

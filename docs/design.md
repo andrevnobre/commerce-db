@@ -4639,7 +4639,9 @@ Four decisions (agreed with André, 2026-12-10):
 2. **The README's headline is the freshness number with a loss in the
    same sentence.** Every surface under 7 ms at p99 and no stale read;
    the stack's search and facets 1.9 s and 35 % stale reads; the stack
-   writes about 10 times faster and ranks search better.
+   writes about 10 times faster and ranks search better. (v0.7.0: after
+   #136 the writes are about even, so the headline names cached reads
+   and searches instead.)
 3. **An invitation before the announcement.** An issue labelled
    `fairness`, opened with v0.6.0 and pinned, asks people who run
    Postgres, Redis, Debezium, Kafka or Elasticsearch where the stack's
@@ -4661,6 +4663,11 @@ What M6 says, in one line each:
   writes to one tenant, which is the whole story of the sale-like peak
   ([#136](https://github.com/andrevnobre/commerce-db/issues/136),
   [#139](https://github.com/andrevnobre/commerce-db/issues/139)).
+  (v0.7.0 closed both: writes to one tenant and the peak are about even
+  with the tuned stack, and facet counts level with Elasticsearch.
+  Cached reads, searches and a single write are still the stack's;
+  [#148](https://github.com/andrevnobre/commerce-db/issues/148) is the
+  next step on searches.)
 - **Search quality is the stack's.** The first fix is a fallback for
   queries that find nothing ([Search quality](#search-quality)).
 
