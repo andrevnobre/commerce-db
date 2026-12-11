@@ -4,7 +4,20 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
-## Unreleased
+## v0.7.0 — 2026-12-11
+
+Three of the losses the comparison published (v0.6.0) are closed,
+rerun on the same Linux machine. Writes to one tenant share a sync, so
+one tenant takes 3,300–3,900 price changes a second instead of about
+350, and a sale-like peak is acknowledged at p99 22–28 ms instead of
+46 s, as the tuned stack does (#136). Facet counts read fewer, wider
+lists and cost less CPU per request: 8,700 a second instead of 1,400,
+level with Elasticsearch, and search is 14 % faster (#139). Cached
+reads, searches under load, a price change with one client and search
+quality are still losses (`docs/comparison.md`). The engine's
+freshness is unchanged: every write showed on every surface at its
+acknowledgement, with no stale read. A data directory written by an earlier version is
+refused on open; load the data again.
 
 ### One tenant's write ceiling (#136)
 - A write to a tenant releases the tenant's lock once its batch is in
@@ -50,6 +63,11 @@ SDKs without notice: nothing here is for production yet.
 - **Breaking:** a data directory with a tenant written before #139, or
   by `main` between PR #147 and the wide bands, is refused on open
   (`index_format` on the tenant's record, now 2); load the data again.
+
+### Tools
+- `crates/compare/linux/aws.sh` says when its cleanup fails, and prints
+  the commands that finish it by hand, instead of reporting a machine
+  terminated that was still running (#150).
 
 ## v0.6.0 — 2026-12-10
 
