@@ -638,10 +638,12 @@ fn bulk_writes_stop_first_and_never_hold_up_typed_ones() {
         thread::sleep(Duration::from_millis(100));
         assert!(!bulk.is_finished(), "bulk stops at 3 tables");
         // A typed write is only slowed down at 3, and the waiting bulk
-        // write holds no lock it needs.
+        // write holds no lock it needs. Held up, it would wait the 10 s
+        // stall timeout; the bound leaves room for a slow sync on a
+        // shared CI runner, where 100 ms was once exceeded.
         let started = std::time::Instant::now();
         storage.put("price", "49").unwrap();
-        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert!(!bulk.is_finished());
         resume_compaction(&storage);
         bulk.join().unwrap().unwrap();
