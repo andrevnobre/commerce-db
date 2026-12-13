@@ -39,6 +39,11 @@ changed, and the kept answers it dropped before it was acknowledged.*
 > stack** ([comparison.md](docs/comparison.md)), measured on one Linux
 > machine by one script, its losses published beside its wins. See the
 > [roadmap](docs/roadmap.md).
+>
+> **Not built yet:** it runs on a single node, with no replication and no
+> backup. Acknowledged writes survive a crash (they are synced to disk
+> first), but not the loss of that disk. Ingest from an existing
+> database (CDC) is not built either.
 
 ## The problem
 
