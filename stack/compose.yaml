@@ -83,7 +83,7 @@ services:
       retries: 40
 
   connect:
-    image: quay.io/debezium/connect:3.7.1.Final@sha256:d5307bf11fbff77c276d36b85074742ba97a0a69986087af62e71a1dffd51848
+    image: quay.io/debezium/connect:3.7.1.Final@sha256:1cf53323c61fe2b1cecaf47f5b168f52e44f48dcf1fdc5656387aa9c84f87014
     depends_on:
       kafka: { condition: service_healthy }
       postgres: { condition: service_healthy }
