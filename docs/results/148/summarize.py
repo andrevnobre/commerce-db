@@ -1,8 +1,8 @@
 import json, glob, os, sys, collections
-S = sys.argv[1]
+S = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 def load(side):
     out = collections.defaultdict(lambda: collections.defaultdict(list))
-    for f in sorted(glob.glob(f"{S}/{side}-wt/docs/results/148/linux-{side}/speed/engine-*.json")):
+    for f in sorted(glob.glob(f"{S}/linux-{side}/speed/engine-*.json")):
         d = json.load(open(f))
         mode = os.path.basename(f).split("-")[1]
         for op in d["ops"]:
