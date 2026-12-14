@@ -170,6 +170,8 @@ impl Table {
         Cursor {
             table: self,
             block: 0,
+            segment: 0,
+            data: None,
             entries: Vec::new(),
             pos: None,
             cached: true,
@@ -225,31 +227,33 @@ impl Table {
         Block::new(bytes).ok_or_else(|| corrupt("malformed data block"))
     }
 
-    /// Every version in data block `block`, checked against the index: not
-    /// empty, ending at the index's version, and after the previous block.
-    fn load(&self, block: usize, cached: bool) -> Result<Vec<Entry>> {
-        let entries = self
-            .read_data(block, cached)?
-            .entries()
-            .ok_or_else(|| corrupt("malformed data block"))?;
+    /// Checks a segment read from block `block` against the index: the
+    /// block's first entry comes after the previous block's last (for the
+    /// first segment), and its last entry is the index's version (for the
+    /// last one). Order inside a segment is checked when it is decoded.
+    fn check_edges(&self, block: usize, first: bool, last: bool, entries: &[Entry]) -> Result<()> {
         let indexed = &self.index[block];
-        let ends_right = entries
-            .last()
-            .is_some_and(|last| last.key == indexed.key && last.seq == indexed.seq);
-        let starts_right = match block.checked_sub(1).map(|i| &self.index[i]) {
-            None => true,
-            Some(previous) => {
-                entries[0].cmp_version(&previous.key, previous.seq) == Ordering::Greater
-            }
-        };
-        if !ends_right || !starts_right {
+        if last
+            && !entries
+                .last()
+                .is_some_and(|e| e.key == indexed.key && e.seq == indexed.seq)
+        {
             return Err(corrupt("data block disagrees with the index"));
         }
-        Ok(entries)
+        if first && let Some(previous) = block.checked_sub(1).map(|i| &self.index[i]) {
+            let after = entries
+                .first()
+                .is_some_and(|e| e.cmp_version(&previous.key, previous.seq) == Ordering::Greater);
+            if !after {
+                return Err(corrupt("data block disagrees with the index"));
+            }
+        }
+        Ok(())
     }
 }
 
-/// A position in a table, moving either way, one block in memory at a time.
+/// A position in a table, moving either way, one restart segment of one
+/// block in memory at a time.
 ///
 /// Positioning methods leave the cursor on a version, or past either end
 /// (`entry` is then `None`). An error leaves it past the end.
@@ -257,6 +261,9 @@ impl Table {
 pub struct Cursor<'a> {
     table: &'a Table,
     block: usize,
+    segment: usize,
+    /// The current block, read once and kept while the cursor is in it.
+    data: Option<Block>,
     entries: Vec<Entry>,
     pos: Option<usize>,
     /// Whether blocks go through the table's cache.
@@ -269,11 +276,25 @@ impl Cursor<'_> {
         self.pos.map(|pos| &self.entries[pos])
     }
 
-    fn load(&mut self, block: usize, at_end: bool) -> Result<()> {
+    fn read(&self, block: usize) -> Result<Block> {
+        self.table.read_data(block, self.cached)
+    }
+
+    /// Puts the cursor in segment `segment` of `block`, whose data is `data`,
+    /// on its first or last version.
+    fn place(&mut self, block: usize, data: Block, segment: usize, at_end: bool) -> Result<()> {
         self.pos = None;
-        self.entries = self.table.load(block, self.cached)?;
+        let entries = data
+            .segment(segment)
+            .ok_or_else(|| corrupt("malformed data block"))?;
+        let first = segment == 0;
+        let last = segment + 1 == data.segments();
+        self.table.check_edges(block, first, last, &entries)?;
+        self.pos = Some(if at_end { entries.len() - 1 } else { 0 });
+        self.entries = entries;
         self.block = block;
-        self.pos = Some(if at_end { self.entries.len() - 1 } else { 0 });
+        self.segment = segment;
+        self.data = Some(data);
         Ok(())
     }
 
@@ -283,16 +304,22 @@ impl Cursor<'_> {
         if self.table.index.is_empty() {
             return Ok(());
         }
-        self.load(0, false)
+        let data = self.read(0)?;
+        self.place(0, data, 0, false)
     }
 
     /// To the last version.
     pub fn seek_to_last(&mut self) -> Result<()> {
         self.pos = None;
-        match self.table.index.len().checked_sub(1) {
-            Some(last) => self.load(last, true),
-            None => Ok(()),
-        }
+        let Some(last) = self.table.index.len().checked_sub(1) else {
+            return Ok(());
+        };
+        let data = self.read(last)?;
+        let segment = data
+            .segments()
+            .checked_sub(1)
+            .ok_or_else(|| corrupt("malformed data block"))?;
+        self.place(last, data, segment, true)
     }
 
     /// To the first version at or after (`key`, `seq`) in table order.
@@ -301,12 +328,25 @@ impl Cursor<'_> {
         let Some(block) = self.table.block_for(key, seq) else {
             return Ok(());
         };
-        self.load(block, false)?;
+        let data = self.read(block)?;
+        let segment = data
+            .segment_for(key, seq)
+            .ok_or_else(|| corrupt("malformed data block"))?;
+        let count = data.segments();
+        self.place(block, data.clone(), segment, false)?;
         let at = self
             .entries
             .partition_point(|entry| entry.cmp_version(key, seq) == Ordering::Less);
-        // The index says this block ends at or after the target.
-        self.pos = Some(at.min(self.entries.len() - 1));
+        if at < self.entries.len() {
+            self.pos = Some(at);
+        } else if segment + 1 < count {
+            // The target starts the next segment: its restart point is at
+            // or after the target.
+            self.place(block, data, segment + 1, false)?;
+        } else {
+            // The index says this block ends at or after the target.
+            self.pos = Some(self.entries.len() - 1);
+        }
         Ok(())
     }
 
@@ -330,8 +370,15 @@ impl Cursor<'_> {
             return Ok(());
         }
         self.pos = None;
+        let Some(data) = self.data.clone() else {
+            return Ok(());
+        };
+        if self.segment + 1 < data.segments() {
+            return self.place(self.block, data, self.segment + 1, false);
+        }
         if self.block + 1 < self.table.index.len() {
-            self.load(self.block + 1, false)?;
+            let next = self.read(self.block + 1)?;
+            return self.place(self.block + 1, next, 0, false);
         }
         Ok(())
     }
@@ -346,8 +393,19 @@ impl Cursor<'_> {
             return Ok(());
         }
         self.pos = None;
+        let Some(data) = self.data.clone() else {
+            return Ok(());
+        };
+        if self.segment > 0 {
+            return self.place(self.block, data, self.segment - 1, true);
+        }
         if self.block > 0 {
-            self.load(self.block - 1, true)?;
+            let previous = self.read(self.block - 1)?;
+            let last = previous
+                .segments()
+                .checked_sub(1)
+                .ok_or_else(|| corrupt("malformed data block"))?;
+            return self.place(self.block - 1, previous, last, true);
         }
         Ok(())
     }

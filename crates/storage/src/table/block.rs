@@ -171,6 +171,65 @@ impl Block {
         Some((key, seq))
     }
 
+    /// How many restart segments the block has (0 for an empty block).
+    pub(super) fn segments(&self) -> usize {
+        self.restarts
+    }
+
+    /// The restart segment that holds the first entry at or after
+    /// (`key`, `seq`), or the last one before it: the caller searches inside
+    /// it and moves on if the target is past its end.
+    pub(super) fn segment_for(&self, key: &[u8], seq: SeqNo) -> Option<usize> {
+        if self.restarts == 0 {
+            return None;
+        }
+        let (mut low, mut high) = (0, self.restarts);
+        while low < high {
+            let mid = (low + high) / 2;
+            let (restart_key, restart_seq) = self.restart_entry(mid)?;
+            if compare(&restart_key, restart_seq, key, seq) == Ordering::Less {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        Some(low.saturating_sub(1))
+    }
+
+    /// The entries of restart segment `i` only, in order: decoded from its
+    /// restart point to the next one, not the whole block. `None` if any is
+    /// malformed or out of order, or the segment does not end at a boundary.
+    pub(super) fn segment(&self, i: usize) -> Option<Vec<Entry>> {
+        if i >= self.restarts {
+            return None;
+        }
+        let start = self.restart(i);
+        let end = if i + 1 < self.restarts {
+            self.restart(i + 1)
+        } else {
+            self.entries_end
+        };
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut key = Vec::new();
+        let mut offset = start;
+        while offset < end {
+            let (seq, kind, value, next) = self.decode(offset, &mut key)?;
+            if let Some(previous) = entries.last()
+                && previous.cmp_version(&key, seq) != Ordering::Less
+            {
+                return None;
+            }
+            entries.push(Entry {
+                key: Bytes::copy_from_slice(&key),
+                seq,
+                kind,
+                value,
+            });
+            offset = next;
+        }
+        (offset == end && !entries.is_empty()).then_some(entries)
+    }
+
     /// Every entry, in order; `None` if any is malformed or out of order.
     pub(super) fn entries(&self) -> Option<Vec<Entry>> {
         let mut entries: Vec<Entry> = Vec::new();
