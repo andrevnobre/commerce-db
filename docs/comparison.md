@@ -182,6 +182,7 @@ fixed in v0.7.0, then measured again on the same kind of machine:
   The stack still searches faster, by about 1.2×. Warm reads did not move.
 
 The write row is v0.7.0's. A rerun of writes on two more instances
-reproduced a rise of 1.5–1.7× at 64 and 256 clients that the change does
-not explain yet, so it stays as measured until it does
-([the rerun](benchmarks.md#cursor-by-segment-2026-12-14-148)).
+reproduced a rise of 1.5–1.7× at 64 and 256 clients. The cause is the
+tenant's write lock, which the shorter reads shorten ([the
+explanation](benchmarks.md#cursor-by-segment-2026-12-14-148)). The row stays
+as measured, since the stack was not measured again on the same runs.
