@@ -7,6 +7,15 @@ use probe::{Config, Report, run};
 use shapes::Budget;
 use storage::{LsmStorage, MemoryStorage};
 
+/// The probe measures wall-clock latency, and its writers fall behind
+/// their schedule when another test loads the machine: the lag reads as
+/// stale data. So the tests of this file take turns, one at a time.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn small() -> Config {
     Config {
         products: 60,
@@ -39,6 +48,7 @@ fn assert_clean(report: &Report) {
 
 #[test]
 fn no_read_after_an_ack_is_stale_in_memory() {
+    let _turn = turn();
     let report = run(MemoryStorage::new(), &small()).unwrap();
     assert_clean(&report);
     assert!(report.engine.unwrap().hits > 0, "{report}");
@@ -46,6 +56,7 @@ fn no_read_after_an_ack_is_stale_in_memory() {
 
 #[test]
 fn no_read_after_an_ack_is_stale_with_a_tiny_budget() {
+    let _turn = turn();
     let config = Config {
         budget: Budget {
             answers_per_tenant: 3,
@@ -61,6 +72,7 @@ fn no_read_after_an_ack_is_stale_with_a_tiny_budget() {
 
 #[test]
 fn no_read_after_an_ack_is_stale_on_disk() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let config = Config {
         writes: 60,
@@ -73,6 +85,7 @@ fn no_read_after_an_ack_is_stale_on_disk() {
 
 #[test]
 fn no_read_after_an_ack_is_stale_during_an_import() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let config = Config {
         writes: 100,
@@ -90,6 +103,7 @@ fn no_read_after_an_ack_is_stale_during_an_import() {
 
 #[test]
 fn the_report_reads_as_text_and_as_json() {
+    let _turn = turn();
     let config = Config {
         writes: 20,
         readers: 1,
@@ -118,6 +132,7 @@ fn the_report_reads_as_text_and_as_json() {
 
 #[test]
 fn a_configuration_that_cannot_run_is_refused() {
+    let _turn = turn();
     for config in [
         Config {
             per_category: 101,
@@ -144,6 +159,7 @@ fn a_configuration_that_cannot_run_is_refused() {
 /// only runs beside.
 #[test]
 fn neighbours_run_alone_and_beside_with_no_stale_read() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let mut config = probe::Neighbours {
         tenants: 6,
@@ -188,6 +204,7 @@ fn neighbours_run_alone_and_beside_with_no_stale_read() {
 
 #[test]
 fn no_read_after_an_ack_is_stale_on_the_network_schedule() {
+    let _turn = turn();
     let config = Config {
         look: probe::Look::NETWORK,
         lookers: 3,
@@ -200,6 +217,7 @@ fn no_read_after_an_ack_is_stale_on_the_network_schedule() {
 
 #[test]
 fn the_look_waits_for_the_longer_of_its_floor_and_its_share() {
+    let _turn = turn();
     let look = probe::Look::NETWORK;
     assert_eq!(
         look.wait(Duration::from_millis(20)),
@@ -214,6 +232,7 @@ fn the_look_waits_for_the_longer_of_its_floor_and_its_share() {
 
 #[test]
 fn a_loaded_catalog_passes_the_check_and_a_changed_one_does_not() {
+    let _turn = turn();
     let config = small();
     let engine = shapes::Engine::new(catalog::Catalog::new(MemoryStorage::new()));
     let tenant = engine.catalog().create_tenant("t").unwrap();
@@ -276,6 +295,7 @@ impl<T: probe::Target> probe::Target for Cached<'_, T> {
 
 #[test]
 fn a_cache_with_a_ttl_shows_as_stale_reads_and_late_pages() {
+    let _turn = turn();
     let config = Config {
         look: probe::Look::NETWORK,
         writes: 200,
@@ -370,6 +390,7 @@ impl probe::Target for Lagging {
 /// once the writes to it stop.
 #[test]
 fn an_index_always_behind_a_hot_product_shows_each_write_after_its_lag() {
+    let _turn = turn();
     let config = Config {
         products: 10,
         per_category: 5,
@@ -400,6 +421,7 @@ fn an_index_always_behind_a_hot_product_shows_each_write_after_its_lag() {
 
 #[test]
 fn no_read_after_an_ack_is_stale_with_writers_at_once() {
+    let _turn = turn();
     let config = Config {
         writers: 4,
         ..small()
@@ -494,6 +516,7 @@ fn breaking(flag: &std::path::Path, outage: Duration) -> Config {
 
 #[test]
 fn a_target_down_for_a_while_shows_failed_calls_and_recovers() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let flag = dir.path().join("down");
     let config = breaking(&flag, Duration::from_millis(150));
@@ -517,6 +540,7 @@ fn a_target_down_for_a_while_shows_failed_calls_and_recovers() {
 
 #[test]
 fn an_index_whose_feed_stops_is_stale_not_down() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let flag = dir.path().join("stopped");
     let config = breaking(&flag, Duration::from_millis(200));
@@ -536,6 +560,7 @@ fn an_index_whose_feed_stops_is_stale_not_down() {
 
 #[test]
 fn without_a_fault_a_failed_call_ends_the_run() {
+    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let flag = dir.path().join("down");
     std::fs::write(&flag, "").unwrap();
