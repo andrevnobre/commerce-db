@@ -426,11 +426,35 @@ rerun, on two more instances, agree. The raw reports of the rerun are in
 [`results/148/rerun-before/`](results/148/rerun-before/) and
 [`results/148/rerun-after/`](results/148/rerun-after/).
 
-The cause is not known. Compaction reads tables with a cursor, so the
-change can reach writes through it, but nothing measured so far separates
-that effect, and the rise only appears at high concurrency. Until it is
-explained, the write row of the comparison stays as it was measured in
-v0.7.0.
+The cause is the tenant's write lock, not compaction. A write holds its
+tenant's lock while it works out the index changes: two prefix scans over
+the product's keys, and the scan that collects expired idempotency
+records. Those scans use the cursor, which now decodes one restart segment
+instead of the whole block, so the lock is held for less time. With one
+tenant, every write queues on that lock once enough clients keep it busy.
+At one client the log sync dominates, which is why nothing moves there.
+
+What was measured, on the Mac, where the storage crate is the only
+difference between v0.7.0 and this change:
+
+- Engine writes over gRPC, two runs each. At 64 clients, 5,957–6,387 a
+  second before and 7,931–8,135 after. At 256, 5,771–6,007 before and
+  8,234–8,284 after. At 1 and 16 clients the runs overlap.
+- Lock held per write, at 64 clients in steady state: about 150 µs
+  before, about 85 µs after. Mean wait for the lock: about 3.5 ms before,
+  about 1.2 ms after. These come from a temporary counter around the lock,
+  which is not in the repository.
+- Mutex waits in a 12-second sample of the server: about 233,000 samples
+  before, 108,000 after, all of them in the tenant lock.
+- Compaction backpressure is not the cause. The storage alone, with 64
+  writers and no catalog, delayed no write in either version: level 0
+  never reached the slowdown threshold of 8 tables.
+
+The Linux rise is larger, 1.73× at 64 clients, and was not profiled there.
+The same lock is the likely cause, but that is not measured on Linux yet.
+The write row of the comparison stays as it was measured in v0.7.0: the
+stack was not measured again on the same runs, so the rows would not be
+comparable.
 
 On the Mac, alone, the same change made search about 2.4 times faster at
 64 clients (2,024–2,139 to 4,957–5,155 a second), with the same
