@@ -21,7 +21,10 @@ numbers below are the measurements.*
 ## The short answer
 
 Measured on one Linux machine, an AWS `c7g.4xlarge`. The engine's
-numbers are v0.7.0's (commit `b9b6615`, 2026-12-11). The stack's were
+numbers are v0.7.0's (commit `b9b6615`, 2026-12-11), except search and the
+cold listings and related blocks, which are from the runs of
+[#148](benchmarks.md#cursor-by-segment-2026-12-14-148) on `a956951`
+(2026-12-14). The stack's were
 measured for v0.6.0 (2026-12-09 and 2026-12-10), on another instance
 of the same type, and were not measured again: nothing on its side
 changed. Search quality does not depend on the machine. Where three
@@ -47,7 +50,9 @@ runs were made, the range shows the lowest and highest result.
 | a cached page, one client | 0.19 ms | **0.06 ms** | the stack |
 | cached reads under load, a second | 40k–50k | **280k–397k** | the stack |
 | a page nothing is cached for, one client | **0.27–0.29 ms** | 0.47–0.49 ms | commerce-db |
-| searches under load, a second | 1.8k | **3.4k–3.5k** | the stack |
+| a listing nothing is cached for, under load, a second | **9.4k–9.6k** (64) | 10.0k–11.6k (64) | the stack, by about 5–25 % |
+| a related block nothing is cached for, under load, a second | **36.3k–36.8k** (256) | 15.1k–16.8k (256) | commerce-db, by more than 2× |
+| searches under load, a second | 2.9k | **3.4k–3.5k** | the stack, by about 1.2× |
 | facet counts under load, a second | 8.7k | 8.8k–9.0k | about even |
 | price changes, one client | 3.4 ms | **2.2 ms** | the stack |
 | price changes under load, a second | 3.3k–3.6k | 3.9k | the stack, by 9–17 % |
@@ -168,5 +173,15 @@ fixed in v0.7.0, then measured again on the same kind of machine:
   1.4k to 8.7k a second, and search from 1.6k to 1.8k
   ([Search and facet counts](benchmarks.md#search-and-facet-counts-2026-12-10-139)).
 
-The other rows did not move. Search under load is the next one
-([#148](https://github.com/andrevnobre/commerce-db/issues/148)).
+- **Search and cold reads under load**
+  ([#148](https://github.com/andrevnobre/commerce-db/issues/148)). A cursor
+  that decodes one restart segment of a block, not the whole block, took
+  search from 1.8k to 2.9k a second, and cold listings from 3.9k to 9.4k
+  at 64 clients, and cold related blocks past the stack's on the same
+  machine ([Cursor by segment](benchmarks.md#cursor-by-segment-2026-12-14-148)).
+  The stack still searches faster, by about 1.2×. Warm reads did not move.
+
+The write row is v0.7.0's. A rerun of writes on two more instances
+reproduced a rise of 1.5–1.7× at 64 and 256 clients that the change does
+not explain yet, so it stays as measured until it does
+([the rerun](benchmarks.md#cursor-by-segment-2026-12-14-148)).
