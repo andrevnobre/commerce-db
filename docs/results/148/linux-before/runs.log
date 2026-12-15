@@ -1,0 +1,21 @@
+2026-12-14T23:31:28Z catalogs ready; 3 runs
+2026-12-14T23:31:28Z == speed
+2026-12-14T23:31:41Z start engine-warm-1
+2026-12-14T23:35:52Z done engine-warm-1
+2026-12-14T23:35:52Z start engine-cold-1
+2026-12-14T23:36:11Z done engine-cold-1
+2026-12-14T23:36:11Z start engine-write-1
+2026-12-14T23:37:01Z done engine-write-1
+2026-12-14T23:37:22Z start engine-warm-2
+2026-12-14T23:41:33Z done engine-warm-2
+2026-12-14T23:41:33Z start engine-cold-2
+2026-12-14T23:41:52Z done engine-cold-2
+2026-12-14T23:41:52Z start engine-write-2
+2026-12-14T23:42:42Z done engine-write-2
+2026-12-14T23:43:03Z start engine-warm-3
+2026-12-14T23:47:14Z done engine-warm-3
+2026-12-14T23:47:14Z start engine-cold-3
+2026-12-14T23:47:33Z done engine-cold-3
+2026-12-14T23:47:33Z start engine-write-3
+2026-12-14T23:48:23Z done engine-write-3
+2026-12-14T23:48:33Z all done

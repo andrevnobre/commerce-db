@@ -381,6 +381,60 @@ cargo run --release -p probe -- --dir DIR --writes 3000 --rate 300 [--import 300
 
 Every write was seen on every surface in every run.
 
+### Cursor by segment, 2026-12-14 (#148)
+
+A scan positioned in a table decoded the whole data block (about 4 KiB)
+into a vector. A cursor now decodes only the restart segment it is in
+([design §13](design.md#written-from-scratch-in-steps)). The change is
+[#160](https://github.com/andrevnobre/commerce-db/pull/160). Both sides
+below run the stack with the same Debezium image, repinned in
+[#161](https://github.com/andrevnobre/commerce-db/pull/161) because the
+old digest had been deleted from quay.io. The stack was not run.
+
+Linux: one `c7g.4xlarge` per side (`crates/compare/linux/aws.sh`, as in
+#136 and #139), before at `251e6d5` and after at `a956951`, both with
+the repinned image. Three runs each, min–max, the engine's speed units
+(`compare speed`, 1 to 256 clients, 10 s per level). Raw reports and
+`summarize.py` are in [`results/148/`](results/148/).
+
+Throughput in requests a second, at 1, 16 and 256 clients (the 64-client
+level is in the raw reports):
+
+| | before | after | after ÷ before |
+|---|---|---|---|
+| search, 1 client | 264 | 357–359 | 1.35× |
+| search, 16 clients | 1,755–1,800 | 2,796–2,808 | 1.58× |
+| search, 256 clients | 1,760–1,803 | 2,918–2,930 | 1.65× |
+| listing, cold, 1 client | 699–703 | 1,341–1,372 | 1.94× |
+| listing, cold, 16 clients | 3,768–3,832 | 8,461–8,766 | 2.26× |
+| listing, cold, 256 clients | 3,851–4,070 | 8,683–9,260 | 2.23× |
+| related, cold, 1 client | 2,683–2,836 | 3,947–4,079 | 1.44× |
+| related, cold, 256 clients | 24,282–25,090 | 36,311–36,752 | 1.47× |
+| page, cold, 256 clients | 25,868–26,419 | 29,215–29,816 | 1.13× |
+| facet counts, 256 clients | 8,285–8,425 | 10,576–10,628 | 1.27× |
+| warm pages, listings, related | | | 0.99–1.06× |
+
+The warm reads do not move: a kept answer reads no products, so there
+is no scan to save.
+
+**Writes are not settled.** One tenant's writes at 16 clients: 2,035–2,055
+before and 2,078–2,087 after (1.02×). At 64 clients: 3,056–3,102 before
+and 4,998–5,038 after (1.63×). Compaction reads tables with a cursor, so
+the change can reach writes through it, but nothing measured so far
+separates that effect. The rise at 64 clients and none at 16 is not
+explained. It is reported as measured; a rerun of the write unit would
+show whether it holds.
+
+On the Mac, alone, the same change made search about 2.4 times faster at
+64 clients (2,024–2,139 to 4,957–5,155 a second), with the same
+command. The Linux gain is smaller because the search there is more
+CPU-bound on the slower cores: 264 a second against 466 on the Mac, with
+one client.
+
+The Mac numbers came from `compare speed --mode warm --ops search`, with
+the catalog from `stack export`. `compare export` gives a different
+catalog and does not reproduce them.
+
 ## Tenants
 
 ### Neighbours, 2026-12-06 (#81)
