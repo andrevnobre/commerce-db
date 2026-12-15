@@ -417,13 +417,20 @@ level is in the raw reports):
 The warm reads do not move: a kept answer reads no products, so there
 is no scan to save.
 
-**Writes are not settled.** One tenant's writes at 16 clients: 2,035–2,055
-before and 2,078–2,087 after (1.02×). At 64 clients: 3,056–3,102 before
-and 4,998–5,038 after (1.63×). Compaction reads tables with a cursor, so
-the change can reach writes through it, but nothing measured so far
-separates that effect. The rise at 64 clients and none at 16 is not
-explained. It is reported as measured; a rerun of the write unit would
-show whether it holds.
+**Writes at 64 and 256 clients rose, and a rerun confirmed it.** One
+tenant's writes, three runs each: at 16 clients, 2,004–2,029 before and
+2,091–2,104 after (1.04×). At 64 clients, 2,912–3,086 before and 5,149–5,204
+after (1.73×). At 256 clients, 3,042–3,301 before and 4,763–4,820 after
+(1.52×). The first measurement (3,056–3,102 and 4,998–5,038 at 64) and the
+rerun, on two more instances, agree. The raw reports of the rerun are in
+[`results/148/rerun-before/`](results/148/rerun-before/) and
+[`results/148/rerun-after/`](results/148/rerun-after/).
+
+The cause is not known. Compaction reads tables with a cursor, so the
+change can reach writes through it, but nothing measured so far separates
+that effect, and the rise only appears at high concurrency. Until it is
+explained, the write row of the comparison stays as it was measured in
+v0.7.0.
 
 On the Mac, alone, the same change made search about 2.4 times faster at
 64 clients (2,024–2,139 to 4,957–5,155 a second), with the same
