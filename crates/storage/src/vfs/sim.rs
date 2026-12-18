@@ -301,6 +301,21 @@ impl FileSystem for SimFs {
         Ok(())
     }
 
+    fn create_dir(&self, dir: &Path) -> io::Result<()> {
+        let mut state = self.state();
+        state.change()?;
+        if state.dirs.contains_key(dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists", dir.display()),
+            ));
+        }
+        let parent = dir.parent().unwrap_or(Path::new(""));
+        state.dir(parent)?;
+        state.dirs.insert(dir.to_path_buf(), DirState::default());
+        Ok(())
+    }
+
     fn lock(&self, path: &Path) -> io::Result<Box<dyn Lock>> {
         let mut state = self.state();
         state.alive()?;
@@ -379,6 +394,23 @@ impl FileSystem for SimFs {
             .ok_or_else(|| not_found(from))?;
         dir.entries.insert(to_name.clone(), id);
         dir.pending.push(DirOp::Rename(from_name, to_name, id));
+        Ok(())
+    }
+
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let (to_dir, to_name) = split(to)?;
+        let mut state = self.state();
+        state.change()?;
+        let id = state.lookup(from)?;
+        let dir = state.dir(to_dir)?;
+        if dir.entries.contains_key(&to_name) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists", to.display()),
+            ));
+        }
+        dir.entries.insert(to_name.clone(), id);
+        dir.pending.push(DirOp::Link(to_name, id));
         Ok(())
     }
 

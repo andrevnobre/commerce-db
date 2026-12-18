@@ -895,3 +895,87 @@ fn a_pending_write_dropped_unwaited_is_still_logged() {
     b.wait().unwrap();
     assert_eq!(storage.get(b"a").unwrap(), Some(Bytes::from("1")));
 }
+
+fn put_one(storage: &LsmStorage, key: &str) -> SeqNo {
+    let mut batch = WriteBatch::new();
+    batch.put(key.to_owned(), "x").unwrap();
+    storage.write(batch).unwrap()
+}
+
+fn keys(storage: &LsmStorage) -> std::collections::BTreeSet<Vec<u8>> {
+    all(storage)
+        .into_iter()
+        .map(|(key, _)| key.to_vec())
+        .collect()
+}
+
+#[test]
+fn a_backup_opens_as_the_storage_was_at_its_moment() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..50 {
+        put_one(&storage, &format!("a{i:03}"));
+    }
+    storage.flush().unwrap();
+    for i in 0..20 {
+        put_one(&storage, &format!("b{i:03}"));
+    }
+    let backup = dir.path().join("backup");
+    let seq = storage.backup_to(&Dir::real(&backup)).unwrap();
+    for i in 0..20 {
+        put_one(&storage, &format!("c{i:03}"));
+    }
+
+    let restored = LsmStorage::open(&backup).unwrap();
+    assert_eq!(restored.snapshot().unwrap().seq(), seq);
+    let expected: std::collections::BTreeSet<Vec<u8>> = (0..50)
+        .map(|i| format!("a{i:03}").into_bytes())
+        .chain((0..20).map(|i| format!("b{i:03}").into_bytes()))
+        .collect();
+    assert_eq!(
+        keys(&restored),
+        expected,
+        "the writes after the backup are not in it"
+    );
+    // The original is untouched by the backup and keeps every write.
+    assert_eq!(all(&storage).len(), 90);
+}
+
+#[test]
+fn backups_taken_under_writes_and_compactions_hold_exactly_what_came_before() {
+    let dir = TempDir::new().unwrap();
+    let storage = open_with(&dir, tiny(true));
+    let written = Mutex::new(Vec::new());
+    let taken = thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0..400 {
+                let key = format!("k{i:04}");
+                let seq = put_one(&storage, &key);
+                written.lock().unwrap().push((seq, key));
+            }
+        });
+        let mut taken = Vec::new();
+        for n in 0..6 {
+            let path = dir.path().join(format!("backup-{n}"));
+            let seq = storage.backup_to(&Dir::real(&path)).unwrap();
+            taken.push((path, seq));
+        }
+        taken
+    });
+
+    let written = written.into_inner().unwrap();
+    assert_eq!(written.len(), 400);
+    let moments: std::collections::BTreeSet<_> = taken.iter().map(|(_, seq)| *seq).collect();
+    assert!(moments.len() > 1, "every backup saw the same moment");
+    for (path, seq) in taken {
+        let restored = LsmStorage::open(&path).unwrap();
+        assert_eq!(restored.snapshot().unwrap().seq(), seq);
+        let expected: std::collections::BTreeSet<Vec<u8>> = written
+            .iter()
+            .filter(|(written_at, _)| *written_at <= seq)
+            .map(|(_, key)| key.clone().into_bytes())
+            .collect();
+        assert_eq!(keys(&restored), expected, "backup at {seq:?}");
+    }
+    assert_eq!(keys(&storage).len(), 400);
+}

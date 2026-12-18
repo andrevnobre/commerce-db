@@ -33,6 +33,10 @@ pub trait FileSystem: Send + Sync + fmt::Debug {
     /// Creates `dir` and its parents if they do not exist.
     fn create_dir_all(&self, dir: &Path) -> io::Result<()>;
 
+    /// Creates `dir`, whose parent must exist. Fails with
+    /// [`io::ErrorKind::AlreadyExists`] if anything is already there.
+    fn create_dir(&self, dir: &Path) -> io::Result<()>;
+
     /// Takes an exclusive lock on the file at `path`, creating it if needed.
     /// The lock lasts until the returned guard is dropped. If it is held
     /// elsewhere, the error has kind [`io::ErrorKind::WouldBlock`].
@@ -52,6 +56,12 @@ pub trait FileSystem: Send + Sync + fmt::Debug {
 
     /// Renames a file, replacing any file at `to`, atomically.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+
+    /// Gives the file at `from` a second name, `to`, which must not exist.
+    /// Both names are the same file: its bytes are shared, and it is removed
+    /// only when its last name is. An immutable file can be linked to be
+    /// copied for free; a file still being written must not be.
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()>;
 
     /// Removes a file.
     fn remove_file(&self, path: &Path) -> io::Result<()>;
@@ -192,6 +202,14 @@ impl File for RealFile {
 impl FileSystem for RealFs {
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         fs::create_dir_all(dir)
+    }
+
+    fn create_dir(&self, dir: &Path) -> io::Result<()> {
+        fs::create_dir(dir)
+    }
+
+    fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        fs::hard_link(from, to)
     }
 
     fn lock(&self, path: &Path) -> io::Result<Box<dyn Lock>> {
