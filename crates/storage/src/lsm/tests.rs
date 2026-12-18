@@ -979,3 +979,112 @@ fn backups_taken_under_writes_and_compactions_hold_exactly_what_came_before() {
     }
     assert_eq!(keys(&storage).len(), 400);
 }
+
+#[test]
+fn a_restore_holds_the_backup_and_refuses_an_existing_directory() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..30 {
+        put_one(&storage, &format!("a{i:03}"));
+    }
+    storage.flush().unwrap();
+    for i in 0..10 {
+        put_one(&storage, &format!("b{i:03}"));
+    }
+    let backup = dir.path().join("backup");
+    storage.backup_to(&Dir::real(&backup)).unwrap();
+    drop(storage);
+
+    let restored = dir.path().join("restored");
+    let seen = LsmStorage::restore_into(&Dir::real(&backup), &Dir::real(&restored), |storage| {
+        Ok::<_, Error>(keys(&storage))
+    })
+    .unwrap();
+    assert_eq!(seen.len(), 40);
+    assert_eq!(keys(&LsmStorage::open(&restored).unwrap()), seen);
+    assert!(
+        !names(&restored).contains(&"RESTORING".to_owned()),
+        "a finished restore has no marker"
+    );
+
+    let again = LsmStorage::restore_into(&Dir::real(&backup), &Dir::real(&restored), |_| {
+        Ok::<_, Error>(())
+    });
+    assert!(
+        again.is_err(),
+        "a restore never writes into an existing directory"
+    );
+}
+
+#[test]
+fn a_restore_that_does_not_finish_is_refused_by_open() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    put_one(&storage, "a");
+    let backup = dir.path().join("backup");
+    storage.backup_to(&Dir::real(&backup)).unwrap();
+    drop(storage);
+
+    let restored = dir.path().join("restored");
+    let result = LsmStorage::restore_into(&Dir::real(&backup), &Dir::real(&restored), |_| {
+        Err::<(), _>(Error::InvalidInput("the caller gave up".to_owned()))
+    });
+    assert!(result.is_err());
+    let refused = LsmStorage::open(&restored).unwrap_err().to_string();
+    assert!(refused.contains("did not finish"), "{refused}");
+}
+
+#[test]
+fn a_directory_with_files_but_no_manifest_is_not_opened_as_an_empty_storage() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..30 {
+        put_one(&storage, &format!("a{i:03}"));
+    }
+    storage.flush().unwrap();
+    let backup = dir.path().join("backup");
+    storage.backup_to(&Dir::real(&backup)).unwrap();
+    drop(storage);
+    fs::remove_file(backup.join("MANIFEST")).unwrap();
+
+    let refused = LsmStorage::open(&backup).unwrap_err().to_string();
+    assert!(refused.contains("no MANIFEST"), "{refused}");
+    let not_a_backup = LsmStorage::restore_into(
+        &Dir::real(&backup),
+        &Dir::real(dir.path().join("x")),
+        |_| Ok::<_, Error>(()),
+    );
+    assert!(
+        not_a_backup.is_err(),
+        "only a finished backup can be restored"
+    );
+    assert!(!dir.path().join("x").exists(), "nothing is created for it");
+}
+
+#[test]
+fn a_restored_copy_changes_nothing_in_the_backup() {
+    let dir = TempDir::new().unwrap();
+    let storage = open(&dir);
+    for i in 0..20 {
+        put_one(&storage, &format!("a{i:03}"));
+    }
+    let backup = dir.path().join("backup");
+    storage.backup_to(&Dir::real(&backup)).unwrap();
+    drop(storage);
+
+    let restored_dir = dir.path().join("restored");
+    LsmStorage::restore_into(&Dir::real(&backup), &Dir::real(&restored_dir), |storage| {
+        for i in 0..40 {
+            put_one(&storage, &format!("z{i:03}"));
+        }
+        storage.flush().unwrap();
+        Ok::<_, Error>(())
+    })
+    .unwrap();
+    assert_eq!(keys(&LsmStorage::open(&restored_dir).unwrap()).len(), 60);
+    assert_eq!(
+        keys(&LsmStorage::open(&backup).unwrap()).len(),
+        20,
+        "the backup is what it was"
+    );
+}
