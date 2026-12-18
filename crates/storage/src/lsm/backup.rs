@@ -41,6 +41,9 @@ pub struct BackupSchedule {
     pub into: Dir,
     /// Time from one tick to the next.
     pub every: Duration,
+    /// How many finished backups are kept. The older ones are deleted, but
+    /// only once a new backup is complete. At least one.
+    pub keep: usize,
 }
 
 /// What the scheduled backups have done so far.
@@ -53,6 +56,8 @@ pub struct BackupStats {
     pub skipped: u64,
     /// The last sequence number a completed backup holds.
     pub last_seq: Option<SeqNo>,
+    /// Backups deleted to keep the newest ones.
+    pub pruned: u64,
     /// The error of the most recent attempt, if it failed. Cleared by the
     /// next one that succeeds.
     pub last_error: Option<String>,
@@ -145,7 +150,14 @@ impl Shared {
                 }
             }
             let outcome = self.take_scheduled(&schedule.into);
+            let taken = matches!(outcome, Ok(Some(_)));
             self.record(outcome);
+            if taken {
+                // Only after the new backup is complete, and without the
+                // locks: deleting files should not hold up writers.
+                let pruned = prune(&schedule.into, schedule.keep.max(1));
+                self.record_pruned(pruned);
+            }
             let (next, skipped) = next_tick(tick, schedule.every, Instant::now());
             self.backups
                 .lock()
@@ -170,6 +182,14 @@ impl Shared {
             .map(Some)
     }
 
+    fn record_pruned(&self, outcome: Result<u64>) {
+        let mut stats = self.backups.lock().unwrap_or_else(PoisonError::into_inner);
+        match outcome {
+            Ok(count) => stats.pruned += count,
+            Err(error) => stats.last_error = Some(error.to_string()),
+        }
+    }
+
     fn record(&self, outcome: Result<Option<SeqNo>>) {
         let mut stats = self.backups.lock().unwrap_or_else(PoisonError::into_inner);
         match outcome {
@@ -182,6 +202,72 @@ impl Shared {
             Err(error) => stats.last_error = Some(error.to_string()),
         }
     }
+}
+
+/// Deletes the backups in `root` beyond the newest `keep` finished ones, and
+/// the unfinished ones older than the newest finished one. An unfinished one
+/// newer than every finished one is left: it may be a copy in progress.
+///
+/// Returns how many backups were deleted.
+fn prune(root: &Dir, keep: usize) -> Result<u64> {
+    let mut names: Vec<String> = root
+        .fs()
+        .list(root.path())?
+        .into_iter()
+        .filter(|name| name.starts_with("backup-"))
+        .collect();
+    // Names are zero-padded sequence numbers, so they sort oldest first.
+    names.sort();
+
+    let mut kept = 0;
+    let mut seen_finished = false;
+    let mut doomed = Vec::new();
+    for name in names.iter().rev() {
+        let dir = root.child(name);
+        let finished = Manifest::load(&dir)?.is_some();
+        if finished {
+            seen_finished = true;
+            if kept < keep {
+                kept += 1;
+            } else {
+                doomed.push(dir);
+            }
+        } else if seen_finished {
+            doomed.push(dir);
+        }
+    }
+    for dir in &doomed {
+        remove_backup(dir)?;
+    }
+    if !doomed.is_empty() {
+        root.sync()?;
+    }
+    Ok(doomed.len() as u64)
+}
+
+/// Deletes one backup. Its manifest goes first, so that a deletion
+/// interrupted part-way leaves an unfinished copy, never a finished one with
+/// files missing.
+fn remove_backup(dir: &Dir) -> Result<()> {
+    let names = dir.fs().list(dir.path())?;
+    if names.iter().any(|name| name == "MANIFEST") {
+        dir.fs().remove_file(&dir.join("MANIFEST"))?;
+    }
+    for name in names
+        .iter()
+        .filter(|name| *name != "MANIFEST" && *name != "wal")
+    {
+        dir.fs().remove_file(&dir.join(name))?;
+    }
+    if names.iter().any(|name| name == "wal") {
+        let wal = dir.child("wal");
+        for name in wal.fs().list(wal.path())? {
+            wal.fs().remove_file(&wal.join(&name))?;
+        }
+        wal.fs().remove_dir(wal.path())?;
+    }
+    dir.fs().remove_dir(dir.path())?;
+    Ok(())
 }
 
 /// The tick after `tick` that has not yet passed at `now`, and how many ticks
@@ -199,6 +285,54 @@ fn next_tick(tick: Instant, every: Duration, now: Instant) -> (Instant, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_keeps_the_newest_finished_backups_and_a_copy_in_progress() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("backups");
+        let storage = crate::LsmStorage::open(tmp.path().join("db")).unwrap();
+        use crate::Storage as _;
+        let root_dir = Dir::real(&root);
+        root_dir.fs().create_dir_all(root_dir.path()).unwrap();
+        for i in 0..5 {
+            let mut batch = crate::WriteBatch::new();
+            batch.put(format!("k{i}"), "x").unwrap();
+            storage.write(batch).unwrap();
+            let seq = storage.backup_to(&root_dir.child(&format!("backup-{:020}", i + 1)));
+            seq.unwrap();
+        }
+        // An unfinished copy older than every finished one, and one newer:
+        // the first is a failed leftover, the second may be in progress.
+        root_dir
+            .child("backup-00000000000000000000")
+            .fs()
+            .create_dir(&root.join("backup-00000000000000000000"))
+            .unwrap();
+        root_dir
+            .child("backup-99999999999999999999")
+            .fs()
+            .create_dir(&root.join("backup-99999999999999999999"))
+            .unwrap();
+
+        let removed = prune(&root_dir, 2).unwrap();
+        assert_eq!(removed, 4, "three finished backups and the old leftover");
+        let mut names: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "backup-00000000000000000004",
+                "backup-00000000000000000005",
+                "backup-99999999999999999999",
+            ]
+        );
+        for name in &names[..2] {
+            crate::LsmStorage::open(root.join(name)).unwrap();
+        }
+    }
 
     #[test]
     fn ticks_that_passed_during_a_backup_are_counted_not_queued() {

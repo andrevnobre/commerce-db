@@ -66,6 +66,9 @@ pub trait FileSystem: Send + Sync + fmt::Debug {
     /// Removes a file.
     fn remove_file(&self, path: &Path) -> io::Result<()>;
 
+    /// Removes an empty directory. Fails if it holds anything.
+    fn remove_dir(&self, path: &Path) -> io::Result<()>;
+
     /// The names of the files in `dir`, in no particular order.
     fn list(&self, dir: &Path) -> io::Result<Vec<String>>;
 
@@ -263,6 +266,10 @@ impl FileSystem for RealFs {
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         fs::remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir(path)
     }
 
     fn list(&self, dir: &Path) -> io::Result<Vec<String>> {
