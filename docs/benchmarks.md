@@ -466,6 +466,45 @@ The Mac numbers came from `compare speed --mode warm --ops search`, with
 the catalog from `stack export`. `compare export` gives a different
 catalog and does not reproduce them.
 
+### Backups: what a writer waits for (#173)
+
+Machine: Apple M3 Pro, 36 GB, internal SSD, macOS 26.7.3. A writer thread
+writes small price updates for the whole run, while five backups are taken
+one after another, half a second apart. Each write is timed and counted as
+"during a backup" if it overlapped one. Medians of three runs each; the
+backup durations are the medians of all fifteen backups.
+
+```sh
+cargo run --release -p bench --example backup_pause -- --mib 64 --backups 5
+cargo run --release -p bench --example backup_pause -- --mib 256 --backups 5
+```
+
+| | 64 MiB (28 tables) | 256 MiB (124 tables) |
+|---|---|---|
+| backup, median | 54.2 ms | 108.6 ms |
+| writes outside a backup, p50 / max | 1.82 / 7.94 ms | 1.79 / 10.07 ms |
+| writes during a backup, count | 13 | 16 |
+| writes during a backup, p50 | 2.8 ms | 3.0 ms |
+| writes during a backup, max | 57.9 ms | 113.7 ms |
+
+The writes that wait are the ones that overlap a backup, and they wait for
+the whole backup: the writer, flush and manifest locks are held from the
+checkpoint to the end of the copy (`lsm/backup.rs`). The longest wait is
+about the length of one backup.
+
+Where the time goes, from one 256 MiB run with the phases timed (not kept in
+the code):
+
+- hard-linking the 124 tables: 85–91 ms;
+- copying the active log segment up to the checkpoint: 4–7 ms;
+- syncing the directories and writing the manifest: 6–11 ms.
+
+Linking is the cost, not copying. On this disk one `link` takes about 0.4 ms
+alone (124 links in 49 ms, timed in a loop with no storage around it), so
+the pause grows with the number of tables, which grows with the data (28
+tables at 64 MiB, 124 at 256 MiB). The design note that linking is "instant"
+was wrong for this file system.
+
 ## Tenants
 
 ### Neighbours, 2026-12-06 (#81)
