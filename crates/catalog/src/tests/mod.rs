@@ -1,3 +1,4 @@
+mod backup;
 mod behaviour;
 mod credentials;
 mod facets;
