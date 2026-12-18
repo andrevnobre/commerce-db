@@ -1,0 +1,271 @@
+//! Copies of the engine's backups in object storage, through the S3 API.
+//!
+//! A local backup is a directory (`storage::LsmStorage::backup_to`). Uploading
+//! it copies its files to a bucket, skipping every shared object the bucket
+//! already has. Tables and closed log segments never change and keep their
+//! names, so every backup that holds one holds the same bytes.
+//!
+//! Layout under the prefix:
+//!
+//! ```text
+//! <prefix>/objects/<file>                 shared: tables, closed log segments
+//! <prefix>/backups/<name>/<file>          per backup: the active log segment
+//!                                         and the manifest, which is last
+//! ```
+//!
+//! A backup in the bucket is finished once its manifest is there, as locally.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use futures::TryStreamExt;
+use object_store::path::Path as ObjectPath;
+use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
+
+/// What one upload sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Upload {
+    /// Shared objects sent, which the bucket did not have yet.
+    pub shared: usize,
+    /// Shared objects the bucket already had and were not sent again.
+    pub skipped: usize,
+    /// Per-backup files sent: the active log segment and the manifest.
+    pub per_backup: usize,
+    /// Bytes sent, shared and per-backup.
+    pub bytes: u64,
+}
+
+/// Why an upload failed.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Reading the local backup failed.
+    #[error("reading the local backup: {0}")]
+    Io(#[from] std::io::Error),
+    /// The object store refused a request.
+    #[error("object store: {0}")]
+    Store(#[from] object_store::Error),
+    /// The local directory is not a backup.
+    #[error("{0} is not a finished backup: it has no MANIFEST")]
+    NotFinished(String),
+}
+
+/// The result of an upload.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A bucket under a prefix, with the runtime its requests run on.
+pub struct Remote {
+    store: Arc<dyn ObjectStore>,
+    prefix: String,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Remote {
+    /// A remote on `store`, under `prefix` (without a trailing slash).
+    pub fn new(store: Arc<dyn ObjectStore>, prefix: &str) -> Result<Remote> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(Remote {
+            store,
+            prefix: prefix.trim_end_matches('/').to_owned(),
+            runtime,
+        })
+    }
+
+    /// Uploads the finished local backup in `backup` as `name`.
+    ///
+    /// The shared objects go first and the manifest last, so a backup without
+    /// a manifest in the bucket is unfinished, and nothing that is there is
+    /// missing a file.
+    pub fn upload(&self, name: &str, backup: &Path) -> Result<Upload> {
+        if !backup.join("MANIFEST").exists() {
+            return Err(Error::NotFinished(backup.display().to_string()));
+        }
+        let (shared, per_backup) = local_files(backup)?;
+        let objects = format!("{}/objects/", self.prefix);
+        let have = self.list(&objects)?;
+
+        let mut upload = Upload::default();
+        for file in &shared {
+            let key = format!("{objects}{file}");
+            if have.contains(&key) {
+                upload.skipped += 1;
+                continue;
+            }
+            upload.bytes += self.put(&key, &backup.join(file))?;
+            upload.shared += 1;
+        }
+        let under = format!("{}/backups/{name}/", self.prefix);
+        let mut last = None;
+        for file in &per_backup {
+            if file == "MANIFEST" {
+                last = Some(file);
+                continue;
+            }
+            upload.bytes += self.put(&format!("{under}{file}"), &backup.join(file))?;
+            upload.per_backup += 1;
+        }
+        if let Some(file) = last {
+            upload.bytes += self.put(&format!("{under}{file}"), &backup.join(file))?;
+            upload.per_backup += 1;
+        }
+        Ok(upload)
+    }
+
+    /// The object names under `prefix` in the bucket.
+    fn list(&self, prefix: &str) -> Result<HashSet<String>> {
+        let path = ObjectPath::from(prefix);
+        let store = Arc::clone(&self.store);
+        let names = self.runtime.block_on(async move {
+            store
+                .list(Some(&path))
+                .map_ok(|meta| meta.location.to_string())
+                .try_collect::<Vec<String>>()
+                .await
+        })?;
+        Ok(names.into_iter().collect())
+    }
+
+    /// Sends the file at `local` as `key`, and returns its size.
+    fn put(&self, key: &str, local: &Path) -> Result<u64> {
+        let data = Bytes::from(fs::read(local)?);
+        let len = data.len() as u64;
+        let location = ObjectPath::from(key);
+        let store = Arc::clone(&self.store);
+        self.runtime
+            .block_on(async move { store.put(&location, PutPayload::from(data)).await })?;
+        Ok(len)
+    }
+}
+
+/// The files of a local backup, as names relative to it: the shared ones,
+/// and the per-backup ones (the last log segment and the manifest). `LOCK`
+/// is not part of a backup and is skipped.
+fn local_files(backup: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let mut tables = Vec::new();
+    let mut segments = Vec::new();
+    for entry in fs::read_dir(backup)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() {
+            if name == "wal" {
+                for segment in fs::read_dir(backup.join("wal"))? {
+                    let segment = segment?.file_name().to_string_lossy().into_owned();
+                    if segment.ends_with(".wal") {
+                        segments.push(format!("wal/{segment}"));
+                    }
+                }
+            }
+        } else if name.ends_with(".sst") {
+            tables.push(name);
+        }
+    }
+    // Segments are named by their first sequence number, so they sort in log
+    // order. In a backup the last one is the active copy; the others are
+    // closed, and closed segments never change.
+    segments.sort();
+    let active = segments.pop();
+    let mut shared = tables;
+    shared.extend(segments);
+    let mut per_backup: Vec<String> = active.into_iter().collect();
+    per_backup.push("MANIFEST".to_owned());
+    Ok((shared, per_backup))
+}
+
+#[cfg(test)]
+mod tests {
+    use object_store::memory::InMemory;
+    use storage::{Dir, LsmOptions, LsmStorage, Storage, WriteBatch};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn options() -> LsmOptions {
+        LsmOptions {
+            memtable_size: 2048,
+            // Compaction would merge the tables this test wants to share.
+            l0_trigger: 1000,
+            background: false,
+            ..LsmOptions::default()
+        }
+    }
+
+    fn write(storage: &LsmStorage, from: usize, to: usize) {
+        for i in from..to {
+            let mut batch = WriteBatch::new();
+            batch.put(format!("k{i:03}"), format!("value {i}")).unwrap();
+            storage.write(batch).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_second_upload_sends_only_what_the_bucket_does_not_have() {
+        let tmp = TempDir::new().unwrap();
+        let storage = LsmStorage::open_with(&Dir::real(tmp.path().join("db")), options()).unwrap();
+        write(&storage, 0, 40);
+        storage.compact().unwrap();
+        let first = tmp.path().join("first");
+        storage.backup_to(&Dir::real(&first)).unwrap();
+        // New tables only: the first backup's tables stay live, so the second
+        // backup holds them too, and they must not be sent again.
+        write(&storage, 40, 80);
+        storage.flush().unwrap();
+        let second = tmp.path().join("second");
+        storage.backup_to(&Dir::real(&second)).unwrap();
+
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let remote = Remote::new(Arc::clone(&store), "prod").unwrap();
+
+        let a = remote.upload("first", &first).unwrap();
+        assert!(a.shared > 0, "the first upload sends its tables: {a:?}");
+        assert_eq!(a.skipped, 0);
+        assert_eq!(a.per_backup, 2, "the active log segment and the manifest");
+
+        let b = remote.upload("second", &second).unwrap();
+        assert!(
+            b.skipped > 0,
+            "tables the first backup sent are not sent again: {b:?}"
+        );
+        assert!(b.shared > 0, "tables written since are sent: {b:?}");
+
+        // The same backup again sends no shared object at all.
+        let again = remote.upload("first", &first).unwrap();
+        assert_eq!(again.shared, 0, "{again:?}");
+        assert_eq!(again.skipped, a.shared);
+
+        // What the bucket holds is the same bytes as the local copy.
+        let table = fs::read_dir(&first)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| name.ends_with(".sst"))
+            .unwrap();
+        let local = fs::read(first.join(&table)).unwrap();
+        let remote_bytes = remote.runtime.block_on(async {
+            store
+                .get(&ObjectPath::from(format!("prod/objects/{table}")))
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+        });
+        assert_eq!(remote_bytes.as_ref(), local.as_slice());
+    }
+
+    #[test]
+    fn a_directory_without_a_manifest_is_not_uploaded() {
+        let tmp = TempDir::new().unwrap();
+        fs::create_dir(tmp.path().join("half")).unwrap();
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let remote = Remote::new(Arc::clone(&store), "prod").unwrap();
+        let refused = remote.upload("half", &tmp.path().join("half"));
+        assert!(matches!(refused, Err(Error::NotFinished(_))), "{refused:?}");
+        let sent = remote
+            .runtime
+            .block_on(async { store.list(None).try_collect::<Vec<_>>().await.unwrap() });
+        assert!(sent.is_empty(), "nothing is sent for it");
+    }
+}
