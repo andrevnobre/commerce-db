@@ -90,6 +90,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
+pub use self::backup::{BackupSchedule, BackupStats};
 use self::compaction::Plan;
 use self::manifest::{Manifest, TableMeta};
 use self::memtable::Memtable;
@@ -335,6 +336,8 @@ struct Shared {
     /// closing.
     signal: Mutex<bool>,
     wake: Condvar,
+    /// What the scheduled backups have done, see [`BackupStats`].
+    backups: Mutex<BackupStats>,
     /// Why the storage stopped taking writes, after a failed flush or
     /// compaction.
     failed: Mutex<Option<String>>,
@@ -653,6 +656,7 @@ impl LsmStorage {
             signal: Mutex::new(false),
             wake: Condvar::new(),
             failed: Mutex::new(None),
+            backups: Mutex::new(BackupStats::default()),
         });
         let mut threads = Vec::new();
         if !options.background {

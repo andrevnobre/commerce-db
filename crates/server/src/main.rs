@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext]
+//! commerce-db [--dir PATH] --backup-dir PATH [--backup-every SECS]
 //! commerce-db restore --from BACKUP_DIR --to NEW_DIR
 //! ```
 //!
@@ -17,14 +18,15 @@
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use catalog::Catalog;
 use server::{Bootstrap, Service, bind};
 use shapes::{Budget, Engine};
-use storage::{LsmStorage, MemoryStorage, Storage};
+use storage::{BackupSchedule, Dir, LsmStorage, MemoryStorage, Storage};
 
 const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext] \
-                     [--answer-memory MIB]";
+                     [--answer-memory MIB] [--backup-dir PATH [--backup-every SECS]]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,6 +47,8 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let mut dir = None;
     let mut plaintext = false;
     let mut budget = Budget::default();
+    let mut backup_dir = None;
+    let mut backup_every = None;
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -69,12 +73,31 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                     .and_then(|mib| mib.checked_mul(1 << 20))
                     .ok_or_else(|| format!("--answer-memory: cannot read {mib:?} MiB"))?;
             }
+            // Scheduled backups go into this directory, one new directory each.
+            "--backup-dir" => backup_dir = Some(value()?),
+            "--backup-every" => {
+                let secs = value()?;
+                backup_every = Some(
+                    secs.parse::<u64>()
+                        .ok()
+                        .filter(|secs| *secs >= 1)
+                        .ok_or_else(|| format!("--backup-every: cannot read {secs:?} seconds"))?,
+                );
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
             }
             _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
         }
+    }
+    if backup_dir.is_some() && dir.is_none() {
+        return Err(format!(
+            "--backup-dir backs up a --dir, and there is none\n{USAGE}"
+        ));
+    }
+    if backup_every.is_some() && backup_dir.is_none() {
+        return Err(format!("--backup-every needs --backup-dir\n{USAGE}"));
     }
     if !listen.ip().is_loopback() && !plaintext {
         return Err(format!(
@@ -93,7 +116,20 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             service.serve(listener).await
         }
         Some(dir) => {
-            let storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
+            let mut storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
+            if let Some(root) = &backup_dir {
+                let every = Duration::from_secs(backup_every.unwrap_or(3600));
+                storage
+                    .schedule_backups(BackupSchedule {
+                        into: Dir::real(root),
+                        every,
+                    })
+                    .map_err(|error| format!("{root}: {error}"))?;
+                eprintln!(
+                    "commerce-db: backing up into {root} every {}s",
+                    every.as_secs()
+                );
+            }
             let service = start(storage, budget, token.as_deref())?;
             eprintln!("commerce-db: serving on {bound}, from {dir}");
             service.serve(listener).await
