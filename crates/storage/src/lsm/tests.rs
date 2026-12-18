@@ -1096,3 +1096,65 @@ fn a_restored_copy_changes_nothing_in_the_backup() {
         "the backup is what it was"
     );
 }
+
+#[test]
+fn scheduled_backups_open_and_stop_with_the_storage() {
+    let dir = TempDir::new().unwrap();
+    let mut storage = open_with(&dir, tiny(true));
+    let into = dir.path().join("backups");
+    storage
+        .schedule_backups(BackupSchedule {
+            into: Dir::real(&into),
+            every: Duration::from_millis(20),
+        })
+        .unwrap();
+    for i in 0..30 {
+        put_one(&storage, &format!("k{i:03}"));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while storage.backups().taken < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "no backups: {:?}",
+            storage.backups()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(storage.backups().last_error, None);
+    // A backup is finished once its MANIFEST is written, the last file. The
+    // one being copied right now has a directory but no MANIFEST yet.
+    let finished: Vec<String> = names(&into)
+        .into_iter()
+        .filter(|name| into.join(name).join("MANIFEST").exists())
+        .collect();
+    assert!(finished.len() >= 2, "{finished:?}");
+    assert!(finished.iter().all(|name| name.starts_with("backup-")));
+    // The newest finished backup opens, and holds a prefix of what was written.
+    let newest = LsmStorage::open(into.join(finished.last().unwrap())).unwrap();
+    assert!(all(&newest).len() <= 30);
+    // Dropping the storage stops the backup thread; this returns.
+    drop(storage);
+}
+
+#[test]
+fn a_tick_with_nothing_new_takes_no_backup() {
+    let dir = TempDir::new().unwrap();
+    let mut storage = open_with(&dir, tiny(true));
+    storage
+        .schedule_backups(BackupSchedule {
+            into: Dir::real(dir.path().join("backups")),
+            every: Duration::from_millis(10),
+        })
+        .unwrap();
+    put_one(&storage, "a");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while storage.backups().taken < 1 {
+        assert!(Instant::now() < deadline, "no backup was taken");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let before = storage.backups().taken;
+    // Many ticks pass with no write: none of them takes a backup.
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(storage.backups().taken, before);
+}
