@@ -268,6 +268,22 @@ impl<S: Storage> Catalog<S> {
         Ok(self.secret.get_or_init(|| secret).clone())
     }
 
+    /// Replaces the database's secret with a new one, so that a version
+    /// from before this call is refused rather than waited for. A restored
+    /// copy calls it before it serves anything: the original may have gone on
+    /// past the backup, and its versions must not be taken as the copy's.
+    pub fn renew_secret(&mut self) -> Result<()> {
+        self.write(Space::System, |tx| {
+            let secret = stored::DatabaseSecret {
+                k0: random()?,
+                k1: random()?,
+            };
+            tx.put(layout::database(), &secret)
+        })?;
+        self.secret.take();
+        Ok(())
+    }
+
     /// Applies `change` to the record of the tenant named `name`, under the
     /// system space's write lock, and stores it at the next config version
     /// if it changed.

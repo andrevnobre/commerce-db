@@ -73,6 +73,7 @@ mod compaction;
 mod manifest;
 mod memtable;
 mod merge;
+mod restore;
 
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -523,6 +524,16 @@ impl LsmStorage {
 
     /// [`open_in`](LsmStorage::open_in), with options.
     pub fn open_with(dir: &Dir, options: LsmOptions) -> Result<LsmStorage> {
+        Self::open_checked(dir, options, false)
+    }
+
+    /// Opens `dir`. A directory left by an unfinished restore is refused,
+    /// unless `finishing_restore` says this is that restore finishing.
+    pub(super) fn open_checked(
+        dir: &Dir,
+        options: LsmOptions,
+        finishing_restore: bool,
+    ) -> Result<LsmStorage> {
         if options.memtable_size == 0
             || options.max_frozen == 0
             || options.l0_trigger == 0
@@ -536,10 +547,18 @@ impl LsmStorage {
         let dir = dir.clone();
         dir.fs().create_dir_all(dir.path())?;
         let lock = lock(&dir)?;
+        let names = dir.fs().list(dir.path())?;
+        if !finishing_restore && names.iter().any(|name| name == restore::MARKER) {
+            return Err(Error::InvalidInput(format!(
+                "{} holds a restore that did not finish: delete it and restore again",
+                dir.path().display()
+            )));
+        }
         let manifest = match Manifest::load(&dir)? {
             Some(manifest) => manifest,
             None => {
                 refuse_log_storage(&dir)?;
+                refuse_unfinished(&names)?;
                 let manifest = Manifest::empty();
                 manifest.commit(&dir)?;
                 manifest
@@ -736,6 +755,23 @@ fn lock(dir: &Dir) -> Result<Box<dyn Lock>> {
             Error::Io(error)
         }
     })
+}
+
+/// Refuses a directory with files but no manifest. A new storage writes its
+/// manifest before anything else but its lock, so such a directory is a
+/// backup or a copy that did not finish: opening it would start an empty
+/// storage and replay its log without its tables.
+fn refuse_unfinished(names: &[String]) -> Result<()> {
+    if names
+        .iter()
+        .any(|name| name != "LOCK" && name != manifest::TEMPORARY && name != restore::MARKER)
+    {
+        return Err(Error::InvalidInput(
+            "the directory has files but no MANIFEST: it is an unfinished backup or copy"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a directory written by `LogStorage`: its log files sit at the

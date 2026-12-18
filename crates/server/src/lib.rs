@@ -37,6 +37,7 @@ mod convert;
 mod failure;
 mod quota;
 mod registration;
+pub mod restore;
 
 pub use audit::{Audit, AuditEntry, Stderr};
 pub use failure::error_detail;

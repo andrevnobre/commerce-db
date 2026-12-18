@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext]
+//! commerce-db restore --from BACKUP_DIR --to NEW_DIR
 //! ```
 //!
 //! Listens on 127.0.0.1:50051 by default. Without `--dir` the catalog lives
@@ -37,6 +38,9 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Vec<String>) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("restore") {
+        return server::restore::run(&args[1..]);
+    }
     let mut listen: SocketAddr = "127.0.0.1:50051".parse().expect("a valid address");
     let mut dir = None;
     let mut plaintext = false;
