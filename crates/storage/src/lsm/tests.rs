@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 use std::thread;
 
 use tempfile::TempDir;
@@ -946,16 +947,23 @@ fn backups_taken_under_writes_and_compactions_hold_exactly_what_came_before() {
     let dir = TempDir::new().unwrap();
     let storage = open_with(&dir, tiny(true));
     let written = Mutex::new(Vec::new());
+    let done = AtomicUsize::new(0);
     let taken = thread::scope(|scope| {
         scope.spawn(|| {
             for i in 0..400 {
                 let key = format!("k{i:04}");
                 let seq = put_one(&storage, &key);
                 written.lock().unwrap().push((seq, key));
+                done.fetch_add(1, Ordering::SeqCst);
             }
         });
         let mut taken = Vec::new();
         for n in 0..6 {
+            // Each backup is taken after the writer has moved on, so the
+            // backups see different moments whatever the machine's speed.
+            while done.load(Ordering::SeqCst) < (n + 1) * 60 {
+                thread::yield_now();
+            }
             let path = dir.path().join(format!("backup-{n}"));
             let seq = storage.backup_to(&Dir::real(&path)).unwrap();
             taken.push((path, seq));
