@@ -441,7 +441,17 @@ impl FileSystem for SimFs {
     fn list(&self, dir: &Path) -> io::Result<Vec<String>> {
         let mut state = self.state();
         state.alive()?;
-        Ok(state.dir(dir)?.entries.keys().cloned().collect())
+        // Like a real directory, a listing includes the subdirectories too.
+        let mut names: Vec<String> = state.dir(dir)?.entries.keys().cloned().collect();
+        names.extend(
+            state
+                .dirs
+                .keys()
+                .filter(|child| child.parent() == Some(dir))
+                .filter_map(|child| child.file_name())
+                .map(|name| name.to_string_lossy().into_owned()),
+        );
+        Ok(names)
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
