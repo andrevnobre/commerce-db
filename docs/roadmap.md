@@ -191,6 +191,16 @@ The first public number ([§17](design.md#17-benchmark-honesty)).
 - Probes across every surface, the same for both systems
 - Published distribution, including where this engine loses
 
+## M7 — Backup and restore
+
+**Done** on 2026-12-18 (#167–#174), released with the changelog entry for
+the next version. The engine takes backups of itself while it runs, on a
+schedule, keeps the last few, and restores one into a new directory with
+a new version secret. A backup is on the same disk as the engine and holds
+all its tenants; copies off the disk are not built ([design §13](design.md#backup-and-restore)).
+A write that overlaps a backup waits for it, about the length of the backup:
+58 ms at 64 MiB, 114 ms at 256 MiB ([benchmarks](benchmarks.md#backups-what-a-writer-waits-for-173)).
+
 ## Later
 
 Cart, replication across nodes and regions, edge, CDC ingest, an MCP adapter

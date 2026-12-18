@@ -1802,6 +1802,70 @@ storages (the rest of the catalog's tests run in memory, as before). And
 the key index no longer lives in memory: 13 MiB held for 2.2 million
 keys.
 
+### Backup and restore
+
+M7 ([#167](https://github.com/andrevnobre/commerce-db/issues/167)–[#174](https://github.com/andrevnobre/commerce-db/issues/174))
+added copies of one engine, taken while it runs, and a restore that starts
+a new one. Seven decisions, in the order they were taken:
+
+1. **A backup is a set of hard links plus a copy of the log.** The tables
+   never change, so a link to each one is a copy of it that no compaction
+   can break; the active log segment is copied only up to the length it had
+   at the checkpoint. Closed segments are linked. Measured (#173): a link
+   costs about 0.4 ms on APFS, so the pause grows with the number of tables.
+   The first design said "instant"; that was wrong.
+2. **The moment is taken under the writer, flush and manifest locks.** Those
+   are the locks flushes, compactions and writes already take, taken in one
+   fixed order. A write that overlaps a backup waits for the whole of it
+   (58 ms at 64 MiB, 114 ms at 256 MiB, on the reference machine,
+   [benchmarks](benchmarks.md#backups-what-a-writer-waits-for-173)). A
+   lock-free copy with a retry was the alternative, not built: its gain is
+   only the link time, which is the part to measure first.
+3. **The directory is finished last.** The `MANIFEST` is written after the
+   tables and the log, with their directory synced. A directory without one
+   is an unfinished backup: restore refuses it, and so does `open`, which
+   before #168 would have started an empty storage on it.
+4. **A restore is an offline command, and it copies.** `restore --from DIR
+   --to NEW_DIR`. The copy is made byte by byte, so the restored storage can
+   change its files without touching the backup. A `RESTORING` marker
+   refuses every ordinary open until the caller has finished with the
+   storage; only then it is removed.
+5. **A backup is the whole engine.** All tenants share one directory, so a
+   backup holds all of them. One tenant cannot be backed up or restored
+   alone: that needs the range delete the LSM does not have, the same gap
+   that blocks deleting a tenant.
+6. **Backups are scheduled by the engine, one at a time.** A thread takes
+   one every interval (default one hour). A tick that passes while a backup
+   runs is counted as skipped, not queued. A tick with nothing written since
+   the last backup takes none. The last `keep` finished backups are kept
+   (default 7). Pruning deletes a backup's `MANIFEST` first and syncs the
+   directory before deleting the rest: directory changes are not ordered on
+   disk unless synced, and a crash could otherwise leave a finished-looking
+   copy with a table missing. The fault sweep found that case.
+7. **Testing is by sweeps and by real disk.** Each of backup, restore and
+   pruning is cut off after 0, 1, 2 … changes on the simulated disk, and
+   after each cut the source must be whole and every finished copy must hold
+   exactly what it should. A real-disk test runs in the workspace's CI: a
+   backup taken during writes and compactions, restored and compared product
+   by product. The sweeps also found that the simulated disk did not list
+   subdirectories, so pruning never saw the backups.
+
+Two more changes came with the restore. The restored copy gets a new
+version secret (§14), so the original's versions are refused rather than
+waited for. And `open` refuses a directory that has files but no `MANIFEST`.
+
+**What a backup is not.** It is on the same disk as the engine, so losing
+that disk loses the backup too. It is not off-site: copies to another place
+are a later decision (D1 deferred them). It is not point-in-time: a backup
+holds one moment, and there is no log shipping to reach a later one. It is
+not per tenant (decision 5). It is not replicated.
+
+**Open.** Off-site copies. Per-tenant backup, which waits for range delete.
+Shortening the lock time, by linking fewer tables under the lock or by
+retrying when a table disappears. A deterministic test of a compaction that
+runs in the middle of a backup: today the real-disk test checks it with real
+threads, and the sweeps only compact before a backup.
+
 ### Where "from scratch" stops
 
 From scratch, because these are the subject of the project:
