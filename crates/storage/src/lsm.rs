@@ -68,6 +68,7 @@
 //! The decisions are in `docs/design.md` §13, *The LSM storage* and
 //! *Compaction*.
 
+mod backup;
 mod compaction;
 mod manifest;
 mod memtable;

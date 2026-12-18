@@ -26,6 +26,7 @@
 //! from corruption, and what an interrupted rewrite leaves behind. The
 //! reasoning behind each choice is in `docs/design.md` §13.
 
+mod backup;
 mod compaction;
 pub(crate) mod crc32c;
 mod record;
