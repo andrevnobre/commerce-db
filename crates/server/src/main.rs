@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext]
-//! commerce-db [--dir PATH] --backup-dir PATH [--backup-every SECS]
+//! commerce-db [--dir PATH] --backup-dir PATH [--backup-every SECS] [--backup-keep N]
 //! commerce-db restore --from BACKUP_DIR --to NEW_DIR
 //! ```
 //!
@@ -26,7 +26,10 @@ use shapes::{Budget, Engine};
 use storage::{BackupSchedule, Dir, LsmStorage, MemoryStorage, Storage};
 
 const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext] \
-                     [--answer-memory MIB] [--backup-dir PATH [--backup-every SECS]]";
+                     [--answer-memory MIB] [--backup-dir PATH [--backup-every SECS] [--backup-keep N]]";
+
+/// How many scheduled backups are kept when `--backup-keep` is not given.
+const DEFAULT_BACKUPS_KEPT: usize = 7;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -49,6 +52,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let mut budget = Budget::default();
     let mut backup_dir = None;
     let mut backup_every = None;
+    let mut backup_keep = None;
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -84,6 +88,16 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                         .ok_or_else(|| format!("--backup-every: cannot read {secs:?} seconds"))?,
                 );
             }
+            "--backup-keep" => {
+                let count = value()?;
+                backup_keep = Some(
+                    count
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|count| *count >= 1)
+                        .ok_or_else(|| format!("--backup-keep: cannot read {count:?} backups"))?,
+                );
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -98,6 +112,9 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     }
     if backup_every.is_some() && backup_dir.is_none() {
         return Err(format!("--backup-every needs --backup-dir\n{USAGE}"));
+    }
+    if backup_keep.is_some() && backup_dir.is_none() {
+        return Err(format!("--backup-keep needs --backup-dir\n{USAGE}"));
     }
     if !listen.ip().is_loopback() && !plaintext {
         return Err(format!(
@@ -123,6 +140,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                     .schedule_backups(BackupSchedule {
                         into: Dir::real(root),
                         every,
+                        keep: backup_keep.unwrap_or(DEFAULT_BACKUPS_KEPT),
                     })
                     .map_err(|error| format!("{root}: {error}"))?;
                 eprintln!(

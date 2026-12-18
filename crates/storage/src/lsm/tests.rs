@@ -1106,6 +1106,7 @@ fn scheduled_backups_open_and_stop_with_the_storage() {
         .schedule_backups(BackupSchedule {
             into: Dir::real(&into),
             every: Duration::from_millis(20),
+            keep: 100,
         })
         .unwrap();
     for i in 0..30 {
@@ -1145,6 +1146,7 @@ fn a_tick_with_nothing_new_takes_no_backup() {
         .schedule_backups(BackupSchedule {
             into: Dir::real(dir.path().join("backups")),
             every: Duration::from_millis(10),
+            keep: 100,
         })
         .unwrap();
     put_one(&storage, "a");
