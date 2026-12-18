@@ -4,6 +4,40 @@ Releases mark milestones of the [roadmap](docs/roadmap.md). Until 1.0
 every release may change the wire protocol, the storage format and the
 SDKs without notice: nothing here is for production yet.
 
+## v0.8.0 — Backup and restore — 2026-12-18
+
+M7: the engine can copy itself while it runs, on a schedule, keep the
+newest copies, and restore one into a new directory. A backup is on the
+same disk and holds every tenant. Copies off the machine are not built
+yet ([design §13](docs/design.md#backup-and-restore)).
+
+- `commerce-db --backup-dir PATH [--backup-every SECS] [--backup-keep N]`
+  takes a backup every interval (default one hour) into a new directory
+  per backup, and keeps the newest N (default 7). A tick with nothing
+  written since the last backup takes none. Ticks that pass while a
+  backup runs are skipped, not queued (#169, #170).
+- `commerce-db restore --from BACKUP_DIR --to NEW_DIR` starts a new
+  database from a backup. The copy gets a new version secret, so clients
+  refuse versions from the original after the backup. The destination
+  must not exist; a failed restore leaves it to delete (#168).
+- A backup holds a single moment: the writes that returned before it
+  started, and no later ones. Writes that overlap a backup wait for it,
+  about its length: 58 ms at 64 MiB and 114 ms at 256 MiB on the reference
+  machine. Linking the tables is most of that, and it grows with their
+  number ([benchmarks](docs/benchmarks.md#backups-what-a-writer-waits-for-173)) (#167, #173).
+- Checked on a simulated disk that is cut off after every step of a
+  backup, a restore and a prune, and on a real disk in CI, where a
+  backup taken during writes and compactions restores to exactly the
+  writes before it (#171, #172).
+
+**Changed behaviour.** `open` refuses a directory that has files but no
+`MANIFEST`, which is what an unfinished backup looks like; before, it
+started an empty storage in it. No data format changed: a directory
+written by v0.7.0 opens as before.
+
+**Not built.** Copies off the disk, per-tenant backup, point-in-time
+recovery, replication.
+
 ## v0.7.0 — 2026-12-11
 
 Three of the losses the comparison published (v0.6.0) are closed,
