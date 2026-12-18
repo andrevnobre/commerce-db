@@ -209,7 +209,7 @@ impl Shared {
 /// newer than every finished one is left: it may be a copy in progress.
 ///
 /// Returns how many backups were deleted.
-fn prune(root: &Dir, keep: usize) -> Result<u64> {
+pub(super) fn prune(root: &Dir, keep: usize) -> Result<u64> {
     let mut names: Vec<String> = root
         .fs()
         .list(root.path())?
@@ -252,6 +252,11 @@ fn remove_backup(dir: &Dir) -> Result<()> {
     let names = dir.fs().list(dir.path())?;
     if names.iter().any(|name| name == "MANIFEST") {
         dir.fs().remove_file(&dir.join("MANIFEST"))?;
+        // Durable before anything else goes: removals are not ordered on
+        // disk unless synced, so without this a crash could keep a table's
+        // removal and lose the manifest's, leaving a finished-looking copy
+        // with a table missing.
+        dir.sync()?;
     }
     for name in names
         .iter()

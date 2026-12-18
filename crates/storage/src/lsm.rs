@@ -1623,6 +1623,8 @@ impl Snapshot for LsmSnapshot {
 }
 
 #[cfg(test)]
+mod backup_tests;
+#[cfg(test)]
 mod sim_tests;
 #[cfg(test)]
 mod tests;
