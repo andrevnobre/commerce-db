@@ -40,10 +40,12 @@ changed, and the kept answers it dropped before it was acknowledged.*
 > machine by one script, its losses published beside its wins. See the
 > [roadmap](docs/roadmap.md).
 >
-> **Not built yet:** it runs on a single node, with no replication and no
-> backup. Acknowledged writes survive a crash (they are synced to disk
-> first), but not the loss of that disk. Ingest from an existing
-> database (CDC) is not built either.
+> **Not built yet:** it runs on a single node, with no replication. It
+> can take backups of the whole engine, on the same disk only: a backup
+> does not survive the loss of that disk, and nothing copies one off the
+> machine (see [design §13](docs/design.md#backup-and-restore)). Acknowledged
+> writes survive a crash (they are synced to disk first). Ingest from an
+> existing database (CDC) is not built either.
 
 ## The problem
 
