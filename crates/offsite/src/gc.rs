@@ -15,9 +15,13 @@
 //! so it is left alone. This assumes one uploader per prefix at a time.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use futures::TryStreamExt;
 use object_store::ObjectStoreExt;
 use object_store::path::Path as ObjectPath;
 
@@ -113,12 +117,30 @@ impl Remote {
     }
 
     /// The bytes of the object at `key`.
-    fn get_bytes(&self, key: &str) -> Result<Bytes> {
+    pub(crate) fn get_bytes(&self, key: &str) -> Result<Bytes> {
         let location = ObjectPath::from(key);
         let store = Arc::clone(&self.store);
         Ok(self
             .runtime
             .block_on(async move { store.get(&location).await?.bytes().await })?)
+    }
+
+    /// Writes the object at `key` to the file `local`, in chunks, so a large
+    /// table is never held in memory whole.
+    pub(crate) fn get_to(&self, key: &str, local: &Path) -> Result<()> {
+        if let Some(parent) = local.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let location = ObjectPath::from(key);
+        let store = Arc::clone(&self.store);
+        let mut file = fs::File::create(local)?;
+        self.runtime.block_on(async move {
+            let mut chunks = store.get(&location).await?.into_stream();
+            while let Some(chunk) = chunks.try_next().await? {
+                file.write_all(&chunk)?;
+            }
+            Ok::<(), Error>(())
+        })
     }
 
     /// Deletes the object at `key`. An object already gone is not an error,
