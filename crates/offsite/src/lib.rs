@@ -145,17 +145,69 @@ impl Remote {
     /// credentials and the region come from the standard AWS environment
     /// variables, and never from the URL.
     pub fn from_url(url: &str) -> Result<Remote> {
-        let rest = url
-            .strip_prefix("s3://")
-            .ok_or_else(|| Error::Url(url.to_owned()))?;
-        let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
-        if bucket.is_empty() {
-            return Err(Error::Url(url.to_owned()));
-        }
+        let (bucket, prefix) = split_url(url)?;
+        Remote::from_bucket(bucket, prefix)
+    }
+
+    /// A remote on `bucket` under `prefix`, with the AWS environment settings.
+    fn from_bucket(bucket: &str, prefix: &str) -> Result<Remote> {
         let store = object_store::aws::AmazonS3Builder::from_env()
             .with_bucket_name(bucket)
             .build()?;
         Remote::new(Arc::new(store), prefix)
+    }
+
+    /// Downloads the finished backup at `url`, an `s3://bucket/prefix/NAME`
+    /// URL, into `into`, which must not exist. Nothing is written if the
+    /// backup has no manifest in the bucket. The download is complete only
+    /// when `into` has its manifest, which is written last.
+    pub fn download_url(url: &str, into: &Path) -> Result<()> {
+        let (bucket, path) = split_url(url)?;
+        let (prefix, name) = match path.rsplit_once('/') {
+            Some((prefix, name)) => (prefix, name),
+            None => ("", path),
+        };
+        if name.is_empty() {
+            return Err(Error::Url(url.to_owned()));
+        }
+        Remote::from_bucket(bucket, prefix)?.download(name, into)
+    }
+
+    /// Downloads the backup `name` into `into`, which must not exist: the
+    /// shared objects it references, then its own files, then the manifest.
+    pub fn download(&self, name: &str, into: &Path) -> Result<()> {
+        if into.exists() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} already exists", into.display()),
+            )));
+        }
+        let under = format!("{}/backups/{name}/", self.prefix);
+        let files = self.list(&under)?;
+        if !files.contains(&format!("{under}MANIFEST")) {
+            return Err(Error::NotFinished(name.to_owned()));
+        }
+        if !files.contains(&format!("{under}REFERENCES")) {
+            return Err(Error::MissingReferences(name.to_owned()));
+        }
+        let references = self.get_bytes(&format!("{under}REFERENCES"))?;
+        let references = String::from_utf8_lossy(&references).into_owned();
+
+        fs::create_dir(into)?;
+        for key in &files {
+            let Some(file) = key.strip_prefix(&under) else {
+                continue;
+            };
+            if file != "MANIFEST" && file != "REFERENCES" {
+                self.get_to(key, &into.join(file))?;
+            }
+        }
+        for file in references.lines().filter(|l| !l.is_empty()) {
+            self.get_to(&format!("{}/objects/{file}", self.prefix), &into.join(file))?;
+        }
+        // The manifest last: the copy is finished only once it is there.
+        self.get_to(&format!("{under}MANIFEST"), &into.join("MANIFEST"))?;
+        Ok(())
     }
 
     /// Brings the bucket up to date with the finished backups in `root`, and
@@ -228,6 +280,18 @@ impl Remote {
             .block_on(async move { store.put(&location, PutPayload::from(data)).await })?;
         Ok(len)
     }
+}
+
+/// The bucket and the path of an `s3://bucket/path` URL.
+fn split_url(url: &str) -> Result<(&str, &str)> {
+    let rest = url
+        .strip_prefix("s3://")
+        .ok_or_else(|| Error::Url(url.to_owned()))?;
+    let (bucket, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if bucket.is_empty() {
+        return Err(Error::Url(url.to_owned()));
+    }
+    Ok((bucket, path.trim_end_matches('/')))
 }
 
 /// The files of a local backup, as names relative to it: the shared ones,
@@ -390,6 +454,91 @@ mod tests {
             Err(Error::Url(_))
         ));
         assert!(Remote::from_url("s3://bucket/prefix").is_ok());
+    }
+
+    /// Every file under `root`, with its contents, by relative name.
+    fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let name = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    out.insert(name, fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_download_is_the_same_backup_and_opens_with_its_data() {
+        let tmp = TempDir::new().unwrap();
+        let storage = LsmStorage::open_with(&Dir::real(tmp.path().join("db")), options()).unwrap();
+        write(&storage, 0, 40);
+        storage.compact().unwrap();
+        write(&storage, 40, 50);
+        let local = tmp.path().join("backup");
+        storage.backup_to(&Dir::real(&local)).unwrap();
+
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let remote = Remote::new(Arc::clone(&store), "prod").unwrap();
+        let name = "backup-00000000000000000050";
+        remote.upload(name, &local).unwrap();
+
+        let into = tmp.path().join("downloaded");
+        remote.download(name, &into).unwrap();
+        assert_eq!(tree(&into), tree(&local), "the same files, byte for byte");
+
+        let copy = LsmStorage::open(&into).unwrap();
+        use storage::Storage as _;
+        assert_eq!(copy.get(b"k045").unwrap().unwrap().as_ref(), b"value 45");
+    }
+
+    #[test]
+    fn an_unfinished_backup_in_the_bucket_is_refused_and_nothing_is_written() {
+        let tmp = TempDir::new().unwrap();
+        let storage = LsmStorage::open_with(&Dir::real(tmp.path().join("db")), options()).unwrap();
+        write(&storage, 0, 10);
+        let local = tmp.path().join("backup");
+        storage.backup_to(&Dir::real(&local)).unwrap();
+
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let remote = Remote::new(Arc::clone(&store), "prod").unwrap();
+        let name = "backup-00000000000000000010";
+        remote.upload(name, &local).unwrap();
+        remote
+            .runtime
+            .block_on(store.delete(&ObjectPath::from(format!("prod/backups/{name}/MANIFEST"))))
+            .unwrap();
+
+        let into = tmp.path().join("downloaded");
+        let refused = remote.download(name, &into);
+        assert!(matches!(refused, Err(Error::NotFinished(_))), "{refused:?}");
+        assert!(!into.exists(), "nothing is written for it");
+    }
+
+    #[test]
+    fn s3_urls_split_into_bucket_and_path() {
+        assert_eq!(
+            split_url("s3://bucket/a/b/backup-1").unwrap(),
+            ("bucket", "a/b/backup-1")
+        );
+        assert_eq!(split_url("s3://bucket").unwrap(), ("bucket", ""));
+        assert!(split_url("s3:///a").is_err());
+        assert!(split_url("https://bucket/a").is_err());
+        // A URL without a backup name is refused before any request is made.
+        assert!(matches!(
+            Remote::download_url("s3://bucket/", Path::new("/unused")),
+            Err(Error::Url(_))
+        ));
     }
 
     #[test]
