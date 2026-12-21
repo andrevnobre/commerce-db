@@ -9,11 +9,17 @@
 //!
 //! ```text
 //! <prefix>/objects/<file>                 shared: tables, closed log segments
+//! <prefix>/backups/<name>/REFERENCES      the shared files this backup holds
 //! <prefix>/backups/<name>/<file>          per backup: the active log segment
 //!                                         and the manifest, which is last
 //! ```
 //!
 //! A backup in the bucket is finished once its manifest is there, as locally.
+//! [`Remote::collect`] deletes what the kept backups do not reference.
+
+mod gc;
+
+pub use gc::Collection;
 
 use std::collections::HashSet;
 use std::fs;
@@ -50,6 +56,10 @@ pub enum Error {
     /// The local directory is not a backup.
     #[error("{0} is not a finished backup: it has no MANIFEST")]
     NotFinished(String),
+    /// A backup kept in the bucket has no reference list, so the objects it
+    /// needs cannot be known. Nothing is deleted.
+    #[error("backup {0} in the bucket has no REFERENCES; nothing was deleted")]
+    MissingReferences(String),
 }
 
 /// The result of an upload.
@@ -86,6 +96,7 @@ impl Remote {
         }
         let (shared, per_backup) = local_files(backup)?;
         let objects = format!("{}/objects/", self.prefix);
+        let under = format!("{}/backups/{name}/", self.prefix);
         let have = self.list(&objects)?;
 
         let mut upload = Upload::default();
@@ -98,7 +109,10 @@ impl Remote {
             upload.bytes += self.put(&key, &backup.join(file))?;
             upload.shared += 1;
         }
-        let under = format!("{}/backups/{name}/", self.prefix);
+        // Written before the log segment and the manifest, so a finished
+        // backup in the bucket always has its list.
+        let references: String = shared.iter().map(|file| format!("{file}\n")).collect();
+        upload.bytes += self.put_bytes(&format!("{under}REFERENCES"), Bytes::from(references))?;
         let mut last = None;
         for file in &per_backup {
             if file == "MANIFEST" {
@@ -116,7 +130,7 @@ impl Remote {
     }
 
     /// The object names under `prefix` in the bucket.
-    fn list(&self, prefix: &str) -> Result<HashSet<String>> {
+    pub(crate) fn list(&self, prefix: &str) -> Result<HashSet<String>> {
         let path = ObjectPath::from(prefix);
         let store = Arc::clone(&self.store);
         let names = self.runtime.block_on(async move {
@@ -131,7 +145,11 @@ impl Remote {
 
     /// Sends the file at `local` as `key`, and returns its size.
     fn put(&self, key: &str, local: &Path) -> Result<u64> {
-        let data = Bytes::from(fs::read(local)?);
+        self.put_bytes(key, Bytes::from(fs::read(local)?))
+    }
+
+    /// Sends `data` as `key`, and returns its size.
+    fn put_bytes(&self, key: &str, data: Bytes) -> Result<u64> {
         let len = data.len() as u64;
         let location = ObjectPath::from(key);
         let store = Arc::clone(&self.store);
