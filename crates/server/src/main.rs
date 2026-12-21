@@ -3,12 +3,18 @@
 //! ```text
 //! commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext]
 //! commerce-db [--dir PATH] --backup-dir PATH [--backup-every SECS] [--backup-keep N]
+//!             [--backup-store s3://BUCKET/PREFIX]
 //! commerce-db restore --from BACKUP_DIR --to NEW_DIR
 //! ```
 //!
 //! Listens on 127.0.0.1:50051 by default. Without `--dir` the catalog lives
 //! in memory and is lost on exit; with it, in an LSM storage in `PATH`. A
 //! directory written by v0.2.0 is refused: load its data again.
+//!
+//! With `--backup-store`, each scheduled backup is also uploaded to that S3
+//! bucket and prefix, and the bucket keeps the same number of backups. The
+//! credentials and the region come from the standard AWS environment
+//! variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
 //!
 //! Every call needs a credential. On a server with none yet, the first —
 //! admin over every tenant — is `COMMERCEDB_TOKEN` if set (at least 32
@@ -18,15 +24,17 @@
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use catalog::Catalog;
 use server::{Bootstrap, Service, bind};
 use shapes::{Budget, Engine};
-use storage::{BackupSchedule, Dir, LsmStorage, MemoryStorage, Storage};
+use storage::{AfterTick, BackupSchedule, Dir, LsmStorage, MemoryStorage, Storage};
 
 const USAGE: &str = "usage: commerce-db [--listen ADDR] [--dir PATH] [--allow-plaintext] \
-                     [--answer-memory MIB] [--backup-dir PATH [--backup-every SECS] [--backup-keep N]]";
+                     [--answer-memory MIB] [--backup-dir PATH [--backup-every SECS] [--backup-keep N] \
+                     [--backup-store s3://BUCKET/PREFIX]]";
 
 /// How many scheduled backups are kept when `--backup-keep` is not given.
 const DEFAULT_BACKUPS_KEPT: usize = 7;
@@ -53,6 +61,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     let mut backup_dir = None;
     let mut backup_every = None;
     let mut backup_keep = None;
+    let mut backup_store = None;
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let mut value = || {
@@ -88,6 +97,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
                         .ok_or_else(|| format!("--backup-every: cannot read {secs:?} seconds"))?,
                 );
             }
+            "--backup-store" => backup_store = Some(value()?),
             "--backup-keep" => {
                 let count = value()?;
                 backup_keep = Some(
@@ -116,6 +126,9 @@ async fn run(args: Vec<String>) -> Result<(), String> {
     if backup_keep.is_some() && backup_dir.is_none() {
         return Err(format!("--backup-keep needs --backup-dir\n{USAGE}"));
     }
+    if backup_store.is_some() && backup_dir.is_none() {
+        return Err(format!("--backup-store needs --backup-dir\n{USAGE}"));
+    }
     if !listen.ip().is_loopback() && !plaintext {
         return Err(format!(
             "{listen} is not a loopback address: credentials would cross the network \
@@ -136,11 +149,17 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             let mut storage = LsmStorage::open(&dir).map_err(|error| format!("{dir}: {error}"))?;
             if let Some(root) = &backup_dir {
                 let every = Duration::from_secs(backup_every.unwrap_or(3600));
+                let keep = backup_keep.unwrap_or(DEFAULT_BACKUPS_KEPT);
+                let after_tick = match &backup_store {
+                    None => None,
+                    Some(url) => Some(upload_hook(url, keep)?),
+                };
                 storage
                     .schedule_backups(BackupSchedule {
                         into: Dir::real(root),
                         every,
-                        keep: backup_keep.unwrap_or(DEFAULT_BACKUPS_KEPT),
+                        keep,
+                        after_tick,
                     })
                     .map_err(|error| format!("{root}: {error}"))?;
                 eprintln!(
@@ -154,6 +173,18 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         }
     };
     served.map_err(|error| error.to_string())
+}
+
+/// What runs after each scheduled backup: uploads the finished local backups
+/// the bucket lacks, and keeps `keep` of them there.
+fn upload_hook(url: &str, keep: usize) -> Result<AfterTick, String> {
+    let remote = offsite::Remote::from_url(url).map_err(|error| format!("{url}: {error}"))?;
+    Ok(Arc::new(move |root: &Dir| {
+        remote
+            .sync(root.path(), keep)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }))
 }
 
 /// A service on `storage`, with its first credential made if it has none.

@@ -48,8 +48,8 @@ pub use bytes::Bytes;
 pub use error::{Error, Result};
 pub use log_storage::{LogSnapshot, LogStorage, SegmentStats};
 pub use lsm::{
-    BackupSchedule, BackupStats, LsmOptions, LsmSnapshot, LsmStats, LsmStorage, StallStats,
-    Thresholds,
+    AfterTick, BackupSchedule, BackupStats, LsmOptions, LsmSnapshot, LsmStats, LsmStorage,
+    StallStats, Thresholds,
 };
 pub use memory::{MemorySnapshot, MemoryStorage};
 pub use pending::{Link, Pending};

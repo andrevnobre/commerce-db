@@ -2292,6 +2292,7 @@ dependencies = [
  "catalog",
  "define",
  "measure",
+ "offsite",
  "prost",
  "prost-types",
  "protox",
