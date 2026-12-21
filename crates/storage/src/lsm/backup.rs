@@ -24,7 +24,8 @@
 //! never overlaps the one before it. A tick that passes while a backup is
 //! running is counted as skipped, not queued.
 
-use std::sync::PoisonError;
+use std::fmt;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::lsm::manifest::Manifest;
@@ -33,8 +34,12 @@ use crate::{Result, SeqNo};
 
 use super::{LsmStorage, Shared, Writer, poisoned};
 
+/// What runs after each tick of a backup schedule, with the directory that
+/// holds the backups. An error is recorded in `BackupStats::last_error`.
+pub type AfterTick = Arc<dyn Fn(&Dir) -> std::result::Result<(), String> + Send + Sync>;
+
 /// Where and how often the storage backs itself up.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BackupSchedule {
     /// The directory that holds the backups. Each one is a new directory in
     /// it, named by its last sequence number. It must exist.
@@ -44,6 +49,21 @@ pub struct BackupSchedule {
     /// How many finished backups are kept. The older ones are deleted, but
     /// only once a new backup is complete. At least one.
     pub keep: usize,
+    /// Runs after every tick, once its backup (if any) and the pruning are
+    /// done, including ticks that took no backup. So a failure is retried on
+    /// the next tick. The storage does not interpret what it does.
+    pub after_tick: Option<AfterTick>,
+}
+
+impl fmt::Debug for BackupSchedule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupSchedule")
+            .field("into", &self.into.path())
+            .field("every", &self.every)
+            .field("keep", &self.keep)
+            .field("after_tick", &self.after_tick.as_ref().map(|_| "fn"))
+            .finish()
+    }
 }
 
 /// What the scheduled backups have done so far.
@@ -151,12 +171,17 @@ impl Shared {
             }
             let outcome = self.take_scheduled(&schedule.into);
             let taken = matches!(outcome, Ok(Some(_)));
+            let mut ok = outcome.is_ok();
             self.record(outcome);
             if taken {
                 // Only after the new backup is complete, and without the
                 // locks: deleting files should not hold up writers.
                 let pruned = prune(&schedule.into, schedule.keep.max(1));
-                self.record_pruned(pruned);
+                ok &= self.record_pruned(pruned);
+            }
+            if let Some(after) = &schedule.after_tick {
+                let shipped = after(&schedule.into);
+                self.record_after_tick(ok, shipped);
             }
             let (next, skipped) = next_tick(tick, schedule.every, Instant::now());
             self.backups
@@ -182,11 +207,30 @@ impl Shared {
             .map(Some)
     }
 
-    fn record_pruned(&self, outcome: Result<u64>) {
+    /// Records the prune of a tick, and says whether it succeeded.
+    fn record_pruned(&self, outcome: Result<u64>) -> bool {
         let mut stats = self.backups.lock().unwrap_or_else(PoisonError::into_inner);
         match outcome {
-            Ok(count) => stats.pruned += count,
-            Err(error) => stats.last_error = Some(error.to_string()),
+            Ok(count) => {
+                stats.pruned += count;
+                true
+            }
+            Err(error) => {
+                stats.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    /// Records the `after_tick` of a tick. `last_error` holds the most recent
+    /// failure: a failed hook sets it, and a successful one clears it only if
+    /// the backup and the prune of the same tick did not fail.
+    fn record_after_tick(&self, ok: bool, shipped: std::result::Result<(), String>) {
+        let mut stats = self.backups.lock().unwrap_or_else(PoisonError::into_inner);
+        match shipped {
+            Err(error) => stats.last_error = Some(error),
+            Ok(()) if ok => stats.last_error = None,
+            Ok(()) => {}
         }
     }
 

@@ -90,7 +90,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-pub use self::backup::{BackupSchedule, BackupStats};
+pub use self::backup::{AfterTick, BackupSchedule, BackupStats};
 use self::compaction::Plan;
 use self::manifest::{Manifest, TableMeta};
 use self::memtable::Memtable;

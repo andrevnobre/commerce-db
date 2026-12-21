@@ -60,6 +60,18 @@ pub enum Error {
     /// needs cannot be known. Nothing is deleted.
     #[error("backup {0} in the bucket has no REFERENCES; nothing was deleted")]
     MissingReferences(String),
+    /// The URL is not `s3://bucket/prefix`.
+    #[error("not an s3:// URL with a bucket: {0}")]
+    Url(String),
+}
+
+/// What a sync did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sync {
+    /// Local backups uploaded, newer than the newest one in the bucket.
+    pub uploaded: usize,
+    /// What the collection after the uploads deleted.
+    pub collected: Collection,
 }
 
 /// The result of an upload.
@@ -127,6 +139,65 @@ impl Remote {
             upload.per_backup += 1;
         }
         Ok(upload)
+    }
+
+    /// A remote on the bucket and prefix of an `s3://bucket/prefix` URL. The
+    /// credentials and the region come from the standard AWS environment
+    /// variables, and never from the URL.
+    pub fn from_url(url: &str) -> Result<Remote> {
+        let rest = url
+            .strip_prefix("s3://")
+            .ok_or_else(|| Error::Url(url.to_owned()))?;
+        let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+        if bucket.is_empty() {
+            return Err(Error::Url(url.to_owned()));
+        }
+        let store = object_store::aws::AmazonS3Builder::from_env()
+            .with_bucket_name(bucket)
+            .build()?;
+        Remote::new(Arc::new(store), prefix)
+    }
+
+    /// Brings the bucket up to date with the finished backups in `root`, and
+    /// keeps the newest `keep` of them there.
+    ///
+    /// Only local backups newer than the newest finished one in the bucket
+    /// are sent. An older one would be deleted again by the collection, which
+    /// keeps the newest `keep`, and sent again by the next sync. A backup whose
+    /// send failed stays newer than the bucket's newest one until a later
+    /// backup is sent, so the next sync retries it.
+    pub fn sync(&self, root: &Path, keep: usize) -> Result<Sync> {
+        let under = format!("{}/backups/", self.prefix);
+        let newest = self
+            .list(&under)?
+            .iter()
+            .filter_map(|key| {
+                let name = key.strip_prefix(&under)?.strip_suffix("/MANIFEST")?;
+                Some(name.to_owned())
+            })
+            .max();
+        let mut local: Vec<String> = Vec::new();
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("backup-") && entry.path().join("MANIFEST").exists() {
+                local.push(name);
+            }
+        }
+        local.sort();
+        let mut uploaded = 0;
+        for name in local {
+            if newest.as_ref().is_some_and(|newest| name <= *newest) {
+                continue;
+            }
+            self.upload(&name, &root.join(&name))?;
+            uploaded += 1;
+        }
+        let collected = self.collect(keep)?;
+        Ok(Sync {
+            uploaded,
+            collected,
+        })
     }
 
     /// The object names under `prefix` in the bucket.
@@ -271,6 +342,54 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(remote_bytes.as_ref(), local.as_slice());
+    }
+
+    #[test]
+    fn sync_sends_what_is_newer_than_the_bucket_and_keeps_the_newest() {
+        let tmp = TempDir::new().unwrap();
+        let storage = LsmStorage::open_with(&Dir::real(tmp.path().join("db")), options()).unwrap();
+        let root = tmp.path().join("backups");
+        fs::create_dir(&root).unwrap();
+        for i in 0..3 {
+            write(&storage, i * 10, i * 10 + 10);
+            let name = format!("backup-{:020}", i + 1);
+            storage.backup_to(&Dir::real(root.join(&name))).unwrap();
+        }
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let remote = Remote::new(Arc::clone(&store), "prod").unwrap();
+        remote
+            .upload(
+                &format!("backup-{:020}", 1),
+                &root.join(format!("backup-{:020}", 1)),
+            )
+            .unwrap();
+
+        let first = remote.sync(&root, 2).unwrap();
+        assert_eq!(
+            first.uploaded, 2,
+            "the backups newer than the bucket's: {first:?}"
+        );
+        assert_eq!(
+            first.collected.backups, 1,
+            "the first is beyond the newest two: {first:?}"
+        );
+
+        // Nothing is newer than the bucket now: a second sync sends nothing,
+        // and deletes nothing.
+        assert_eq!(remote.sync(&root, 2).unwrap(), Sync::default());
+    }
+
+    #[test]
+    fn only_s3_urls_with_a_bucket_are_accepted() {
+        assert!(matches!(
+            Remote::from_url("file:///tmp/x"),
+            Err(Error::Url(_))
+        ));
+        assert!(matches!(
+            Remote::from_url("s3:///prefix"),
+            Err(Error::Url(_))
+        ));
+        assert!(Remote::from_url("s3://bucket/prefix").is_ok());
     }
 
     #[test]

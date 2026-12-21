@@ -1107,6 +1107,7 @@ fn scheduled_backups_open_and_stop_with_the_storage() {
             into: Dir::real(&into),
             every: Duration::from_millis(20),
             keep: 100,
+            after_tick: None,
         })
         .unwrap();
     for i in 0..30 {
@@ -1147,6 +1148,7 @@ fn a_tick_with_nothing_new_takes_no_backup() {
             into: Dir::real(dir.path().join("backups")),
             every: Duration::from_millis(10),
             keep: 100,
+            after_tick: None,
         })
         .unwrap();
     put_one(&storage, "a");
@@ -1159,4 +1161,51 @@ fn a_tick_with_nothing_new_takes_no_backup() {
     // Many ticks pass with no write: none of them takes a backup.
     thread::sleep(Duration::from_millis(200));
     assert_eq!(storage.backups().taken, before);
+}
+
+#[test]
+fn a_failed_after_tick_is_retried_on_the_next_tick_even_without_a_backup() {
+    use std::sync::atomic::Ordering;
+
+    use crate::AfterTick;
+
+    let dir = TempDir::new().unwrap();
+    let mut storage = open_with(&dir, tiny(true));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let hook: AfterTick = Arc::new(move |_| {
+        if seen.fetch_add(1, Ordering::SeqCst) < 2 {
+            Err("the store is down".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+    storage
+        .schedule_backups(BackupSchedule {
+            into: Dir::real(dir.path().join("backups")),
+            every: Duration::from_millis(10),
+            keep: 100,
+            after_tick: Some(hook),
+        })
+        .unwrap();
+    // No write at all: the hook still runs on every tick.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while calls.load(Ordering::SeqCst) < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the hook ran {} times",
+            calls.load(Ordering::SeqCst)
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The third call succeeded, so the error of the first two is cleared.
+    while storage.backups().last_error.is_some() {
+        assert!(Instant::now() < deadline, "{:?}", storage.backups());
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The hook ran on ticks that took no backup, and the storage did not
+    // take one for each of them.
+    let taken = storage.backups().taken;
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(storage.backups().taken, taken);
 }
