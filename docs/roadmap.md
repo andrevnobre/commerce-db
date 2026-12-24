@@ -201,6 +201,16 @@ all its tenants; copies off the disk are not built ([design §13](design.md#back
 A write that overlaps a backup waits for it, about the length of the backup:
 58 ms at 64 MiB, 114 ms at 256 MiB ([benchmarks](benchmarks.md#backups-what-a-writer-waits-for-173)).
 
+## M8 — Off-site backups
+
+Issues [#184](https://github.com/andrevnobre/commerce-db/issues/184)–[#189](https://github.com/andrevnobre/commerce-db/issues/189):
+a finished backup is uploaded to an S3 bucket, incrementally, and the bucket
+keeps the same number of backups as the disk does. A failed upload is retried
+on the next tick. `restore --from s3://…` restores from the bucket. Credentials
+come from the AWS environment; CI uses OIDC. The decisions are in
+[design §13](design.md#off-site-backups). Released with the changelog entry for
+the next version.
+
 ## Later
 
 Cart, replication across nodes and regions, edge, CDC ingest, an MCP adapter
