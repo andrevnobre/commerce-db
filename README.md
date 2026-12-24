@@ -41,11 +41,13 @@ changed, and the kept answers it dropped before it was acknowledged.*
 > [roadmap](docs/roadmap.md).
 >
 > **Not built yet:** it runs on a single node, with no replication. It
-> can take backups of the whole engine, on the same disk only: a backup
-> does not survive the loss of that disk, and nothing copies one off the
-> machine (see [design §13](docs/design.md#backup-and-restore)). Acknowledged
-> writes survive a crash (they are synced to disk first). Ingest from an
-> existing database (CDC) is not built either.
+> can take backups of the whole engine on a schedule, and copy them to an
+> S3 bucket (`--backup-store`), where they can be restored from. A backup
+> copied off the machine survives the loss of the disk, but not a regional
+> outage of the provider, and it costs what the provider charges (see
+> [design §13](docs/design.md#off-site-backups)). Acknowledged writes
+> survive a crash (they are synced to disk first). Ingest from an existing
+> database (CDC) is not built either.
 
 ## The problem
 

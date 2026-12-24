@@ -1854,13 +1854,13 @@ Two more changes came with the restore. The restored copy gets a new
 version secret (§14), so the original's versions are refused rather than
 waited for. And `open` refuses a directory that has files but no `MANIFEST`.
 
-**What a backup is not.** It is on the same disk as the engine, so losing
-that disk loses the backup too. It is not off-site: copies to another place
-are a later decision (D1 deferred them). It is not point-in-time: a backup
+**What a backup is not.** On its own, a backup is on the same disk as the
+engine, so losing that disk loses the backup too. Copies off the disk are
+the next section. It is not point-in-time: a backup
 holds one moment, and there is no log shipping to reach a later one. It is
 not per tenant (decision 5). It is not replicated.
 
-**Open.** Off-site copies. Per-tenant backup, which waits for range delete.
+**Open.** Per-tenant backup, which waits for range delete.
 Shortening the lock time, by linking fewer tables under the lock or by
 retrying when a table disappears. A deterministic test of a compaction that
 runs in the middle of a backup: today the real-disk test checks it with real
@@ -1909,6 +1909,88 @@ algorithm in memory**, which we have to build and maintain ourselves.
 | Registered shape results | dependency graph plus materialized views | memory |
 | Inventory | counters behind a replicated log | consensus, not storage |
 | Cart | open — plausibly memory-first with lazy persistence | undecided |
+
+### Off-site backups
+
+M8 ([#184](https://github.com/andrevnobre/commerce-db/issues/184)–[#189](https://github.com/andrevnobre/commerce-db/issues/189))
+copies a finished backup to an S3 bucket, and restores from one. The
+storage does not know about S3: the server passes a hook to the backup
+schedule, and the hook uploads. Decisions, in the order they were taken:
+
+1. **Object storage, through the S3 API, with the `object_store` crate.**
+   The S3 API is the one most providers speak (AWS, Cloudflare R2, MinIO).
+   Choosing another provider changes the endpoint and the credentials. The
+   storage stays synchronous: the upload runs on the backup thread, through
+   a small current-thread runtime inside the `offsite` crate.
+2. **Incremental.** Tables and closed log segments never change and keep
+   their names, so an object the bucket already has is not sent again. The
+   shared objects live under `objects/`, shared by all backups. Each backup
+   also sends its own files under `backups/<name>/`: the active part of the
+   log, and its `MANIFEST`. The active part is never shared, because its
+   bytes change with every backup.
+3. **A backup in the bucket is finished when its manifest is there, and the
+   manifest is sent last.** The same rule as locally (decision 3 in the
+   backup and restore section). Each
+   backup also sends a `REFERENCES` list of the shared objects it holds,
+   before its manifest, so a finished copy always says what it needs.
+4. **Deleting from the bucket is by the kept backups.** `collect(keep)` keeps
+   the newest `keep` finished backups and deletes the rest, with the older
+   unfinished copies. An object goes only when no kept backup lists it. All
+   kept lists are read before the first delete; a kept backup without one
+   stops the collection. Deletion runs manifest first, then the backup's
+   other files, then the unreferenced objects, so a failure at any delete
+   leaves every kept backup whole. A fault-injecting store fails each delete
+   in turn to show it.
+5. **A failed upload keeps the local backup and is retried.** The hook runs
+   after every tick, including ticks that took no backup, so a failure is
+   retried without new writes. Its error goes to `BackupStats::last_error`,
+   the same place as a failed local backup. `last_error` holds the most
+   recent failure: a successful upload clears it only if the backup and the
+   prune of the same tick also succeeded.
+6. **Only backups newer than the bucket's newest finished one are sent.**
+   Sending an older one again would be undone by the collection, which keeps
+   the newest ones, and the next tick would send it again. A backup whose
+   send failed stays newer than the bucket's newest until a later one gets
+   there, so it is retried.
+7. **Restore downloads first, then restores as a directory does.**
+   `restore --from s3://BUCKET/PREFIX/BACKUP --to NEW_DIR` downloads into
+   `NEW_DIR.download`, which is removed afterwards. The download checks the
+   manifest and the list before it writes anything, and the target must not
+   exist. Objects are streamed to disk, so a large table is not held in
+   memory on the way down.
+8. **Credentials come from the standard AWS environment variables, never
+   from a flag or a file.** The URL names only the bucket and the prefix. In
+   CI the job gets short-lived credentials through GitHub's OIDC provider:
+   the role trusts only `refs/heads/main` of this repository, and can touch
+   only the `tests/` prefix of the test bucket. No long-lived key is stored
+   in the repository.
+
+The integration tests run against a real bucket
+([#188](https://github.com/andrevnobre/commerce-db/issues/188)). They are
+skipped without the bucket's URL, so forks and pull requests pass. The job
+that runs them is on `main` only, because only `main` can assume the role.
+
+**What an off-site backup is not.**
+
+- It is not the same as a copy in another region. The bucket is in one
+  region; a regional outage of the provider stops both the upload and the
+  restore until it ends. Cross-region replication is the provider's feature,
+  and the engine does not use it.
+- It is not free. Each backup sends what is new, and the bucket keeps the
+  objects the kept backups reference. Storage and requests are billed by the
+  provider. No cost was measured yet.
+- It is not a new kind of backup. It is one finished local backup, sent, so
+  it holds the same single moment as the local one.
+- It is not safe with two uploaders. The upload assumes one uploader per
+  prefix at a time: two engines writing to the same prefix could delete each
+  other's objects.
+- Its upload reads each file whole into memory before sending it. The
+  download streams. Large tables make the upload the first thing to fix.
+- Its credentials are not checked by the engine. A wrong key shows as a
+  failed upload, with the provider's error text.
+
+**Open.** Streaming the upload. Measuring what a backup costs to send and to
+keep. Per-tenant copies, which wait for range delete.
 
 ### Relationships do not need a graph engine
 
