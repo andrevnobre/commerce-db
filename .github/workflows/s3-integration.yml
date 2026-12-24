@@ -1,0 +1,34 @@
+name: S3 integration
+
+# Runs the offsite tests against the CI bucket. Only on main: the role in AWS
+# trusts that branch alone, so a pull request cannot assume it. Authentication
+# is OIDC: GitHub hands the job a short-lived token and no key is stored.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  AWS_REGION: eu-west-1
+  COMMERCE_DB_S3_TEST_URL: s3://commerce-db-ci-backups-59d6a1fe
+
+jobs:
+  s3:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::124839183927:role/commerce-db-ci-s3-tests
+          aws-region: eu-west-1
+      - uses: Swatinem/rust-cache@v2
+      - name: The offsite tests against S3
+        run: cargo test -p offsite --test s3 --locked -- --nocapture
